@@ -79,3 +79,7 @@ Checked items are implemented in the beta build. Windows desktop checks remain o
 - [ ] Click a missing system, link its executable, and verify the other icons remain visible.
 - [ ] Confirm the emulator folder uses the supplied controller artwork unless customized.
 - [ ] Test icon size at 32, 56 and 128 px, including dragging on a partial arc.
+
+## 0.29
+- Test offline startup, automatic checks off after restart, manual checks and corrupt downloads.
+- Test both restart now and installation on exit with startup enabled and disabled.

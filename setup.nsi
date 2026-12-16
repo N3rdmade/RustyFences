@@ -8,16 +8,18 @@ ManifestDPIAware true
 !define RUN "Software\Microsoft\Windows\CurrentVersion\Run"
 !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\RustyFences"
 Name "RustyFences"
-OutFile "RustyFences-0.28-Setup.exe"
+OutFile "RustyFences-0.29-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\RustyFences"
 SetCompressor /SOLID lzma
-VIProductVersion "0.28.0.0"
+VIProductVersion "0.29.0.0"
 VIAddVersionKey "ProductName" "RustyFences"
 VIAddVersionKey "FileDescription" "RustyFences Setup"
-VIAddVersionKey "FileVersion" "0.28.0"
+VIAddVersionKey "FileVersion" "0.29.0"
 VIAddVersionKey "LegalCopyright" "RustyFences"
 Var preference
 Var check
+Var rfRestart
+!include "FileFunc.nsh"
 Page custom Options ReadOptions
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\RustyFences.exe"
@@ -36,6 +38,28 @@ retry:
 done:
 !macroend
 Function .onInit
+ ${GetParameters} $R0
+ ClearErrors
+ ${GetOptions} $R0 "/RFUPDATE" $R1
+ ${IfNot} ${Errors}
+ StrCpy $R2 0
+waitRF:
+ FindWindow $R3 "RustyFencesPanel"
+ StrCmp $R3 0 finishedRF
+ Sleep 150
+ IntOp $R2 $R2 + 1
+ IntCmp $R2 100 timedOut waitRF timedOut
+timedOut:
+ Abort
+finishedRF:
+ Sleep 500
+ ClearErrors
+ ${GetOptions} $R0 "/RFRESTART" $R1
+ ${IfNot} ${Errors}
+ StrCpy $rfRestart 1
+ ${EndIf}
+ ${EndIf}
+ ClearErrors
  SetRegView 64
  SetShellVarContext current
  StrCpy $INSTDIR "$LOCALAPPDATA\Programs\RustyFences"
@@ -49,7 +73,7 @@ Function un.onInit
  SetShellVarContext current
 FunctionEnd
 Function Options
- !insertmacro MUI_HEADER_TEXT "Install RustyFences" "Version 0.28   /   Windows x64"
+ !insertmacro MUI_HEADER_TEXT "Install RustyFences" "Version 0.29   /   Windows x64"
  nsDialogs::Create 1018
  Pop $0
  ${NSD_CreateLabel} 0 2u 100% 26u "Setup will install RustyFences for your Windows account and add it to the Start menu. Your existing fences and files will stay in place."
@@ -88,7 +112,7 @@ Section "RustyFences"
  WriteUninstaller "$INSTDIR\Uninstall.exe"
  CreateShortcut "$SMPROGRAMS\RustyFences.lnk" "$INSTDIR\RustyFences.exe"
  WriteRegStr HKCU "${ARP}" "DisplayName" "RustyFences"
- WriteRegStr HKCU "${ARP}" "DisplayVersion" "0.28.0"
+ WriteRegStr HKCU "${ARP}" "DisplayVersion" "0.29.0"
  WriteRegStr HKCU "${ARP}" "DisplayIcon" "$INSTDIR\RustyFences.exe"
  WriteRegStr HKCU "${ARP}" "InstallLocation" "$INSTDIR"
  WriteRegStr HKCU "${ARP}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
@@ -101,6 +125,9 @@ Section "RustyFences"
   MessageBox MB_ICONEXCLAMATION "Could not enable startup. Use Start with Windows from a fence menu to retry."
  ${Else}
   DeleteRegValue HKCU "${RUN}" "RustyFences"
+ ${EndIf}
+ ${If} $rfRestart == 1
+ Exec '"$INSTDIR\RustyFences.exe"'
  ${EndIf}
 SectionEnd
 Section "Uninstall"

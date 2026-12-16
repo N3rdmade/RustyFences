@@ -221,7 +221,7 @@ impl Ui {
         fill(dc, rect(15, 489, 221, 490), PANEL);
         label(
             dc,
-            "RustyFences    0.28",
+            "RustyFences    0.29",
             rect(22, 501, 224, 540),
             DIM,
             false,
@@ -265,8 +265,8 @@ impl Ui {
                     dc,
                     rect(238, 180, 468, 218),
                     700,
-                    if status.starts_with("Available:") {
-                        "Download & install"
+                    if updates::ready() {
+                        "Restart & install"
                     } else {
                         "Check for updates"
                     },
@@ -276,33 +276,25 @@ impl Ui {
                     dc,
                     rect(478, 180, 781, 218),
                     701,
-                    "Open private download page",
+                    "Release notes on GitHub",
                     false,
+                );
+                self.row(
+                    dc,
+                    265,
+                    "Automatic updates",
+                    702,
+                    &["Off", "On"],
+                    updates::enabled() as usize,
                 );
                 label(
                     dc,
-                    "Private GitHub access",
-                    rect(231, 250, 780, 280),
-                    TEXT,
-                    true,
-                    false,
-                );
-                label(
-                    dc,
-                    "Sign in with GitHub CLI for in-app updates, or use your browser above.",
-                    rect(231, 279, 796, 308),
+                    &updates::notes(),
+                    rect(230, 310, 792, 348),
                     DIM,
                     false,
                     false,
                 );
-                self.chip(
-                    dc,
-                    rect(230, 315, 490, 349),
-                    702,
-                    "Sign in with GitHub CLI",
-                    false,
-                );
-                self.chip(dc, rect(500, 315, 790, 349), 703, "Get GitHub CLI", false);
                 label(
                     dc,
                     "RustyFiles",
@@ -1152,14 +1144,15 @@ unsafe fn change(win: HWND, h: HWND, id: i32, x: i32) {
     }
     if (700..=704).contains(&id) {
         match id {
-            700 => updates::start(if updates::status().starts_with("Available:") {
-                "download"
-            } else {
-                "check"
-            }),
-            701 => updates::website(win, false),
-            702 => updates::start("login"),
-            703 => updates::website(win, true),
+            700 => {
+                if updates::ready() {
+                    updates::restart()
+                } else {
+                    updates::start("check")
+                }
+            }
+            701 => updates::website(win),
+            702 | 703 => updates::toggle(),
             _ => {
                 rusty::configure(win);
             }

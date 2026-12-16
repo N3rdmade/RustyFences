@@ -1,1 +1,1 @@
-{"version":"0.28.0","sha256":"6150f8e099f5069a740695eab0ab8a97f78ae5df5d0f60dc7f228db374e80bc9"}
+{"version": "0.29.0", "bytes": 4905866, "sha256": "bb3d90fd45dc47856dee0fb79a039669a98b7e7402e1f89f25004250749fa28a", "notes": "Built-in automatic updates without a GitHub account or CLI."}

@@ -2031,6 +2031,7 @@ pub unsafe fn run() {
         return;
     }
     tools::init();
+    updates::init();
     if from_shell {
         desktop::dispatch(false);
     }
@@ -2057,6 +2058,7 @@ pub unsafe fn run() {
         DispatchMessageW(&msg);
     }
     save();
+    updates::on_exit();
     CoUninitialize();
     CloseHandle(mutex);
 }

@@ -9,6 +9,7 @@ mod items;
 mod layout;
 mod motion;
 mod raster;
+mod release;
 mod settings_nav;
 mod style;
 #[cfg(windows)]

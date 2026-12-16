@@ -1,4 +1,9 @@
-RustyFences 0.28 beta   /   Windows x64
+RustyFences 0.29 beta   /   Windows x64
+
+New in 0.29
+  Settings → About & updates checks GitHub at startup and daily.
+  Choose whether to restart now or install on exit. Turn off Automatic
+  updates for manual checks. No GitHub login required.
 
 New in 0.28
 ## Experimental emulator setup
@@ -18,9 +23,6 @@ Changes in 0.24
   to -64 px for large icons. Small icons and bars stop before disappearing.
   Use Icon names for placement and Launcher for linked folder and artwork.
   Monitor style > Gauges · Tile colors uses a different color per resource.
-  Tools and layouts > Check for updates checks the private GitHub repository
-  with GitHub CLI installed and signed in. Otherwise open
-  the repository in a signed-in browser. Setup is unsigned.
 
 Changes in 0.23
   Right-click a Chainlink to show icon names, move names above or below

@@ -12,11 +12,11 @@ The original twelve console badges are by Pooterman. Generated additions cover P
 
 ## Updates
 
-**Current version 0.28.0** · [Download the Windows installer](https://github.com/N3rdmade/RustyFences/raw/refs/heads/main/downloads/RustyFences-Setup.exe) · [SHA-256](latest.json)
+**Current version 0.29.0** · [Download the Windows installer](https://github.com/N3rdmade/RustyFences/raw/refs/heads/main/downloads/RustyFences-Setup.exe) · [SHA-256](latest.json)
 
 Exit RustyFences before running Setup. Existing layouts stay in your Windows profile. The installer is unsigned.
 
-Open **Settings → About & updates** or **Tools and layouts → Check for updates**. For this private repository, use GitHub CLI with an account that can read the repository. The page offers sign-in and a browser download option. Verify the version and checksum before running a manual download.
+Open **Settings → About & updates** for automatic or manual checks. Updates use the public N3rdmade/RustyFences-Releases repository. Publish the versioned installer under downloads/ and latest.json together. Keep source files here.
 
 ## RustyFiles
 
