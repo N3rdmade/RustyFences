@@ -1,0 +1,226 @@
+use super::*;
+use std::path::Path;
+#[derive(Default, Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Extras {
+    pub kind: u8,
+    pub graph: u8,
+    pub chain: bool,
+    pub chain_names: bool,
+    pub names_above: bool,
+    pub daisy: bool,
+    pub chain_bar: bool,
+    /// Icon mode size in pixels. Zero means the default.
+    pub chain_size: u16,
+    pub edge_gap: i16,
+    pub gaming: bool,
+    pub clear_body: bool,
+    pub trigger: Option<PathBuf>,
+    pub expand_folders: bool,
+    pub locked: bool,
+    pub group: bool,
+    pub fade: bool,
+    pub acrylic: bool,
+    pub peek: bool,
+    pub disable_draw: bool,
+    pub tabs: Vec<PathBuf>,
+    pub rule: String,
+    pub art: Vec<(PathBuf, PathBuf)>,
+}
+pub fn matches(p: &Path, rule: &str) -> bool {
+    let name = p
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_lowercase();
+    let ext = p
+        .extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_lowercase();
+    rule.trim().is_empty()
+        || rule
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .any(|s| {
+                if let Some(k) = s.strip_prefix('*') {
+                    name.contains(&k.to_lowercase())
+                } else {
+                    ext == s.trim_start_matches('.').to_lowercase()
+                }
+            })
+}
+impl Panel {
+    pub fn tab_step(&mut self, back: bool) {
+        if self.extra.tabs.is_empty() {
+            return;
+        }
+        let i = if back { self.extra.tabs.len() - 1 } else { 0 };
+        let next = self.extra.tabs.remove(i);
+        if let Some(old) = self.folder.replace(next) {
+            if back {
+                self.extra.tabs.insert(0, old)
+            } else {
+                self.extra.tabs.push(old)
+            }
+        }
+    }
+    pub fn add_tab(&mut self, path: PathBuf) {
+        if !self.extra.tabs.contains(&path) && self.folder.as_ref() != Some(&path) {
+            if self.folder.is_none() {
+                self.folder = Some(path)
+            } else {
+                self.extra.tabs.push(path);
+            }
+        }
+    }
+}
+/// Writes `data` and waits for it to reach the disk, so that renaming the file
+/// into place cannot leave an empty or partial file after a power cut.
+pub fn write_synced(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let mut file = std::fs::File::create(path)?;
+    std::io::Write::write_all(&mut file, data)?;
+    file.sync_all()
+}
+/// Parses a layout file, tolerating the byte order mark some editors add.
+pub fn parse_layout(data: &[u8]) -> serde_json::Result<Vec<Panel>> {
+    serde_json::from_slice(data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data))
+}
+/// Returns the newest usable automatic backup and its number.
+pub fn recover(dir: &Path) -> Option<(u8, Vec<Panel>)> {
+    (1..=10).find_map(|i| {
+        let data = std::fs::read(dir.join(format!("backup-{i}.json"))).ok()?;
+        let panels = parse_layout(&data).ok()?;
+        (!panels.is_empty()).then_some((i, panels))
+    })
+}
+pub fn backup(dir: &Path, old: &[u8], new: &[u8]) -> std::io::Result<()> {
+    if old == new || serde_json::from_slice::<Vec<Panel>>(old).map_or(true, |p| p.is_empty()) {
+        return Ok(());
+    }
+    fs::create_dir_all(dir)?;
+    let tmp = dir.join("pending.tmp");
+    write_synced(&tmp, old)?;
+    for i in (1..10).rev() {
+        let from = dir.join(format!("backup-{i}.json"));
+        if from.exists() {
+            fs::rename(from, dir.join(format!("backup-{}.json", i + 1)))?;
+        }
+    }
+    fs::rename(tmp, dir.join("backup-1.json"))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rule() {
+        assert!(matches(Path::new("A.PDF"), "doc,pdf"));
+        assert!(!matches(Path::new("a.pdf.exe"), "pdf"));
+        assert!(matches(Path::new("Start Steam.lnk"), "*steam"));
+    }
+    #[test]
+    fn tabs() {
+        let mut p = Panel::default();
+        for a in ["A", "B", "C", "C"] {
+            p.add_tab(a.into());
+        }
+        let initial = p.clone();
+        p.tab_step(false);
+        assert_eq!(p.folder, Some("B".into()));
+        p.tab_step(true);
+        assert_eq!(initial, p);
+    }
+    #[test]
+    fn restore() {
+        let d = std::env::temp_dir().join(format!("rf-test-{}", std::process::id()));
+        for i in 0..15 {
+            let mut p = Panel::default();
+            p.x = i;
+            backup(&d, &serde_json::to_vec(&[p]).unwrap(), b"new").unwrap();
+        }
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 10);
+        let p: Vec<Panel> =
+            serde_json::from_slice(&fs::read(d.join("backup-1.json")).unwrap()).unwrap();
+        assert_eq!(p[0].x, 14);
+        fs::remove_dir_all(d).unwrap();
+    }
+}
+
+#[test]
+fn recovers_newest_good_backup() {
+    let d = std::env::temp_dir().join(format!("rf-recover-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    assert!(recover(&d).is_none());
+    let good = serde_json::to_vec(&[Panel::default()]).unwrap();
+    write_synced(&d.join("backup-1.json"), &good[..good.len() / 2]).unwrap();
+    write_synced(&d.join("backup-2.json"), b"[]").unwrap();
+    write_synced(&d.join("backup-3.json"), &good).unwrap();
+    let (n, panels) = recover(&d).unwrap();
+    assert_eq!((n, panels.len()), (3, 1));
+    let mut marked = b"\xef\xbb\xbf".to_vec();
+    marked.extend(&good);
+    assert_eq!(parse_layout(&marked).unwrap().len(), 1);
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+impl Panel {
+    pub fn theme_from(&mut self, src: &Panel) {
+        self.copy_style(src);
+        self.panel.light = src.panel.light;
+        self.opt.hover_pop = src.opt.hover_pop;
+        let (a, b) = (&mut self.extra, &src.extra);
+
+        a.fade = b.fade;
+
+        a.edge_gap = b.edge_gap;
+        if a.kind == 1 && b.kind == 1 {
+            a.graph = b.graph
+        }
+        if a.chain && b.chain {
+            a.chain_names = b.chain_names;
+            a.names_above = b.names_above
+        }
+        for page in &mut self.panel.pages {
+            page.theme_from(src)
+        }
+    }
+}
+#[test]
+fn theme_keeps_layout() {
+    let mut s = Panel::default();
+    s.extra.edge_gap = -11;
+    s.radius = 17;
+    s.panel.glass = true;
+    s.extra.clear_body = true;
+    s.opt.spacing = 8;
+    let mut d = Panel::default();
+    d.panel.side = -1;
+    d.w = 638;
+    d.pins.push("local".into());
+    d.extra.kind = 1;
+    d.extra.graph = 5;
+    d.panel.pages.push(Panel::default());
+    d.theme_from(&s);
+    assert_eq!(
+        (d.panel.side, d.w, d.extra.graph, d.pins.len()),
+        (-1, 638, 5, 1)
+    );
+    assert_eq!(
+        (d.panel.pages[0].radius, d.extra.edge_gap, d.opt.spacing),
+        (17, -11, 8)
+    );
+    assert!(d.panel.glass && d.extra.clear_body);
+}
+#[test]
+fn new_controls_roundtrip() {
+    let mut p = Panel::default();
+    p.extra.daisy = true;
+    p.extra.names_above = true;
+    p.extra.chain_names = true;
+    p.extra.graph = 5;
+    let mut q: Panel = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
+    q.normalize();
+    assert!(q.extra.daisy && q.extra.names_above && q.extra.chain_names);
+    assert_eq!(q.extra.graph, 5);
+}

@@ -1,0 +1,365 @@
+use super::*;
+use windows_sys::Win32::System::SystemInformation::GetTickCount64 as now;
+pub struct Press {
+    capture: HWND,
+    path: PathBuf,
+    origin: POINT,
+    index: usize,
+    pub moving: bool,
+    badge: HWND,
+    target: HWND,
+    slot: usize,
+    last_scroll: u64,
+}
+pub unsafe fn begin(h: HWND, path: PathBuf, index: usize) {
+    let mut origin = zeroed();
+    GetCursorPos(&mut origin);
+    begin_at(h, h, path, index, origin);
+}
+pub unsafe fn begin_at(h: HWND, capture: HWND, path: PathBuf, index: usize, origin: POINT) {
+    SetForegroundWindow(capture);
+    SetFocus(capture);
+    SetCapture(capture);
+    if GetCapture() != capture {
+        return;
+    }
+    state(h, |s| {
+        s.busy = true;
+        s.press = Some(Press {
+            capture,
+            path,
+            origin,
+            index,
+            moving: false,
+            badge: nil(),
+            target: nil(),
+            slot: 0,
+            last_scroll: 0,
+        });
+    });
+    if capture == h {
+        SetTimer(h, 4, 32, None);
+    }
+}
+use crate::glide::Mode;
+unsafe fn preview(h: HWND, mode: Mode) {
+    if h.is_null() || IsWindow(h) == 0 {
+        return;
+    }
+    if state(h, |s| {
+        s.glide.update(
+            mode,
+            s.files.len(),
+            if s.strip.is_some() {
+                s.files.len().max(1)
+            } else {
+                s.p.cols() as usize
+            },
+            now(),
+        )
+    }) {
+        InvalidateRect(h, null(), 0);
+        SetTimer(h, 5, 16, None);
+    }
+}
+unsafe fn floating_icon(h: HWND, pt: POINT, n: i32) -> HWND {
+    let dc = CreateCompatibleDC(nil());
+    let mut info: BITMAPINFO = zeroed();
+    info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+    info.bmiHeader.biWidth = n;
+    info.bmiHeader.biHeight = -n;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    let mut ptr = nil();
+    let bmp = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut ptr, nil(), 0);
+    if bmp.is_null() {
+        DeleteDC(dc);
+        return nil();
+    }
+    let old = SelectObject(dc, bmp);
+    let len = (n * n) as usize;
+    state(h, |s| {
+        let icon = s.press.as_ref().and_then(|d| s.icons.get(&d.path));
+        if let Some(pixels) = icon.and_then(|ic| ic.pixels()).filter(|p| p.len() == len) {
+            std::ptr::copy_nonoverlapping(pixels.as_ptr(), ptr.cast::<u32>(), len);
+        } else {
+            let mut black = vec![];
+            for color in [0, 0xffffff] {
+                fill(dc, rect(0, 0, n, n), color);
+                if !icon.is_some_and(|ic| ic.draw_legacy(dc, 0, 0, n)) {
+                    label(dc, "◇", rect(0, 0, n, n), 0xffffff, true, true);
+                }
+                GdiFlush();
+                let pixels = std::slice::from_raw_parts_mut(ptr.cast::<u32>(), len);
+                if color == 0 {
+                    black.extend_from_slice(pixels)
+                } else {
+                    for (i, p) in pixels.iter_mut().enumerate() {
+                        *p = over(black[i], *p, 0, 0)
+                    }
+                }
+            }
+        }
+    });
+    let ghost = CreateWindowExW(
+        WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_LAYERED,
+        wide("STATIC").as_ptr(),
+        null(),
+        WS_POPUP,
+        0,
+        0,
+        n,
+        n,
+        nil(),
+        nil(),
+        GetModuleHandleW(null()),
+        nil(),
+    );
+    let blend = BLENDFUNCTION {
+        BlendOp: 0,
+        BlendFlags: 0,
+        SourceConstantAlpha: 238,
+        AlphaFormat: 1,
+    };
+    let ok = UpdateLayeredWindow(
+        ghost,
+        nil(),
+        &POINT {
+            x: pt.x - n / 2,
+            y: pt.y - n / 2,
+        },
+        &SIZE { cx: n, cy: n },
+        dc,
+        &POINT { x: 0, y: 0 },
+        0,
+        &blend,
+        ULW_ALPHA,
+    );
+    SelectObject(dc, old);
+    DeleteObject(bmp);
+    DeleteDC(dc);
+    if ok == 0 {
+        DestroyWindow(ghost);
+        return nil();
+    }
+    ghost
+}
+unsafe fn target(pt: POINT) -> HWND {
+    let hit = WindowFromPoint(pt);
+    WINDOWS.with(|v| {
+        v.borrow()
+            .iter()
+            .find(|(k, s)| *k == hit && s.edit.is_null() && s.saved_style.is_none())
+            .map_or(nil(), |(k, _)| *k)
+    })
+}
+pub unsafe fn update(h: HWND) {
+    let mut pt = zeroed();
+    GetCursorPos(&mut pt);
+    update_at(h, pt);
+}
+pub unsafe fn update_at(h: HWND, pt: POINT) {
+    if GetAsyncKeyState(VK_ESCAPE as i32) < 0
+        || state(h, |s| {
+            s.press.as_ref().is_some_and(|d| d.capture != GetCapture())
+        })
+    {
+        finish(h, false);
+        return;
+    }
+    let Some((origin, active, mut badge, prev, last)) = state(h, |s| {
+        s.press
+            .as_ref()
+            .map(|d| (d.origin, d.moving, d.badge, d.target, d.last_scroll))
+    }) else {
+        return;
+    };
+    if !active
+        && (pt.x - origin.x).abs() < GetSystemMetrics(SM_CXDRAG).max(5)
+        && (pt.y - origin.y).abs() < GetSystemMetrics(SM_CYDRAG).max(5)
+    {
+        return;
+    }
+    if state(h, |s| s.p.extra.locked) {
+        finish(h, false);
+        return;
+    }
+    let (n, index, path) = state(h, |s| {
+        let d = s.press.as_ref().unwrap();
+        (s.p.size, d.index, d.path.clone())
+    });
+    if !active {
+        badge = floating_icon(h, pt, n);
+        if badge.is_null() {
+            finish(h, false);
+            return;
+        }
+    }
+    let strip = state(h, |s| s.strip);
+    let on_strip = strip.and_then(|v| v.slot(pt.x, pt.y));
+    let dest = if on_strip.is_some() {
+        h
+    } else if WindowFromPoint(pt) == badge {
+        // Some shells include click-through windows when hit-testing.
+        ShowWindow(badge, SW_HIDE);
+        target(pt)
+    } else {
+        target(pt)
+    };
+    if !dest.is_null() && dest != h {
+        hover(dest)
+    }
+    if prev != dest && prev != h {
+        preview(prev, Mode::Home)
+    }
+    let t = now();
+    let mut scrolled = false;
+    let mut slot = 0;
+    if dest != h {
+        preview(h, Mode::Away(index))
+    }
+    if !dest.is_null() {
+        let mut q = pt;
+        ScreenToClient(dest, &mut q);
+        (q.x, q.y) = stack::coords(dest, q.x, q.y);
+        let mode = state(dest, |s| {
+            let len = s.files.len();
+            let old = if dest == h {
+                Some(index)
+            } else {
+                s.files.iter().position(|v| *v == path)
+            };
+            if t.saturating_sub(last) > 105 && s.roll.height > HEADER + 50 && q.y >= HEADER {
+                let step = if q.y >= s.roll.height - 18 {
+                    1
+                } else if q.y < HEADER + 16 {
+                    -1
+                } else {
+                    0
+                };
+                let next = (s.scroll + step * 32)
+                    .clamp(0, s.p.max_scroll(len + usize::from(old.is_none())));
+                scrolled = next != s.scroll;
+                s.scroll = next;
+            }
+            let cell = if dest == h && strip.is_some() {
+                on_strip.unwrap_or(index)
+            } else if s.p.extra.chain {
+                len
+            } else {
+                s.p.slot(q.x, q.y, s.scroll, len)
+            };
+            if dest == h {
+                let to = cell.min(len.saturating_sub(1));
+                Mode::Hold(index, to)
+            } else {
+                let gap = cell.min(len.saturating_sub(usize::from(old.is_some())));
+                slot = gap + usize::from(old.is_some_and(|k| k < gap));
+                Mode::Gap(gap, old)
+            }
+        });
+        preview(dest, mode);
+        if scrolled {
+            InvalidateRect(dest, null(), 0);
+        }
+    }
+    state(h, |s| {
+        if let Some(d) = s.press.as_mut() {
+            d.badge = badge;
+            d.moving = true;
+            d.target = dest;
+            d.slot = slot;
+            if scrolled {
+                d.last_scroll = t
+            }
+        }
+    });
+    SetWindowPos(
+        badge,
+        HWND_TOPMOST,
+        pt.x - n / 2,
+        pt.y - n / 2,
+        0,
+        0,
+        SWP_NOACTIVATE | SWP_NOSIZE | SWP_SHOWWINDOW,
+    );
+    SetCursor(LoadCursorW(
+        nil(),
+        if dest.is_null() { IDC_NO } else { IDC_SIZEALL },
+    ));
+}
+pub unsafe fn finish(h: HWND, commit: bool) {
+    let Some(d) = state(h, |s| s.press.take()) else {
+        return;
+    };
+    KillTimer(h, 4);
+    if GetCapture() == d.capture {
+        ReleaseCapture();
+    }
+    if !d.badge.is_null() {
+        DestroyWindow(d.badge);
+    }
+
+    state(h, |s| {
+        s.busy = false;
+        s.hot = -1;
+    });
+    InvalidateRect(h, null(), 0);
+    if !commit
+        || (d.moving
+            && !d.target.is_null()
+            && IsWindow(d.target) != 0
+            && state(d.target, |s| s.p.extra.kind != 0 || s.p.extra.locked))
+        || (d.moving && !d.target.is_null() && IsWindow(d.target) == 0)
+    {
+        if d.moving {
+            preview(h, Mode::Home);
+            if d.target != h {
+                preview(d.target, Mode::Home)
+            }
+        }
+        return;
+    }
+    if !d.moving {
+        let mut pt = zeroed();
+        GetCursorPos(&mut pt);
+        if target(pt) == h {
+            ScreenToClient(h, &mut pt);
+            (pt.x, pt.y) = stack::coords(h, pt.x, pt.y);
+            if state(h, |s| s.hit(pt.x, pt.y) == d.index as i32) {
+                if d.path.is_dir() && state(h, |s| s.p.extra.expand_folders) {
+                    launcher::open(h, Some(d.path))
+                } else {
+                    launch(h, d.path)
+                }
+            }
+        }
+        return;
+    }
+    if d.target == h {
+        state(h, |s| {
+            s.p.order = s.glide.order(&s.files);
+            s.files = s.p.order.clone();
+            s.glide.settle();
+        });
+        save();
+        return;
+    }
+    if d.target != h {
+        state(h, |s| {
+            if d.target.is_null() {
+                s.undo = Some((d.path.clone(), d.index));
+            }
+            s.p.remove_item(&d.path);
+            s.refresh();
+        });
+    }
+    if !d.target.is_null() {
+        state(d.target, |s| {
+            s.p.place_item(&s.files, &d.path, d.slot);
+            s.refresh();
+        });
+        InvalidateRect(d.target, null(), 0);
+    }
+    save()
+}

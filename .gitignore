@@ -3,3 +3,4 @@
 SHA256.txt
 *.zip
 layout.json
+!downloads/RustyFences-Setup.exe

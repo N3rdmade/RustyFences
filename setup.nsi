@@ -1,0 +1,119 @@
+Unicode true
+Target x86-unicode
+RequestExecutionLevel user
+ManifestDPIAware true
+!include "MUI2.nsh"
+!include "LogicLib.nsh"
+!include "nsDialogs.nsh"
+!define RUN "Software\Microsoft\Windows\CurrentVersion\Run"
+!define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\RustyFences"
+Name "RustyFences"
+OutFile "RustyFences-0.24-Setup.exe"
+InstallDir "$LOCALAPPDATA\Programs\RustyFences"
+SetCompressor /SOLID lzma
+VIProductVersion "0.24.0.0"
+VIAddVersionKey "ProductName" "RustyFences"
+VIAddVersionKey "FileDescription" "RustyFences Setup"
+VIAddVersionKey "FileVersion" "0.24.0"
+VIAddVersionKey "LegalCopyright" "RustyFences"
+Var preference
+Var check
+Page custom Options ReadOptions
+!insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_RUN "$INSTDIR\RustyFences.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "Open RustyFences"
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "English"
+
+!macro CheckClosed
+retry:
+ FindWindow $0 "RustyFencesPanel"
+ StrCmp $0 0 done
+ MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "RustyFences is open. Right-click a fence, select Exit RustyFences, then click Retry." /SD IDCANCEL IDRETRY retry
+ Abort
+done:
+!macroend
+Function .onInit
+ SetRegView 64
+ SetShellVarContext current
+ StrCpy $INSTDIR "$LOCALAPPDATA\Programs\RustyFences"
+ StrCpy $preference 0
+ ReadRegStr $0 HKCU "${RUN}" "RustyFences"
+ StrCmp $0 "" +2
+ StrCpy $preference 1
+FunctionEnd
+Function un.onInit
+ SetRegView 64
+ SetShellVarContext current
+FunctionEnd
+Function Options
+ !insertmacro MUI_HEADER_TEXT "Install RustyFences" "Version 0.24   /   Windows x64"
+ nsDialogs::Create 1018
+ Pop $0
+ ${NSD_CreateLabel} 0 2u 100% 26u "Setup will install RustyFences for your Windows account and add it to the Start menu. Your existing fences and files will stay in place."
+ Pop $0
+ ${NSD_CreateLabel} 0 36u 100% 25u "$INSTDIR"
+ Pop $0
+ ${NSD_CreateCheckbox} 0 70u 100% 15u "Start RustyFences when I sign in to Windows"
+ Pop $check
+ ${NSD_SetState} $check $preference
+ ${NSD_CreateLabel} 12u 90u 93% 32u "You can change this later. Right-click any fence and select Start with Windows."
+ Pop $0
+ nsDialogs::Show
+FunctionEnd
+Function ReadOptions
+ ${NSD_GetState} $check $preference
+FunctionEnd
+Section "RustyFences"
+ !insertmacro CheckClosed
+ SetOutPath "$INSTDIR"
+ File "RustyFences.exe"
+ File "GameLaunchers.ico"
+ File "README.txt"
+ DeleteRegKey HKCU "Software\Mozilla\NativeMessagingHosts\local.rustyfences.inbox"
+ Delete "$INSTDIR\MailBridge.exe"
+ Delete "$INSTDIR\host.json"
+ Delete "$INSTDIR\RustyFences-Inbox.xpi"
+ WriteRegStr HKCU "Software\Classes\DesktopBackground\Shell\RustyFences.Create" "" "Create RustyFence..."
+ WriteRegStr HKCU "Software\Classes\DesktopBackground\Shell\RustyFences.Create" "Icon" "$INSTDIR\RustyFences.exe"
+ WriteRegStr HKCU "Software\Classes\DesktopBackground\Shell\RustyFences.Create\command" "" '"$INSTDIR\RustyFences.exe" --create'
+ WriteRegStr HKCU "Software\Classes\Directory\Background\shell\RustyFences.New" "" "Create RustyFence..."
+ WriteRegStr HKCU "Software\Classes\Directory\Background\shell\RustyFences.New" "AppliesTo" 'System.ItemPathDisplay:="$DESKTOP"'
+ WriteRegStr HKCU "Software\Classes\Directory\Background\shell\RustyFences.New\command" "" '"$INSTDIR\RustyFences.exe" --create'
+ WriteUninstaller "$INSTDIR\Uninstall.exe"
+ CreateShortcut "$SMPROGRAMS\RustyFences.lnk" "$INSTDIR\RustyFences.exe"
+ WriteRegStr HKCU "${ARP}" "DisplayName" "RustyFences"
+ WriteRegStr HKCU "${ARP}" "DisplayVersion" "0.24.0"
+ WriteRegStr HKCU "${ARP}" "DisplayIcon" "$INSTDIR\RustyFences.exe"
+ WriteRegStr HKCU "${ARP}" "InstallLocation" "$INSTDIR"
+ WriteRegStr HKCU "${ARP}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+ WriteRegDWORD HKCU "${ARP}" "NoModify" 1
+ WriteRegDWORD HKCU "${ARP}" "NoRepair" 1
+ ${If} $preference == 1
+  ClearErrors
+  WriteRegStr HKCU "${RUN}" "RustyFences" '"$INSTDIR\RustyFences.exe" --startup'
+  IfErrors 0 +2
+  MessageBox MB_ICONEXCLAMATION "Could not enable startup. Use Start with Windows from a fence menu to retry."
+ ${Else}
+  DeleteRegValue HKCU "${RUN}" "RustyFences"
+ ${EndIf}
+SectionEnd
+Section "Uninstall"
+ !insertmacro CheckClosed
+ DeleteRegKey HKCU "Software\Classes\DesktopBackground\Shell\RustyFences.Create"
+ DeleteRegKey HKCU "Software\Classes\Directory\Background\shell\RustyFences.New"
+ DeleteRegValue HKCU "${RUN}" "RustyFences"
+ DeleteRegKey HKCU "${ARP}"
+ Delete "$SMPROGRAMS\RustyFences.lnk"
+ Delete "$INSTDIR\GameLaunchers.ico"
+ Delete "$INSTDIR\RustyFences.exe"
+ DeleteRegKey HKCU "Software\Mozilla\NativeMessagingHosts\local.rustyfences.inbox"
+ Delete "$INSTDIR\MailBridge.exe"
+ Delete "$INSTDIR\host.json"
+ Delete "$INSTDIR\RustyFences-Inbox.xpi"
+ Delete "$INSTDIR\README.txt"
+ Delete "$INSTDIR\Uninstall.exe"
+ RMDir "$INSTDIR"
+SectionEnd
