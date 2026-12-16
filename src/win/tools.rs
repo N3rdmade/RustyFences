@@ -506,11 +506,24 @@ pub unsafe fn command(h: HWND, id: i32, file: Option<PathBuf>) {
     }
 }
 pub unsafe fn choose_art(h: HWND) -> Option<PathBuf> {
+    choose_file(h, false)
+}
+pub unsafe fn choose_file(h: HWND, exe: bool) -> Option<PathBuf> {
     use std::os::windows::ffi::OsStringExt;
     use windows_sys::Win32::UI::Controls::Dialogs::*;
     let mut buf = vec![0u16; 32768];
     let mut ofn: OPENFILENAMEW = zeroed();
-    let title = wide("Pick an ICO, EXE or shortcut to supply the icon");
+    let title = wide(if exe {
+        "Choose the emulator executable"
+    } else {
+        "Pick an ICO, EXE or shortcut to supply the icon"
+    });
+    let filter = wide(if exe {
+        "Applications (*.exe)\0*.exe\0"
+    } else {
+        "Icons and programs\0*.ico;*.exe;*.lnk\0"
+    });
+    ofn.lpstrFilter = filter.as_ptr();
     ofn.lStructSize = size_of::<OPENFILENAMEW>() as u32;
     ofn.hwndOwner = h;
     ofn.lpstrTitle = title.as_ptr();

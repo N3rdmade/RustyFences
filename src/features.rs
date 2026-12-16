@@ -9,6 +9,9 @@ pub struct Extras {
     pub chain_names: bool,
     pub names_above: bool,
     pub daisy: bool,
+    pub radial_gap: u16,
+    pub radial_distance: u16,
+    pub systems: Vec<(String, PathBuf, PathBuf)>,
     pub chain_bar: bool,
     /// Icon mode size in pixels. Zero means the default.
     pub chain_size: u16,

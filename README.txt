@@ -1,6 +1,15 @@
-RustyFences 0.24 beta   /   Windows x64
+RustyFences 0.25 beta   /   Windows x64
 
-New in 0.24
+New in 0.25
+## Experimental emulator setup
+
+Open Settings → Experimental from an ordinary fence. Check the systems you use, browse for each installed EXE and click a badge to replace it. Scroll or use the arrows for additional systems. Save & create Daisy Chain places a launcher near the center of the screen. To edit it, open Experimental from that launcher. No emulator or games are bundled. Windows Script Host creates local shortcuts under %APPDATA%\RustyFences\Emulators.
+
+The right-click menu shows Extra icon spacing and Extra distance when Daisy Chain is enabled. Values add to the automatic minimum. Full circles keep equal angular spacing. Near the edge, shortcuts form an arc. Scroll to reach overflow.
+
+The original twelve console badges are by Pooterman. Generated additions cover PS3, PS4, Wii, Wii U, Nintendo 3DS, GameCube, Switch, Xbox and Xbox 360.
+ 
+Changes in 0.24
   Create RustyFence, RustyFence · Gate (live folder), RustyFence · Monitor,
   RustyFence · ChainLink or RustyFence · Games.
   Games starts at 288 x 209. The window fits the visible artwork.
@@ -48,7 +57,7 @@ Start here
   size and only shrink to fit. Clear Glass keeps at least 60% tint.
 
   Exit RustyFences and close Thunderbird before upgrading. Extract the ZIP
-  and run RustyFences-0.24-Setup.exe. Existing layouts load automatically.
+  and run RustyFences-0.25-Setup.exe. Existing layouts load automatically.
   Setup removes the old mail bridge and its host registration. If you
   installed RustyFences Inbox in Thunderbird, remove it under Add-ons and
   Themes. You no longer need Thunderbird for RustyFences. Existing mail

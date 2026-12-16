@@ -16,6 +16,7 @@ thread_local! {static FILTER:Cell<HWND>=const{Cell::new(nil())};static SEARCH:Ce
 #[derive(Default)]
 struct Ui {
     query: String,
+    wizard: Wizard,
     fonts: fonts::Browser,
     bar: usize,
     page: i32,
@@ -175,10 +176,10 @@ impl Ui {
             );
         }
         for (i, page) in matching(&self.query).into_iter().enumerate() {
-            let y = 100 + i as i32 * 38;
-            let r = rect(9, y, 228, y + 36);
+            let y = 100 + i as i32 * 35;
+            let r = rect(9, y, 228, y + 34);
             let active = self.page == page;
-            if active || self.hot == 10 + page {
+            if active || self.hot == 400 + page {
                 round(dc, r, if active { 0x313135 } else { CARD }, 6);
             }
             if active {
@@ -186,7 +187,7 @@ impl Ui {
             }
             let icon = [
                 "\u{E790}", "\u{ECA5}", "\u{E768}", "\u{E8B7}", "\u{E771}", "\u{E8D2}", "\u{E921}",
-                "\u{E7F4}", "\u{E8B8}", "\u{E72E}",
+                "\u{E7F4}", "\u{E8B8}", "\u{E72E}", "\u{E9F9}",
             ][page as usize];
             font_label(
                 dc,
@@ -205,7 +206,7 @@ impl Ui {
                 false,
                 false,
             );
-            self.buttons.push((r, 10 + page));
+            self.buttons.push((r, 400 + page));
         }
         if self.buttons.is_empty() {
             label(
@@ -220,7 +221,7 @@ impl Ui {
         fill(dc, rect(15, 489, 221, 490), PANEL);
         label(
             dc,
-            "RustyFences    0.24",
+            "RustyFences    0.25",
             rect(22, 501, 224, 540),
             DIM,
             false,
@@ -244,6 +245,7 @@ impl Ui {
         label(dc, &name, rect(472, 16, 792, 54), DIM, false, true);
         fill(dc, rect(230, 62, 792, 63), PANEL);
         match self.page {
+            10 => self.emulators(dc, p),
             9 => {
                 self.row(
                     dc,
@@ -997,20 +999,32 @@ impl Ui {
             }
         }
         fill(dc, rect(200, 489, W, 490), 0x39393b);
-        self.chip(dc, rect(222, 503, 337, 539), 90, "Reset style", false);
-        self.chip(
-            dc,
-            rect(348, 503, 555, 539),
-            91,
-            if self.all {
-                "✓  Style all fences"
-            } else {
-                "Apply style to all"
-            },
-            self.all,
-        );
-        self.chip(dc, rect(581, 503, 678, 539), 92, "Cancel", false);
-        self.chip(dc, rect(690, 503, 795, 539), 93, "Save", true);
+        if self.page == 10 {
+            label(
+                dc,
+                "Use the blue button above to save your emulator choices.",
+                rect(223, 498, 680, 545),
+                DIM,
+                false,
+                false,
+            );
+            self.chip(dc, rect(690, 503, 795, 539), 92, "Cancel", false);
+        } else {
+            self.chip(dc, rect(222, 503, 337, 539), 90, "Reset style", false);
+            self.chip(
+                dc,
+                rect(348, 503, 555, 539),
+                91,
+                if self.all {
+                    "✓  Style all fences"
+                } else {
+                    "Apply style to all"
+                },
+                self.all,
+            );
+            self.chip(dc, rect(581, 503, 678, 539), 92, "Cancel", false);
+            self.chip(dc, rect(690, 503, 795, 539), 93, "Save", true);
+        }
         for (r, _) in &mut self.buttons[split..] {
             r.left += SHIFT;
             r.right += SHIFT;
@@ -1056,6 +1070,11 @@ unsafe fn change(win: HWND, h: HWND, id: i32, x: i32) {
     if id == 0 {
         return;
     }
+    if (500..=599).contains(&id) {
+        wizard_action(win, h, id);
+        InvalidateRect(win, null(), 0);
+        return;
+    }
     if (260..=262).contains(&id) {
         tools::profile(win, id - 150);
         return;
@@ -1064,15 +1083,20 @@ unsafe fn change(win: HWND, h: HWND, id: i32, x: i32) {
         PostMessageW(win, DONE, (id == 93) as usize, 0);
         return;
     }
-    if (10..20).contains(&id) {
-        UI.with(|c| c.borrow_mut().page = id - 10);
+    if id == 410 && UI.with(|u| u.borrow().wizard.previews.is_empty()) {
+        let rows = UI.with(|u| u.borrow().wizard.rows.clone());
+        let previews = rows.iter().map(|r| preview(&r.art)).collect();
+        UI.with(|u| u.borrow_mut().wizard.previews = previews);
+    }
+    if (400..411).contains(&id) {
+        UI.with(|c| c.borrow_mut().page = id - 400);
         let edit = EDIT.with(Cell::get);
         if !edit.is_null() {
-            ShowWindow(edit, if id == 13 { SW_SHOW } else { SW_HIDE });
+            ShowWindow(edit, if id == 403 { SW_SHOW } else { SW_HIDE });
         }
         let find = SEARCH.with(Cell::get);
-        ShowWindow(find, if id == 15 { SW_SHOW } else { SW_HIDE });
-        SetFocus(if id == 15 { find } else { win });
+        ShowWindow(find, if id == 405 { SW_SHOW } else { SW_HIDE });
+        SetFocus(if id == 405 { find } else { win });
     }
     if (240..=254).contains(&id) {
         let choice = UI.with(|c| {
@@ -1443,6 +1467,10 @@ unsafe extern "system" fn dialog(win: HWND, msg: u32, w: usize, l: isize) -> isi
                 }
             }
         }
+        WM_MOUSEWHEEL if UI.with(|c| c.borrow().page == 10) => {
+            wizard_action(win, h, if (w >> 16) as i16 > 0 { 500 } else { 501 });
+            InvalidateRect(win, null(), 0);
+        }
         WM_MOUSEWHEEL if UI.with(|c| c.borrow().page == 5) => {
             change(win, h, if (w >> 16) as i16 > 0 { 245 } else { 246 }, 0);
         }
@@ -1508,6 +1536,7 @@ pub unsafe fn show_page(h: HWND, page: i32) {
     UI.with(|u| {
         *u.borrow_mut() = Ui {
             page,
+            wizard: Wizard::load(&state(h, |s| s.p.clone())),
             start: startup::enabled(),
             ..Default::default()
         }
@@ -1672,7 +1701,7 @@ pub unsafe fn show_page(h: HWND, page: i32) {
             if m.wParam == VK_RETURN as usize {
                 let page = UI.with(|u| matching(&u.borrow().query).first().copied());
                 if let Some(i) = page {
-                    change(win, h, 10 + i, 0);
+                    change(win, h, 400 + i, 0);
                 }
                 continue;
             }
@@ -1686,6 +1715,10 @@ pub unsafe fn show_page(h: HWND, page: i32) {
             && m.message == WM_KEYDOWN
             && [VK_ESCAPE as usize, VK_RETURN as usize].contains(&m.wParam)
         {
+            if m.wParam == VK_RETURN as usize && UI.with(|u| u.borrow().page == 10) {
+                wizard_action(win, h, 502);
+                continue;
+            }
             break m.wParam == VK_RETURN as usize;
         }
         if m.hwnd == win && m.message == DONE {
@@ -1730,4 +1763,378 @@ pub unsafe fn show_page(h: HWND, page: i32) {
         let model = state(h, |s| s.p.clone());
         tools::theme_all(&model);
     }
+    if commit {
+        install_chain(h);
+    }
+    UI.with(|u| u.borrow_mut().wizard.previews.clear());
+}
+
+const CONSOLES: [(&str, &str); 21] = [
+    ("PlayStation", "DuckStation"),
+    ("PlayStation 2", "PCSX2"),
+    ("PlayStation 3", "RPCS3"),
+    ("PlayStation 4", "shadPS4"),
+    ("PSP", "PPSSPP"),
+    ("Wii", "Dolphin"),
+    ("Wii U", "Cemu"),
+    ("GameCube", "Dolphin"),
+    ("Switch", "Choose your emulator"),
+    ("Nintendo 3DS", "Azahar"),
+    ("NES", "Mesen"),
+    ("Super Nintendo", "Snes9x"),
+    ("Nintendo 64", "Project64"),
+    ("Nintendo DS", "melonDS"),
+    ("Game Boy Advance", "mGBA"),
+    ("Xbox", "xemu"),
+    ("Xbox 360", "Xenia"),
+    ("Mega Drive", "RetroArch"),
+    ("Dreamcast", "Flycast"),
+    ("Atari 2600", "Stella"),
+    ("MAME", "MAME"),
+];
+fn badge(name: &str) -> PathBuf {
+    std::env::current_exe()
+        .unwrap_or_default()
+        .with_file_name("badges")
+        .join(format!("{name}.ico"))
+}
+#[derive(Default, Clone)]
+struct Console {
+    on: bool,
+    exe: PathBuf,
+    art: PathBuf,
+}
+#[derive(Default)]
+struct Wizard {
+    rows: Vec<Console>,
+    previews: Vec<Preview>,
+    page: usize,
+    ready: Option<Vec<(String, PathBuf, PathBuf)>>,
+}
+struct Preview(HICON);
+impl Drop for Preview {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                DestroyIcon(self.0);
+            }
+        }
+    }
+}
+unsafe fn preview(path: &PathBuf) -> Preview {
+    if path
+        .extension()
+        .is_some_and(|v| v.eq_ignore_ascii_case("ico"))
+    {
+        let icon = LoadImageW(
+            nil(),
+            wide(path).as_ptr(),
+            IMAGE_ICON,
+            42,
+            42,
+            LR_LOADFROMFILE,
+        );
+        if !icon.is_null() {
+            return Preview(icon);
+        }
+    }
+    let mut info: SHFILEINFOW = zeroed();
+    SHGetFileInfoW(
+        wide(path).as_ptr(),
+        0,
+        &mut info,
+        size_of::<SHFILEINFOW>() as u32,
+        SHGFI_ICON | SHGFI_LARGEICON,
+    );
+    Preview(info.hIcon)
+}
+impl Wizard {
+    fn load(p: &Panel) -> Self {
+        let rows = CONSOLES
+            .iter()
+            .map(|&(name, _)| {
+                if let Some((_, exe, art)) = p.extra.systems.iter().find(|v| v.0 == name) {
+                    Console {
+                        on: true,
+                        exe: exe.clone(),
+                        art: art.clone(),
+                    }
+                } else {
+                    Console {
+                        art: badge(name),
+                        ..Default::default()
+                    }
+                }
+            })
+            .collect();
+        Self {
+            rows,
+            ..Default::default()
+        }
+    }
+}
+impl Ui {
+    unsafe fn emulators(&mut self, dc: HDC, p: &Panel) {
+        let start = self.wizard.page * 5;
+        let count = self.wizard.rows.iter().filter(|c| c.on).count();
+        label(
+            dc,
+            "Emulator Daisy Chain",
+            rect(231, 72, 570, 98),
+            TEXT,
+            true,
+            false,
+        );
+        label(
+            dc,
+            "Check systems, link each installed EXE and click a badge to change it.",
+            rect(231, 99, 798, 123),
+            DIM,
+            false,
+            false,
+        );
+        self.chip(dc, rect(630, 70, 671, 99), 500, "‹", false);
+        self.chip(dc, rect(750, 70, 792, 99), 501, "›", false);
+        label(
+            dc,
+            &format!("{} / 5", self.wizard.page + 1),
+            rect(673, 70, 749, 99),
+            TEXT,
+            false,
+            true,
+        );
+        for i in start..(start + 5).min(CONSOLES.len()) {
+            let y = 132 + ((i - start) as i32) * 58;
+            let c = self.wizard.rows[i].clone();
+            let id = 510 + i as i32 * 4;
+            round(dc, rect(223, y, 799, y + 54), CARD, 7);
+            self.chip(
+                dc,
+                rect(230, y + 13, 258, y + 41),
+                id,
+                if c.on { "✓" } else { " " },
+                c.on,
+            );
+            if let Some(Preview(icon)) = self.wizard.previews.get(i) {
+                if !icon.is_null() {
+                    DrawIconEx(dc, 269, y + 6, *icon, 42, 42, 0, nil(), DI_NORMAL);
+                }
+            }
+            self.buttons.push((rect(262, y, 318, y + 53), id + 1));
+            let (name, hint) = CONSOLES[i];
+            label(dc, name, rect(321, y + 3, 597, y + 27), TEXT, true, false);
+            let path = c.exe.to_string_lossy();
+            label(
+                dc,
+                if path.is_empty() { hint } else { &path },
+                rect(321, y + 26, 598, y + 51),
+                DIM,
+                false,
+                false,
+            );
+            self.chip(
+                dc,
+                rect(601, y + 10, 692, y + 44),
+                id + 2,
+                if path.is_empty() {
+                    "Link EXE"
+                } else {
+                    "Change"
+                },
+                false,
+            );
+            self.chip(
+                dc,
+                rect(698, y + 10, 792, y + 44),
+                id + 3,
+                "Reset icon",
+                false,
+            );
+        }
+        label(
+            dc,
+            &format!("{count} selected   ·   Shortcuts only"),
+            rect(230, 434, 532, 475),
+            DIM,
+            false,
+            false,
+        );
+        self.chip(
+            dc,
+            rect(536, 434, 794, 474),
+            502,
+            if p.extra.systems.is_empty() {
+                "Save & create Daisy Chain"
+            } else {
+                "Save & update Daisy Chain"
+            },
+            true,
+        );
+    }
+}
+unsafe fn wizard_action(win: HWND, _h: HWND, id: i32) {
+    if id == 500 || id == 501 {
+        UI.with(|u| {
+            let mut u = u.borrow_mut();
+            u.wizard.page = (u.wizard.page + if id == 500 { 4 } else { 1 }) % 5
+        });
+        return;
+    }
+    if id == 502 {
+        let rows = UI.with(|u| u.borrow().wizard.rows.clone());
+        let mut chosen = vec![];
+        for (i, c) in rows.into_iter().enumerate().filter(|(_, c)| c.on) {
+            let name = CONSOLES[i].0;
+            if !c.exe.is_file()
+                || !c
+                    .exe
+                    .extension()
+                    .is_some_and(|v| v.eq_ignore_ascii_case("exe"))
+                || !c.art.is_file()
+            {
+                UI.with(|u| u.borrow_mut().wizard.page = i / 5);
+                alert(win, &format!("Check the emulator EXE and icon for {name}."));
+                return;
+            }
+            chosen.push((name.to_string(), c.exe, c.art));
+        }
+        if chosen.is_empty() {
+            alert(win, "Select at least one system and link its emulator.");
+            return;
+        }
+        UI.with(|u| u.borrow_mut().wizard.ready = Some(chosen));
+        PostMessageW(win, DONE, 1, 0);
+        return;
+    }
+    if id < 510 {
+        return;
+    }
+    let i = ((id - 510) / 4) as usize;
+    if i >= CONSOLES.len() {
+        return;
+    }
+    let action = (id - 510) % 4;
+    let path = if action == 1 || action == 2 {
+        tools::choose_file(win, action == 2)
+    } else {
+        None
+    };
+    UI.with(|u| {
+        let mut u = u.borrow_mut();
+        let c = &mut u.wizard.rows[i];
+        match action {
+            0 => c.on = !c.on,
+            1 => {
+                if let Some(p) = path {
+                    c.art = p
+                }
+            }
+            2 => {
+                if let Some(p) = path {
+                    c.exe = p;
+                    c.on = true
+                }
+            }
+            _ => c.art = badge(CONSOLES[i].0),
+        }
+    });
+    if action == 1 || action == 3 {
+        let path = UI.with(|u| u.borrow().wizard.rows[i].art.clone());
+        let icon = preview(&path);
+        UI.with(|u| {
+            if let Some(v) = u.borrow_mut().wizard.previews.get_mut(i) {
+                *v = icon
+            }
+        });
+    }
+}
+unsafe fn install_chain(h: HWND) {
+    let Some(chosen) = UI.with(|u| u.borrow_mut().wizard.ready.take()) else {
+        return;
+    };
+    let model = state(h, |s| s.p.clone());
+    let editing = !model.extra.systems.is_empty();
+    let dir = if editing {
+        model.pins.iter().find_map(|p| {
+            p.parent()
+                .filter(|d| d.starts_with(config().with_file_name("Emulators")))
+                .map(|d| d.to_owned())
+        })
+    } else {
+        None
+    }
+    .unwrap_or_else(|| {
+        config().with_file_name("Emulators").join(format!(
+            "{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ))
+    });
+    let links: Vec<_> = chosen
+        .iter()
+        .map(|v| dir.join(format!("{}.lnk", v.0)))
+        .collect();
+    let data: Vec<_> = chosen
+        .iter()
+        .zip(&links)
+        .map(|((_, exe, art), link)| serde_json::json!({"exe":exe,"art":art,"link":link}))
+        .collect();
+    if fs::create_dir_all(&dir).is_err()
+        || !widgets::powershell(include_str!("emulators.ps1"))
+            .env("RF_LINKS", data_to_json(&data))
+            .output()
+            .is_ok_and(|v| v.status.success())
+        || !links.iter().all(|p| p.is_file())
+    {
+        alert(h,"Windows could not create the emulator shortcuts. Check Windows Script Host and your profile folder.");
+        return;
+    }
+    let mut p = if editing {
+        model.clone()
+    } else {
+        let mut p = Panel::default();
+        p.copy_style(&model);
+        p.title = "RustyFence · Emulators".into();
+        p.extra.chain_size = 124;
+        p.extra.trigger = Some(dir.clone());
+        let mut r = zeroed();
+        GetWindowRect(h, &mut r);
+        let a = work(&r);
+        p.x = (a.0 + a.2) / 2 - 62;
+        p.y = (a.1 + a.3) / 2 - 62;
+        p.area = Some(a);
+        p
+    };
+    let old: Vec<_> = p
+        .extra
+        .systems
+        .iter()
+        .map(|v| dir.join(format!("{}.lnk", v.0)))
+        .collect();
+    p.pins.retain(|v| !old.contains(v));
+    p.extra.art.retain(|v| !old.contains(&v.0));
+    p.order.retain(|v| !old.contains(v) || links.contains(v));
+    for (link, (_, _, art)) in links.into_iter().zip(&chosen) {
+        p.pins.push(link.clone());
+        p.extra.art.push((link, art.clone()))
+    }
+    p.extra.chain = true;
+    p.extra.daisy = true;
+    p.extra.systems = chosen;
+    if editing {
+        state(h, |s| {
+            s.p = p;
+            s.icons.clear();
+            s.refresh()
+        });
+        apply(h)
+    } else {
+        create(p)
+    }
+    save()
+}
+fn data_to_json(v: &[serde_json::Value]) -> String {
+    serde_json::to_string(v).unwrap_or_default()
 }

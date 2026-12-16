@@ -69,7 +69,7 @@ unsafe fn draw(h: HWND, p: &Popup) {
             fill(dc, rect(16, t + 4, W - 16, t + 5), 0x526070);
             continue;
         }
-        if matches!(e.id, 8001 | 8002) {
+        if matches!(e.id, 8001 | 8002 | 8004 | 8005) {
             let (value, max) = geometry(p.owner, e.id);
             label(
                 dc,
@@ -153,7 +153,11 @@ unsafe fn draw(h: HWND, p: &Popup) {
 }
 unsafe fn geometry(owner: HWND, id: i32) -> (i32, i32) {
     state(owner, |s| {
-        if id == 8001 {
+        if id == 8004 {
+            (s.p.extra.radial_gap as i32, 100)
+        } else if id == 8005 {
+            (s.p.extra.radial_distance as i32, 320)
+        } else if id == 8001 {
             (s.p.extra.edge_gap as i32, 96)
         } else {
             (s.p.radius, 22)
@@ -175,7 +179,11 @@ unsafe fn slide(h: HWND, owner: HWND, id: i32, x: i32, step: i32) {
     GetWindowRect(owner, &mut r);
     let raw = work(&r);
     state(owner, |s| {
-        if id == 8001 {
+        if id == 8004 {
+            s.p.extra.radial_gap = value as u16
+        } else if id == 8005 {
+            s.p.extra.radial_distance = value as u16
+        } else if id == 8001 {
             adjust_gap(&mut s.p, raw, value as i16)
         } else {
             s.p.radius = value
@@ -197,7 +205,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
     match msg {
         WM_PAINT => draw(h, &*ptr),
         WM_ERASEBKGND => return 1,
-        WM_MOUSEMOVE if matches!((*ptr).pressed, 8001 | 8002) => {
+        WM_MOUSEMOVE if matches!((*ptr).pressed, 8001 | 8002 | 8004 | 8005) => {
             slide(h, (*ptr).owner, (*ptr).pressed, x, 0)
         }
         WM_MOUSEMOVE => {
@@ -209,7 +217,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
         }
         WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
             (*ptr).pressed = (*ptr).menu.hit(x, y);
-            if matches!((*ptr).pressed, 8001 | 8002) {
+            if matches!((*ptr).pressed, 8001 | 8002 | 8004 | 8005) {
                 slide(h, (*ptr).owner, (*ptr).pressed, x, 0);
                 return 0;
             }
@@ -219,7 +227,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
         }
         WM_LBUTTONUP | WM_RBUTTONUP => {
             let id = (*ptr).menu.hit(x, y);
-            if matches!((*ptr).pressed, 8001 | 8002) {
+            if matches!((*ptr).pressed, 8001 | 8002 | 8004 | 8005) {
                 slide(h, (*ptr).owner, (*ptr).pressed, x, 0);
                 (*ptr).pressed = 0;
                 return 0;
@@ -233,7 +241,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             let key = w as u16;
             let menu = &(*ptr).menu;
             match key {
-                VK_LEFT | VK_RIGHT if matches!((*ptr).hot, 8001 | 8002) => slide(
+                VK_LEFT | VK_RIGHT if matches!((*ptr).hot, 8001 | 8002 | 8004 | 8005) => slide(
                     h,
                     (*ptr).owner,
                     (*ptr).hot,

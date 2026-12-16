@@ -1,4 +1,4 @@
-pub const PAGES: [&str; 10] = [
+pub const PAGES: [&str; 11] = [
     "Colors & transparency",
     "Icons & layout",
     "Motion",
@@ -9,6 +9,7 @@ pub const PAGES: [&str; 10] = [
     "Docking & tabs",
     "Layouts & backups",
     "Layout lock",
+    "Experimental",
 ];
 pub fn matching(query: &str) -> Vec<i32> {
     let aliases = [
@@ -22,8 +23,9 @@ pub fn matching(query: &str) -> Vec<i32> {
         "edge gap padding margin vertical side left right edge tabs dock auto fade group spacing",
         "save restore backup profile load recover layout gaming work general",
         "lock locked unlock pin position move drag drop resize",
+        "emulator emulators console daisy chain games",
     ];
-    [3, 9, 4, 0, 1, 5, 6, 7, 2, 8]
+    [3, 9, 4, 0, 1, 5, 6, 7, 2, 8, 10]
         .into_iter()
         .filter(|&i| {
             let v = format!(
@@ -40,7 +42,7 @@ pub fn matching(query: &str) -> Vec<i32> {
 fn pages_and_queries() {
     let mut pages = matching("");
     pages.sort();
-    assert_eq!(pages, (0..10).collect::<Vec<_>>());
+    assert_eq!(pages, (0..11).collect::<Vec<_>>());
     for key in ["save", "restore", "backup", "load profile"] {
         assert_eq!(matching(key), vec![8]);
     }

@@ -1,4 +1,4 @@
-# RustyFences 0.24 work list
+# RustyFences 0.25 work list
 
 Checked items are implemented in the beta build. Windows desktop checks remain open below.
 
@@ -66,7 +66,7 @@ Checked items are implemented in the beta build. Windows desktop checks remain o
 - [x] Signed edge gap and a smaller desktop gesture threshold.
 - [x] Outside-click dismissal for the desktop picker.
 
-## 0.24 Windows checks
+## 0.25 Windows checks
 
 - [ ] Snap Games to all four edges. Verify zero offset and negative gaps, resize, reset and restart.
 - [ ] Compare colored gauges with Tiles, then switch to single-accent rings.

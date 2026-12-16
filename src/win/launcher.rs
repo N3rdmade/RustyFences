@@ -141,7 +141,10 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
         )
     });
     let ring = if daisy {
-        chain::Route::ring(work(&r), bx(r), files.len() as i32, names)
+        {
+            let (g, d) = state(h, |s| (s.p.extra.radial_gap, s.p.extra.radial_distance));
+            chain::Route::spaced(work(&r), bx(r), files.len() as i32, names, g, d)
+        }
     } else {
         None
     };

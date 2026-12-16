@@ -353,14 +353,31 @@ impl Route {
             .filter(|(d, _)| *d <= 44 * 44)
             .map(|(_, i)| self.offset + i as usize)
     }
+    #[cfg(test)]
     pub fn ring(a: Box2, r: Box2, total: i32, names: bool) -> Option<Self> {
+        Self::spaced(a, r, total, names, 0, 0)
+    }
+    pub fn spaced(
+        a: Box2,
+        r: Box2,
+        total: i32,
+        names: bool,
+        spacing: u16,
+        distance: u16,
+    ) -> Option<Self> {
         use std::f32::consts::{FRAC_PI_2, TAU};
         let center = ((r.0 + r.2) / 2, (r.1 + r.3) / 2);
         let pad = if names { 62 } else { 46 };
-        let pitch = if names { 131.0 } else { 84.0 };
+        let pitch = (if names { 131.0 } else { 84.0 }) + spacing.min(100) as f32;
         let mut best = None;
         let mut capacity = 0;
-        for radius in (108..=840).step_by(12) {
+        let natural = if distance > 0 {
+            Self::spaced(a, r, total, names, spacing, 0)?.radius as i32
+        } else {
+            108 + spacing.min(100) as i32 / 2
+        };
+        let start = natural + distance.min(320) as i32;
+        for radius in (start..=840).step_by(6) {
             let mut q = Self {
                 center,
                 count: 1,
@@ -397,13 +414,17 @@ impl Route {
                 continue;
             }
             let arc = (longest - 1) as f32 * q.step;
-            let gap = 2. * (pitch / (2. * q.radius)).asin();
+            let gap = 2. * (pitch / (2. * q.radius)).min(1.).asin();
             let full = longest == 360;
-            let n = total.min(if full {
-                (TAU / gap) as i32
+            let n = if pitch > 2. * q.radius {
+                1
             } else {
-                1 + (arc / gap) as i32
-            });
+                total.min(if full {
+                    (TAU / gap) as i32
+                } else {
+                    1 + (arc / gap) as i32
+                })
+            };
             if n <= capacity {
                 continue;
             }
@@ -412,16 +433,26 @@ impl Route {
             if n == 1 && !full {
                 q.angle += arc / 2.
             }
+            if spacing > 0 && !full && n > 1 {
+                q.angle += (arc - gap * (n - 1) as f32) * 0.5;
+            }
             q.step = if full {
                 TAU / n as f32
             } else {
-                arc / (n - 1).max(1) as f32
+                if spacing > 0 {
+                    gap
+                } else {
+                    arc / (n - 1).max(1) as f32
+                }
             };
             best = Some(q);
             capacity = n;
             if n == total {
                 break;
             }
+        }
+        if best.is_none() && distance > 0 {
+            return Self::spaced(a, r, total, names, spacing, 0);
         }
         best
     }
@@ -480,4 +511,36 @@ fn gaming_frame() {
     p.y = 1080 - 35;
     reset_icon(&mut p, Box2(0, 0, 1920, 1080));
     assert_eq!((p.x + w, p.y + h), (1920, 1080));
+}
+#[test]
+fn adjustable_chain() {
+    let a = Box2(0, 0, 1920, 1080);
+    let r = Box2(910, 490, 1010, 590);
+    for count in [2, 6, 12] {
+        let normal = Route::ring(a, r, count, false).unwrap();
+        let wider = Route::spaced(a, r, count, false, 40, 0).unwrap();
+        let further = Route::spaced(a, r, count, false, 40, 70).unwrap();
+        assert!(wider.radius > normal.radius);
+        assert_eq!(further.radius, wider.radius + 70.);
+        assert_eq!(further.count, count);
+        for i in 0..count {
+            let (x, y) = further.point(i as f32);
+            assert_eq!(further.slot(x, y), Some(i as usize))
+        }
+    }
+}
+#[test]
+fn settings_survive() {
+    let mut p = crate::Panel::default();
+    p.extra.radial_gap = 22;
+    p.extra.radial_distance = 78;
+    for name in ["Wii", "GameCube"] {
+        p.extra.systems.push((
+            name.into(),
+            "Dolphin.exe".into(),
+            format!("{name}.ico").into(),
+        ))
+    }
+    let back: crate::Panel = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
+    assert_eq!(back, p);
 }

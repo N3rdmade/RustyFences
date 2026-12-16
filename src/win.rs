@@ -993,6 +993,10 @@ unsafe fn menu(h: HWND, index: i32, _y: i32) {
     }
     if p.extra.chain {
         m.add(63, "Daisy Chain", p.extra.daisy);
+        if p.extra.daisy {
+            m.add(8004, "Extra icon spacing", false);
+            m.add(8005, "Extra distance", false);
+        }
         m.add(65, "Icon names  ›", p.extra.chain_names);
         m.add(66, "Launcher  ›", false);
     } else {
