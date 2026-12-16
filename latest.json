@@ -1,1 +1,1 @@
-{"version": "0.30.0", "bytes": 4906168, "sha256": "9be438c99b341db4677e9cd4ccbf6844d31d4716d14f7ae70d3b0fa20365965c", "notes": "Updates and release notes now come directly from N3rdmade/RustyFences."}
+{"version": "0.31.0", "bytes": 4591029, "sha256": "cd9070b80eb6e9b636ee024d2988ea0b55ab45b416b727539d1b6dce8cbbd3f4", "notes": "Compact gauges, a circular dashboard, draggable readings, adjustable graph sizes and new emulator folder artwork."}

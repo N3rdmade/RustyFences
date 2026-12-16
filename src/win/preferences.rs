@@ -129,7 +129,18 @@ impl Ui {
         round(dc, rect(x - r, y - r, x + r + 1, y + r + 1), BLUE, r);
         label(
             dc,
-            &format!("{}{}", value as i64 - if id == 213 { 64 } else { 0 }, unit),
+            &format!(
+                "{}{}",
+                value as i64
+                    - if id == 213 {
+                        64
+                    } else if id == 215 {
+                        -68
+                    } else {
+                        0
+                    },
+                unit
+            ),
             rect(718, y - 17, 798, y + 17),
             BLUE,
             false,
@@ -221,7 +232,7 @@ impl Ui {
         fill(dc, rect(15, 489, 221, 490), PANEL);
         label(
             dc,
-            "RustyFences    0.30",
+            "RustyFences    0.31",
             rect(22, 501, 224, 540),
             DIM,
             false,
@@ -992,12 +1003,12 @@ impl Ui {
                         202,
                         "Circle gauges",
                         360,
-                        &["Fence accent", "Tile colors"],
+                        &["Accent", "Tiles", "Compact", "Dashboard"],
                         p.extra.graph.wrapping_sub(5) as usize,
                     );
                     label(
                         dc,
-                        "Scroll to view additional drives. History stays intact when switching.",
+                        "Drag gauges to reorder. Scroll for more drives.",
                         rect(230, 242, 795, 279),
                         DIM,
                         false,
@@ -1020,6 +1031,17 @@ impl Ui {
                     false,
                     false,
                 );
+                if p.extra.kind == 1 {
+                    self.slider(
+                        dc,
+                        390,
+                        "Gauge / graph size",
+                        215,
+                        (dashboard::size(p) - 68) as u64,
+                        132,
+                        " px",
+                    );
+                }
                 if p.extra.kind == 0 && p.tab_count() == 1 {
                     self.row(
                         dc,
@@ -1328,8 +1350,16 @@ unsafe fn change(win: HWND, h: HWND, id: i32, x: i32) {
                     };
                 }
             }
-            360 | 361 => p.extra.graph = (id - 355) as u8,
-            270..=274 => p.extra.graph = (id - 270) as u8,
+            360..=363 => {
+                p.extra.graph = (id - 355) as u8;
+                p.extra.graph_size = 0;
+                s.widget.offset = 0;
+            }
+            270..=274 => {
+                p.extra.graph = (id - 270) as u8;
+                p.extra.graph_size = 0;
+                s.widget.offset = 0;
+            }
             280 => {
                 p.extra.chain = false;
                 p.extra.chain_bar = false;
@@ -1359,6 +1389,7 @@ unsafe fn change(win: HWND, h: HWND, id: i32, x: i32) {
                 GetWindowRect(h, &mut r);
                 adjust_gap(p, work(&r), scaled(160) as i16 - 64);
             }
+            215 => p.extra.graph_size = 68 + scaled(132) as u16,
             214 => p.radius = scaled(22) as i32,
             211 => p.panel.letter_size = scaled(32).max(10) as u8,
             212 => p.panel.letter_gap = scaled(12) as u8,
@@ -1591,7 +1622,7 @@ unsafe extern "system" fn dialog(win: HWND, msg: u32, w: usize, l: isize) -> isi
         }
         WM_LBUTTONDOWN => {
             let id = UI.with(|u| u.borrow().hit(x, y));
-            if matches!(id, 211..=214) || (100..=105).contains(&id) || (230..=235).contains(&id) {
+            if matches!(id, 211..=215) || (100..=105).contains(&id) || (230..=235).contains(&id) {
                 UI.with(|u| u.borrow_mut().drag = id);
                 SetCapture(win);
             }

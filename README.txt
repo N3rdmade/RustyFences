@@ -1,4 +1,9 @@
-RustyFences 0.30 beta   /   Windows x64
+RustyFences 0.31 beta   /   Windows x64
+
+New in 0.31
+  Right-click a monitor and choose Compact gauges or Dashboard under Monitor style.
+  Drag readings to swap them. Scroll for more drives. Use Gauge / graph size to resize.
+  Experimental emulator folders use new controller artwork.
 
 New in 0.30
   Updates and release notes now come from https://github.com/N3rdmade/RustyFences.

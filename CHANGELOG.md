@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.31.0
+
+- Updated the experimental emulator launcher artwork.
+- Added compact gauges and a four-reading circular dashboard.
+- Drag gauges to swap readings and adjust gauge or graph size from settings or the context menu.
+
  
 ## 0.30.0
 

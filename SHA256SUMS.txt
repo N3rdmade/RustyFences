@@ -1,2 +1,3 @@
 9be438c99b341db4677e9cd4ccbf6844d31d4716d14f7ae70d3b0fa20365965c  downloads/RustyFences-0.30.0-Setup.exe
-9be438c99b341db4677e9cd4ccbf6844d31d4716d14f7ae70d3b0fa20365965c  downloads/RustyFences-Setup.exe
+cd9070b80eb6e9b636ee024d2988ea0b55ab45b416b727539d1b6dce8cbbd3f4  downloads/RustyFences-0.31.0-Setup.exe
+cd9070b80eb6e9b636ee024d2988ea0b55ab45b416b727539d1b6dce8cbbd3f4  downloads/RustyFences-Setup.exe

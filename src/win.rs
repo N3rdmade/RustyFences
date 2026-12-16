@@ -701,11 +701,21 @@ unsafe fn paint(h: HWND) {
                     p.opt.name_transparency,
                 )
             });
+            let dial = state(h, |s| {
+                (s.p.extra.kind == 1 && s.p.extra.graph == 8 && !s.p.extra.clear_body)
+                    .then(|| dashboard::dial(&s.p))
+            });
             for (i, pix) in pixels.iter_mut().enumerate() {
                 *pix = if i < (w * HEADER) as usize {
                     title_layer(black[i], *pix, bar, head, fade)
                 } else {
-                    over(black[i], *pix, bg, body)
+                    if dial.is_some_and(|(cx, cy, r)| {
+                        (i as i32 % w - cx).pow(2) + (i as i32 / w - cy).pow(2) < (r - 2).pow(2)
+                    }) {
+                        over(black[i], *pix, 0x080f16, body.max(222))
+                    } else {
+                        over(black[i], *pix, bg, body)
+                    }
                 };
             }
             state(h, |s| {
@@ -735,9 +745,20 @@ unsafe fn paint(h: HWND) {
                     let p = &s.p;
                     if p.extra.kind == 1 && p.extra.graph >= 5 {
                         let c = tools::palette(s, frame);
-                        for (i, (r, x, y, radius)) in widgets::rings(s).enumerate() {
-                            let color = if p.extra.graph == 6 {
-                                widgets::tile_color(s.widget.offset + i, c.fg)
+                        if p.extra.graph == 8 {
+                            let (x, y, r) = dashboard::dial(p);
+                            raster::gauge(pixels, w, x, y, r, 100., 0x229865);
+                        }
+                        for (i, r, x, y, radius) in widgets::rings(s) {
+                            let color = if p.extra.graph >= 6 {
+                                widgets::tile_color(
+                                    i,
+                                    if p.extra.graph == 8 && !p.extra.clear_body {
+                                        0xffffff
+                                    } else {
+                                        c.fg
+                                    },
+                                )
                             } else {
                                 c.accent
                             };
@@ -1006,6 +1027,7 @@ unsafe fn menu(h: HWND, index: i32, _y: i32) {
     }
     if p.extra.kind == 1 {
         m.add(57, "Monitor style  ›", false);
+        m.add(8007, "Gauge / graph size", false);
     }
     if file.is_some() {
         m.add(25, "Choose custom icon…", false);
@@ -1143,6 +1165,8 @@ unsafe fn menu(h: HWND, index: i32, _y: i32) {
                 "Match fence",
                 "Circle gauges",
                 "Gauges · Tile colors",
+                "Compact gauges",
+                "Dashboard",
             ]
             .iter()
             .enumerate()
@@ -1150,8 +1174,12 @@ unsafe fn menu(h: HWND, index: i32, _y: i32) {
                 choices.add(100 + i as i32, *name, p.extra.graph == i as u8);
             }
             let id = tools::popup(h, choices);
-            if (100..107).contains(&id) {
-                state(h, |s| s.p.extra.graph = (id - 100) as u8)
+            if (100..109).contains(&id) {
+                state(h, |s| {
+                    s.p.extra.graph = (id - 100) as u8;
+                    s.p.extra.graph_size = 0;
+                    s.widget.offset = 0;
+                })
             }
         }
         21 | 22 | 24 | 25 | 26 => tools::command(h, id, file),
@@ -1514,12 +1542,47 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
     let y = (l >> 16) as i16 as i32;
     let (x, y) = if matches!(
         m,
-        WM_LBUTTONDBLCLK | WM_RBUTTONUP | WM_LBUTTONDOWN | WM_MOUSEMOVE
+        WM_LBUTTONDBLCLK | WM_RBUTTONUP | WM_LBUTTONDOWN | WM_MOUSEMOVE | WM_LBUTTONUP
     ) {
         stack::coords(h, x, y)
     } else {
         (x, y)
     };
+    if matches!(
+        m,
+        WM_MOUSEMOVE
+            | WM_LBUTTONUP
+            | WM_CAPTURECHANGED
+            | WM_CANCELMODE
+            | WM_RBUTTONDOWN
+            | WM_MOUSEWHEEL
+            | WM_KEYDOWN
+    ) && state(h, |s| s.widget.drag.is_some())
+    {
+        if m == WM_MOUSEWHEEL {
+            return 0;
+        }
+        if m == WM_MOUSEMOVE {
+            state(h, |s| {
+                if let Some((_, u, v)) = &mut s.widget.drag {
+                    *u = x;
+                    *v = y;
+                }
+            });
+        } else if m != WM_KEYDOWN || w == VK_ESCAPE as usize {
+            let changed = state(h, |s| {
+                widgets::finish(s, (m == WM_LBUTTONUP).then_some((x, y)))
+            });
+            if GetCapture() == h {
+                ReleaseCapture();
+            }
+            if changed {
+                save()
+            }
+        }
+        InvalidateRect(h, null(), 0);
+        return 0;
+    }
     match m {
         desktop::CREATE => {
             PostThreadMessageW(GetCurrentThreadId(), desktop::CREATE, 0, 0);
@@ -1639,7 +1702,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
                 return 0;
             }
             if state(h, |s| s.p.extra.kind != 0) {
-                state(h, |s| s.widget.scroll(dir));
+                state(h, |s| {
+                    s.widget.scroll(dir);
+                    if s.p.extra.graph == 8 {
+                        s.widget.offset =
+                            s.widget.offset.min(s.widget.rows().len().saturating_sub(4))
+                    }
+                });
                 InvalidateRect(h, null(), 0);
                 return 0;
             }
@@ -1771,6 +1840,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
                 return 0;
             }
             if y >= HEADER && state(h, |s| s.p.extra.kind != 0) {
+                if let Some(i) = state(h, |s| widgets::hit(s, x, y)) {
+                    state(h, |s| {
+                        s.widget.drag = Some((i, x, y));
+                        s.busy = true;
+                    });
+                    SetCapture(h);
+                }
                 return 0;
             }
             if y < HEADER

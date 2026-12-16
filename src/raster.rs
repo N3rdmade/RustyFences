@@ -209,7 +209,8 @@ pub fn gauge(data: &mut [u32], w: i32, cx: i32, cy: i32, r: i32, value: f32, col
         for x in (cx - r).max(0)..(cx + r).min(w) {
             let (u, v) = ((x - cx) as f32 + 0.5, (y - cy) as f32 + 0.5);
             let d = (u * u + v * v).sqrt();
-            let cover = (3.5 - (d - r as f32 + 3.5).abs()).clamp(0., 1.);
+            let half = if r < 54 || r > 100 { 2.25 } else { 3.5 };
+            let cover = (half - (d - r as f32 + half).abs()).clamp(0., 1.);
             if cover == 0. {
                 continue;
             }

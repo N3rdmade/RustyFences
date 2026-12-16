@@ -69,6 +69,7 @@ pub struct Widget {
     graphs: HashMap<String, Vec<f64>>,
     status: String,
     pub offset: usize,
+    pub drag: Option<(usize, i32, i32)>,
 }
 fn text(v: &Value) -> &str {
     v.as_str().unwrap_or("")
@@ -122,6 +123,9 @@ impl Widget {
                     }
                     self.data = v;
                     self.offset = self.offset.min(self.rows().len().saturating_sub(1));
+                    if p.extra.graph == 8 {
+                        self.offset = self.offset.min(self.rows().len().saturating_sub(4));
+                    }
                     self.next = now + 1700;
                 }
             }
@@ -163,9 +167,14 @@ pub unsafe fn draw(dc: HDC, s: &State, b: i32, fg: u32, accent: u32) {
         return;
     }
     if style >= 5 {
-        for (i, (r, x, y, radius)) in rings(s).enumerate() {
-            let accent = if style == 6 {
-                tile_color(a.offset + i, s.p.colors(sync::current()).fg)
+        let fg = if style == 8 && !s.p.extra.clear_body {
+            0xeef5fa
+        } else {
+            fg
+        };
+        for (i, r, x, y, radius) in rings(s) {
+            let accent = if style >= 6 {
+                tile_color(i, fg)
             } else {
                 accent
             };
@@ -175,6 +184,27 @@ pub unsafe fn draw(dc: HDC, s: &State, b: i32, fg: u32, accent: u32) {
             let value = r["value"]
                 .as_f64()
                 .map_or("N/A".into(), |v| format!("{:.0}%", v.clamp(0., 100.)));
+            if style >= 7 || radius < 53 {
+                let span = (radius - 8).max(14);
+                let big = radius >= 39;
+                label(
+                    dc,
+                    text(&r["key"]),
+                    rect(x - span, y - 19, x + span, y),
+                    accent,
+                    false,
+                    true,
+                );
+                label(
+                    dc,
+                    &value,
+                    rect(x - span, y - 1, x + span, y + 20),
+                    fg,
+                    big,
+                    true,
+                );
+                continue;
+            }
             let span = radius - 14;
             label(
                 dc,
@@ -214,7 +244,7 @@ pub unsafe fn draw(dc: HDC, s: &State, b: i32, fg: u32, accent: u32) {
         return;
     }
     let cols = if style == 3 && w >= 370 { 2 } else { 1 };
-    let step = [97, 64, 92, 123, 97][style.min(4) as usize];
+    let step = [97, 64, 92, 123, 97][style.min(4) as usize] + (dashboard::size(&s.p) - 100) / 2;
     for (i, r) in a.rows().iter().enumerate().skip(a.offset) {
         let j = (i - a.offset) as i32;
         let x = j % cols * w / cols + 14;
@@ -257,17 +287,26 @@ pub unsafe fn draw(dc: HDC, s: &State, b: i32, fg: u32, accent: u32) {
         label(dc, name, rect(x, y + 22, u, y + 43), fg, false, false);
         let base = y + step - 10;
         if style == 1 {
-            fill(dc, rect(x, base - 6, u, base), muted);
+            fill(
+                dc,
+                rect(x, base - (step - 50).clamp(4, 32) / 2, u, base),
+                muted,
+            );
             if let Some(v) = value {
                 fill(
                     dc,
-                    rect(x, base - 6, x + ((u - x) as f64 * v / 100.) as i32, base),
+                    rect(
+                        x,
+                        base - (step - 50).clamp(4, 32) / 2,
+                        x + ((u - x) as f64 * v / 100.) as i32,
+                        base,
+                    ),
                     color,
                 )
             }
             continue;
         }
-        let ht = if style == 3 { 44 } else { step - 57 };
+        let ht = if style == 3 { step - 79 } else { step - 57 };
         for t in [0, ht / 2, ht] {
             for px in (x..u).step_by(8) {
                 fill(dc, rect(px, base - t, px + 2, base - t + 1), muted)
@@ -302,31 +341,84 @@ pub unsafe fn draw(dc: HDC, s: &State, b: i32, fg: u32, accent: u32) {
     }
 }
 
-pub fn rings(s: &State) -> impl Iterator<Item = (&Value, i32, i32, i32)> {
-    let w = s.p.w;
-    let cols = (w / 174).max(1).min(s.widget.rows().len().max(1) as i32);
-    let rows = ((s.widget.rows().len() as i32 + cols - 1) / cols)
-        .min((s.p.h - HEADER) / 142)
-        .max(1);
-    let radius = ((w / cols - 16) / 2)
-        .min(((s.p.h - HEADER) / rows - 12) / 2)
-        .clamp(52, 98);
-    s.widget
+fn indices(s: &State) -> Vec<usize> {
+    let keys: Vec<_> = s
+        .widget
         .rows()
         .iter()
-        .skip(s.widget.offset)
-        .enumerate()
-        .map(move |(j, r)| {
-            let j = j as i32;
-            (
-                r,
-                (2 * (j % cols) + 1) * w / (2 * cols),
-                HEADER + 6 + radius + j / cols * (2 * radius + 12),
-                radius,
-            )
-        })
+        .map(|r| text(&r["key"]).to_owned())
+        .collect();
+    dashboard::order(&keys, &s.p.extra.graph_order)
 }
-
+fn slots(s: &State) -> Vec<(i32, i32, i32)> {
+    dashboard::slots(&s.p, s.widget.rows().len())
+}
+pub fn hit(s: &State, x: i32, y: i32) -> Option<usize> {
+    if s.p.extra.kind != 1 || s.p.extra.graph < 5 || s.p.extra.locked {
+        return None;
+    }
+    slots(s)
+        .iter()
+        .take(s.widget.rows().len().saturating_sub(s.widget.offset))
+        .position(|&(cx, cy, r)| (cx - x).pow(2) + (cy - y).pow(2) <= (r + 3).pow(2))
+}
+pub fn rings(s: &State) -> Vec<(usize, &Value, i32, i32, i32)> {
+    let mut order = indices(s);
+    let off = s.widget.offset;
+    let mut held = None;
+    if let Some((from, x, y)) = s.widget.drag {
+        if from + off < order.len() {
+            let to = hit(s, x, y).unwrap_or(from);
+            order.swap(from + off, to + off);
+            held = Some((to, x, y));
+        }
+    }
+    let mut out = Vec::new();
+    let mut last = None;
+    for (j, ((x, y, r), i)) in slots(s)
+        .into_iter()
+        .zip(order.into_iter().skip(off))
+        .enumerate()
+    {
+        if let Some((k, u, v)) = held {
+            if k == j {
+                last = Some((i, &s.widget.rows()[i], u, v.max(HEADER + r), r));
+                continue;
+            }
+        }
+        if y - r < s.p.h {
+            out.push((i, &s.widget.rows()[i], x, y, r));
+        }
+    }
+    out.extend(last);
+    out
+}
+pub fn finish(s: &mut State, point: Option<(i32, i32)>) -> bool {
+    let Some((from, _, _)) = s.widget.drag.take() else {
+        return false;
+    };
+    s.busy = false;
+    let Some(to) = point.and_then(|(x, y)| hit(s, x, y)) else {
+        return false;
+    };
+    let mut order = indices(s);
+    let off = s.widget.offset;
+    if from == to || from + off >= order.len() {
+        return false;
+    }
+    order.swap(from + off, to + off);
+    let mut keys: Vec<_> = order
+        .into_iter()
+        .map(|i| text(&s.widget.rows()[i]["key"]).to_owned())
+        .collect();
+    for k in &s.p.extra.graph_order {
+        if !keys.contains(k) {
+            keys.push(k.clone())
+        }
+    }
+    s.p.extra.graph_order = keys;
+    true
+}
 pub fn tile_color(i: usize, fg: u32) -> u32 {
     if fg < 0x808080 {
         [0x005da5, 0x6131ab, 0x016355, 0x974900, 0x932451][i % 5]

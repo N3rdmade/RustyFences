@@ -86,3 +86,6 @@ Checked items are implemented in the beta build. Windows desktop checks remain o
 
 ## 0.30
 - Verify 0.29 receives 0.30, then verify 0.30 reads the main repository and opens CHANGELOG.md.
+
+## 0.31
+- Check both monitor layouts, drag and cancel, saved order after restart, extra drives, graph resizing and emulator artwork.

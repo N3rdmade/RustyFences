@@ -5,6 +5,8 @@ use std::path::Path;
 pub struct Extras {
     pub kind: u8,
     pub graph: u8,
+    pub graph_size: u16,
+    pub graph_order: Vec<String>,
     pub chain: bool,
     pub chain_names: bool,
     pub names_above: bool,
@@ -179,7 +181,8 @@ impl Panel {
 
         a.edge_gap = b.edge_gap;
         if a.kind == 1 && b.kind == 1 {
-            a.graph = b.graph
+            a.graph = b.graph;
+            a.graph_size = b.graph_size;
         }
         if a.chain && b.chain {
             a.chain_names = b.chain_names;

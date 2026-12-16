@@ -2,6 +2,7 @@
 mod appearance;
 mod arrange;
 mod chain;
+mod dashboard;
 mod features;
 mod flyout;
 mod glide;
@@ -149,7 +150,7 @@ impl Panel {
             .filter(|p| p.extra.kind == 2)
             .count();
         self.panel.pages.retain(|p| p.extra.kind != 2);
-        self.extra.graph = self.extra.graph.min(6);
+        self.extra.graph = self.extra.graph.min(8);
         self.opt.name_transparency = self.opt.name_transparency.min(100);
         self.opt.spacing = self.opt.spacing.clamp(-4, 20);
         self.opt.source = self.opt.source.min(2);
