@@ -9,6 +9,7 @@ pub struct Extras {
     pub chain_names: bool,
     pub names_above: bool,
     pub daisy: bool,
+    pub radial_size: u16,
     pub radial_gap: u16,
     pub radial_distance: u16,
     pub systems: Vec<(String, PathBuf, PathBuf)>,
@@ -226,4 +227,27 @@ fn new_controls_roundtrip() {
     q.normalize();
     assert!(q.extra.daisy && q.extra.names_above && q.extra.chain_names);
     assert_eq!(q.extra.graph, 5);
+}
+pub fn linked(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|v| v.eq_ignore_ascii_case("exe"))
+        && path.is_file()
+}
+pub fn unlinked_names(rows: &[(String, PathBuf, PathBuf)]) -> Vec<&str> {
+    rows.iter()
+        .filter(|v| !linked(&v.1))
+        .map(|v| v.0.as_str())
+        .collect()
+}
+#[test]
+fn unlinked_selection() {
+    let rows = vec![
+        ("PSP".into(), PathBuf::new(), "PSP.ico".into()),
+        ("Wii".into(), "missing.exe".into(), "Wii.ico".into()),
+    ];
+    assert_eq!(unlinked_names(&rows), ["PSP", "Wii"]);
+    let mut p = Panel::default();
+    p.extra.systems = rows;
+    p.pins = vec!["PSP.lnk".into(), "Wii.lnk".into()];
+    assert_eq!(p.items().0.len(), 2);
 }

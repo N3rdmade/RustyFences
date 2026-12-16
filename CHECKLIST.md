@@ -1,4 +1,4 @@
-# RustyFences 0.25 work list
+# RustyFences 0.26 work list
 
 Checked items are implemented in the beta build. Windows desktop checks remain open below.
 
@@ -66,9 +66,16 @@ Checked items are implemented in the beta build. Windows desktop checks remain o
 - [x] Signed edge gap and a smaller desktop gesture threshold.
 - [x] Outside-click dismissal for the desktop picker.
 
-## 0.25 Windows checks
+## 0.26 Windows checks
 
 - [ ] Snap Games to all four edges. Verify zero offset and negative gaps, resize, reset and restart.
 - [ ] Compare colored gauges with Tiles, then switch to single-accent rings.
 - [ ] Open Launcher, change custom art and check the Icon names submenu.
 - [ ] Check for updates with and without GitHub CLI signed in.
+
+## 0.26 Windows checks
+
+- [ ] Create a chain without EXEs and confirm the warning lists each system.
+- [ ] Click a missing system, link its executable, and verify the other icons remain visible.
+- [ ] Confirm the emulator folder uses the supplied controller artwork unless customized.
+- [ ] Test icon size at 32, 56 and 128 px, including dragging on a partial arc.

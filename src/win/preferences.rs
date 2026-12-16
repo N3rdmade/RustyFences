@@ -221,7 +221,7 @@ impl Ui {
         fill(dc, rect(15, 489, 221, 490), PANEL);
         label(
             dc,
-            "RustyFences    0.25",
+            "RustyFences    0.26",
             rect(22, 501, 224, 540),
             DIM,
             false,
@@ -1532,6 +1532,15 @@ pub unsafe fn show(h: HWND) {
     show_page(h, 3)
 }
 pub unsafe fn show_page(h: HWND, page: i32) {
+    show_at(h, page, 0)
+}
+pub unsafe fn show_missing(h: HWND, name: &str) {
+    let index = CONSOLES.iter().position(|v| v.0 == name).unwrap_or(0);
+    show_at(h, 10, index / 5);
+    apply(h);
+    save()
+}
+unsafe fn show_at(h: HWND, page: i32, first: usize) {
     sync::poll(true);
     UI.with(|u| {
         *u.borrow_mut() = Ui {
@@ -1542,6 +1551,15 @@ pub unsafe fn show_page(h: HWND, page: i32) {
         }
     });
 
+    if page == 10 {
+        let rows = UI.with(|u| u.borrow().wizard.rows.clone());
+        let previews = rows.iter().map(|c| preview(&c.art)).collect();
+        UI.with(|u| {
+            let mut u = u.borrow_mut();
+            u.wizard.page = first;
+            u.wizard.previews = previews
+        });
+    }
     let name = wide("RustyFencesAppearance");
     let mut wc: WNDCLASSW = zeroed();
     wc.lpszClassName = name.as_ptr();
@@ -1887,7 +1905,7 @@ impl Ui {
         );
         label(
             dc,
-            "Check systems, link each installed EXE and click a badge to change it.",
+            "Select systems now or link EXEs later. Click a badge to replace it.",
             rect(231, 99, 798, 123),
             DIM,
             false,
@@ -1924,9 +1942,14 @@ impl Ui {
             let (name, hint) = CONSOLES[i];
             label(dc, name, rect(321, y + 3, 597, y + 27), TEXT, true, false);
             let path = c.exe.to_string_lossy();
+            let help = if name == "Switch" {
+                "EXE optional".to_owned()
+            } else {
+                format!("Example – {hint}")
+            };
             label(
                 dc,
-                if path.is_empty() { hint } else { &path },
+                if path.is_empty() { &help } else { &path },
                 rect(321, y + 26, 598, y + 51),
                 DIM,
                 false,
@@ -1985,22 +2008,23 @@ unsafe fn wizard_action(win: HWND, _h: HWND, id: i32) {
         let mut chosen = vec![];
         for (i, c) in rows.into_iter().enumerate().filter(|(_, c)| c.on) {
             let name = CONSOLES[i].0;
-            if !c.exe.is_file()
-                || !c
-                    .exe
-                    .extension()
-                    .is_some_and(|v| v.eq_ignore_ascii_case("exe"))
-                || !c.art.is_file()
-            {
+            if !c.art.is_file() {
                 UI.with(|u| u.borrow_mut().wizard.page = i / 5);
-                alert(win, &format!("Check the emulator EXE and icon for {name}."));
+                alert(
+                    win,
+                    &format!("Choose an icon for {name} or use Reset icon."),
+                );
                 return;
             }
             chosen.push((name.to_string(), c.exe, c.art));
         }
         if chosen.is_empty() {
-            alert(win, "Select at least one system and link its emulator.");
+            alert(win, "Select at least one system.");
             return;
+        }
+        let missing = features::unlinked_names(&chosen);
+        if !missing.is_empty() {
+            alert(win,&format!("Missing emulator EXEs for {}.\n\nTheir icons will still appear. Click an unlinked icon to finish setup.",missing.join(", ")))
         }
         UI.with(|u| u.borrow_mut().wizard.ready = Some(chosen));
         PostMessageW(win, DONE, 1, 0);
@@ -2079,14 +2103,19 @@ unsafe fn install_chain(h: HWND) {
     let data: Vec<_> = chosen
         .iter()
         .zip(&links)
+        .filter(|((_, exe, _), _)| features::linked(exe))
         .map(|((_, exe, art), link)| serde_json::json!({"exe":exe,"art":art,"link":link}))
         .collect();
     if fs::create_dir_all(&dir).is_err()
-        || !widgets::powershell(include_str!("emulators.ps1"))
-            .env("RF_LINKS", data_to_json(&data))
-            .output()
-            .is_ok_and(|v| v.status.success())
-        || !links.iter().all(|p| p.is_file())
+        || (!data.is_empty()
+            && !widgets::powershell(include_str!("emulators.ps1"))
+                .env("RF_LINKS", data_to_json(&data))
+                .output()
+                .is_ok_and(|v| v.status.success()))
+        || chosen
+            .iter()
+            .zip(&links)
+            .any(|(v, p)| features::linked(&v.1) && !p.is_file())
     {
         alert(h,"Windows could not create the emulator shortcuts. Check Windows Script Host and your profile folder.");
         return;
@@ -2098,7 +2127,7 @@ unsafe fn install_chain(h: HWND) {
         p.copy_style(&model);
         p.title = "RustyFence · Emulators".into();
         p.extra.chain_size = 124;
-        p.extra.trigger = Some(dir.clone());
+        p.extra.trigger = None;
         let mut r = zeroed();
         GetWindowRect(h, &mut r);
         let a = work(&r);

@@ -69,7 +69,7 @@ unsafe fn draw(h: HWND, p: &Popup) {
             fill(dc, rect(16, t + 4, W - 16, t + 5), 0x526070);
             continue;
         }
-        if matches!(e.id, 8001 | 8002 | 8004 | 8005) {
+        if matches!(e.id, 8001 | 8002 | 8004 | 8005 | 8006) {
             let (value, max) = geometry(p.owner, e.id);
             label(
                 dc,
@@ -87,7 +87,13 @@ unsafe fn draw(h: HWND, p: &Popup) {
                 false,
                 true,
             );
-            let min = if e.id == 8001 { -64 } else { 0 };
+            let min = if e.id == 8001 {
+                -64
+            } else if e.id == 8006 {
+                32
+            } else {
+                0
+            };
             let pos = 20 + (value - min) * (W - 40) / (max - min);
             fill(dc, rect(20, t + 30, W - 20, t + 33), 0x526070);
             fill(dc, rect(20, t + 30, pos, t + 33), accent);
@@ -153,7 +159,9 @@ unsafe fn draw(h: HWND, p: &Popup) {
 }
 unsafe fn geometry(owner: HWND, id: i32) -> (i32, i32) {
     state(owner, |s| {
-        if id == 8004 {
+        if id == 8006 {
+            (chain::radial_size(&s.p), 128)
+        } else if id == 8004 {
             (s.p.extra.radial_gap as i32, 100)
         } else if id == 8005 {
             (s.p.extra.radial_distance as i32, 320)
@@ -166,7 +174,13 @@ unsafe fn geometry(owner: HWND, id: i32) -> (i32, i32) {
 }
 unsafe fn slide(h: HWND, owner: HWND, id: i32, x: i32, step: i32) {
     let (old, max) = geometry(owner, id);
-    let min = if id == 8001 { -64 } else { 0 };
+    let min = if id == 8001 {
+        -64
+    } else if id == 8006 {
+        32
+    } else {
+        0
+    };
     let value = if step == 0 {
         min + ((x - 20).clamp(0, W - 40) * (max - min) + (W - 40) / 2) / (W - 40)
     } else {
@@ -179,7 +193,9 @@ unsafe fn slide(h: HWND, owner: HWND, id: i32, x: i32, step: i32) {
     GetWindowRect(owner, &mut r);
     let raw = work(&r);
     state(owner, |s| {
-        if id == 8004 {
+        if id == 8006 {
+            s.p.extra.radial_size = value as u16
+        } else if id == 8004 {
             s.p.extra.radial_gap = value as u16
         } else if id == 8005 {
             s.p.extra.radial_distance = value as u16
@@ -205,7 +221,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
     match msg {
         WM_PAINT => draw(h, &*ptr),
         WM_ERASEBKGND => return 1,
-        WM_MOUSEMOVE if matches!((*ptr).pressed, 8001 | 8002 | 8004 | 8005) => {
+        WM_MOUSEMOVE if matches!((*ptr).pressed, 8001 | 8002 | 8004 | 8005 | 8006) => {
             slide(h, (*ptr).owner, (*ptr).pressed, x, 0)
         }
         WM_MOUSEMOVE => {
@@ -217,7 +233,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
         }
         WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
             (*ptr).pressed = (*ptr).menu.hit(x, y);
-            if matches!((*ptr).pressed, 8001 | 8002 | 8004 | 8005) {
+            if matches!((*ptr).pressed, 8001 | 8002 | 8004 | 8005 | 8006) {
                 slide(h, (*ptr).owner, (*ptr).pressed, x, 0);
                 return 0;
             }
@@ -227,7 +243,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
         }
         WM_LBUTTONUP | WM_RBUTTONUP => {
             let id = (*ptr).menu.hit(x, y);
-            if matches!((*ptr).pressed, 8001 | 8002 | 8004 | 8005) {
+            if matches!((*ptr).pressed, 8001 | 8002 | 8004 | 8005 | 8006) {
                 slide(h, (*ptr).owner, (*ptr).pressed, x, 0);
                 (*ptr).pressed = 0;
                 return 0;
@@ -241,13 +257,15 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             let key = w as u16;
             let menu = &(*ptr).menu;
             match key {
-                VK_LEFT | VK_RIGHT if matches!((*ptr).hot, 8001 | 8002 | 8004 | 8005) => slide(
-                    h,
-                    (*ptr).owner,
-                    (*ptr).hot,
-                    0,
-                    if key == VK_LEFT { -1 } else { 1 },
-                ),
+                VK_LEFT | VK_RIGHT if matches!((*ptr).hot, 8001 | 8002 | 8004 | 8005 | 8006) => {
+                    slide(
+                        h,
+                        (*ptr).owner,
+                        (*ptr).hot,
+                        0,
+                        if key == VK_LEFT { -1 } else { 1 },
+                    )
+                }
                 VK_ESCAPE => finish(0),
                 VK_RETURN | VK_SPACE => finish((*ptr).hot),
                 VK_F2 => finish(3),

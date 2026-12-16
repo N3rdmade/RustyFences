@@ -4,15 +4,15 @@ Windows x64 desktop fences with hover expansion, folder gates, animated ChainLin
  
 ## Experimental emulator setup
 
-Open Settings → Experimental from an ordinary fence. Check the systems you use, browse for each installed EXE and click a badge to replace it. Scroll or use the arrows for additional systems. Save & create Daisy Chain places a launcher near the center of the screen. To edit it, open Experimental from that launcher. No emulator or games are bundled. Windows Script Host creates local shortcuts under %APPDATA%\\RustyFences\\Emulators.
+Open Settings → Experimental from an ordinary fence. Check the systems you use. EXE links are optional. Save lists missing links and keeps their badges visible. Click an unlinked badge to open its settings page. Click a badge in settings to change the image. Scroll or use the arrows for additional systems. Save & create Daisy Chain places a launcher near the center of the screen. To edit it, open Experimental from that launcher. No emulator or games are bundled. Windows Script Host creates local shortcuts under %APPDATA%\\RustyFences\\Emulators.
 
-The right-click menu shows Extra icon spacing and Extra distance when Daisy Chain is enabled. Values add to the automatic minimum. Full circles keep equal angular spacing. Near the edge, shortcuts form an arc. Scroll to reach overflow.
+The right-click menu shows Icon size (32–128 px), Extra icon spacing and Extra distance when Daisy Chain is enabled. Spacing and distance add to the automatic minimum. Full circles keep equal angular spacing. Near the edge, shortcuts form an arc. Scroll to reach overflow.
 
 The original twelve console badges are by Pooterman. Generated additions cover PS3, PS4, Wii, Wii U, Nintendo 3DS, GameCube, Switch, Xbox and Xbox 360.
 
 ## Updates
 
-**Current version 0.25.0** · [Download the Windows installer](https://github.com/N3rdmade/RustyFences/raw/refs/heads/main/downloads/RustyFences-Setup.exe) · [SHA-256](latest.json)
+**Current version 0.26.0** · [Download the Windows installer](https://github.com/N3rdmade/RustyFences/raw/refs/heads/main/downloads/RustyFences-Setup.exe) · [SHA-256](latest.json)
 
 Exit RustyFences before running Setup. Existing layouts stay in your Windows profile. The installer is unsigned.
 

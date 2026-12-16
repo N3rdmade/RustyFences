@@ -40,7 +40,7 @@ impl Menu {
             y += match e.id {
                 0 => 9,
                 13 => row + 8,
-                8001 | 8002 | 8004 | 8005 => 44,
+                8001 | 8002 | 8004 | 8005 | 8006 => 44,
                 _ => row,
             };
             e.bottom = y;
@@ -153,11 +153,12 @@ fn slider_hit_areas() {
     let mut menu = Menu::new();
     menu.add(8001, "Edge gap", false);
     menu.add(8002, "Corners", false);
+    menu.add(8006, "Icon size", false);
     menu.add(8004, "Extra icon spacing", false);
     menu.add(8005, "Extra distance", false);
     menu.add(3, "Rename", false);
     menu.layout(1080);
-    for row in &menu.rows[2..6] {
+    for row in &menu.rows[2..7] {
         assert_eq!(row.bottom - row.top, 44);
         for x in [20, 128, 236] {
             assert_eq!(menu.hit(x, row.top + 32), row.id);

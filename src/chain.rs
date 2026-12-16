@@ -217,6 +217,7 @@ fn swaps_in_scrolled_chain() {
         let s = Route {
             center: (-400, 300),
             line: (dx * 76, dy * 76),
+            hit: 44,
             radius: 0.,
             angle: 0.,
             step: 0.,
@@ -289,6 +290,7 @@ fn reorder_chain_then_reload() {
         let strip = Route {
             center: (-300, 400),
             line: (dx * 76, dy * 76),
+            hit: 44,
             radius: 0.,
             angle: 0.,
             step: 0.,
@@ -319,6 +321,7 @@ pub struct Route {
     pub count: i32,
     pub offset: usize,
     pub line: (i32, i32),
+    pub hit: i32,
     pub radius: f32,
     pub angle: f32,
     pub step: f32,
@@ -350,13 +353,14 @@ impl Route {
                 ((x - u).pow(2) + (y - v).pow(2), i)
             })
             .min()
-            .filter(|(d, _)| *d <= 44 * 44)
+            .filter(|(d, _)| *d <= self.hit * self.hit)
             .map(|(_, i)| self.offset + i as usize)
     }
     #[cfg(test)]
     pub fn ring(a: Box2, r: Box2, total: i32, names: bool) -> Option<Self> {
         Self::spaced(a, r, total, names, 0, 0)
     }
+    #[cfg(test)]
     pub fn spaced(
         a: Box2,
         r: Box2,
@@ -365,14 +369,27 @@ impl Route {
         spacing: u16,
         distance: u16,
     ) -> Option<Self> {
+        Self::sized(a, r, total, names, spacing, distance, 56)
+    }
+    pub fn sized(
+        a: Box2,
+        r: Box2,
+        total: i32,
+        names: bool,
+        spacing: u16,
+        distance: u16,
+        size: i32,
+    ) -> Option<Self> {
         use std::f32::consts::{FRAC_PI_2, TAU};
         let center = ((r.0 + r.2) / 2, (r.1 + r.3) / 2);
-        let pad = if names { 62 } else { 46 };
-        let pitch = (if names { 131.0 } else { 84.0 }) + spacing.min(100) as f32;
+        let side = (size / 2 + 18).max(if names { 39 } else { 0 });
+        let pad = if names { side + 18 } else { side };
+        let pitch =
+            (if names { 131.0 } else { 84.0 }) + (size - 56) as f32 + spacing.min(100) as f32;
         let mut best = None;
         let mut capacity = 0;
         let natural = if distance > 0 {
-            Self::spaced(a, r, total, names, spacing, 0)?.radius as i32
+            Self::sized(a, r, total, names, spacing, 0, size)?.radius as i32
         } else {
             108 + spacing.min(100) as i32 / 2
         };
@@ -383,6 +400,7 @@ impl Route {
                 count: 1,
                 offset: 0,
                 line: (0, 0),
+                hit: size / 2 + 16,
                 radius: radius as f32,
                 angle: -FRAC_PI_2,
                 step: TAU / 360.,
@@ -392,11 +410,11 @@ impl Route {
             let mut start = 0;
             for k in 0..720 {
                 let (x, y) = q.point((k % 360) as f32);
-                if x >= a.0 + 46
-                    && x <= a.2 - 46
+                if x >= a.0 + side
+                    && x <= a.2 - side
                     && y >= a.1 + pad
                     && y <= a.3 - pad
-                    && (x < r.0 - 46 || x > r.2 + 46 || y < r.1 - pad || y > r.3 + pad)
+                    && (x < r.0 - side || x > r.2 + side || y < r.1 - pad || y > r.3 + pad)
                 {
                     run += 1;
                     if run > longest {
@@ -452,7 +470,7 @@ impl Route {
             }
         }
         if best.is_none() && distance > 0 {
-            return Self::spaced(a, r, total, names, spacing, 0);
+            return Self::sized(a, r, total, names, spacing, 0, size);
         }
         best
     }
@@ -543,4 +561,42 @@ fn settings_survive() {
     }
     let back: crate::Panel = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
     assert_eq!(back, p);
+}
+pub fn radial_size(p: &crate::Panel) -> i32 {
+    match p.extra.radial_size {
+        0 => 56,
+        n => n.clamp(32, 128) as i32,
+    }
+}
+pub fn emulator_pixels(n: usize) -> Vec<u32> {
+    static ART: std::sync::OnceLock<Vec<u32>> = std::sync::OnceLock::new();
+    let art = ART.get_or_init(|| {
+        include_bytes!("win/Emulator.bgra")
+            .chunks_exact(4)
+            .map(|b| {
+                let a = b[3] as u32;
+                let c = |i: usize| (b[i] as u32 * a + 127) / 255;
+                a << 24 | c(2) << 16 | c(1) << 8 | c(0)
+            })
+            .collect()
+    });
+    crate::raster::scale_frame(art, 690, 690, n, n)
+}
+#[test]
+fn size_and_hits() {
+    let a = Box2(0, 0, 1920, 1080);
+    for n in [32, 56, 96, 128] {
+        for r in [Box2(0, 0, 124, 124), Box2(900, 480, 1024, 604)] {
+            let q = Route::sized(a, r, 10, true, 0, 0, n).unwrap();
+            for i in 0..q.count {
+                let (x, y) = q.point(i as f32);
+                assert_eq!(q.slot(x + n / 2, y), Some(i as usize));
+                assert!(y > n / 2 + 20 && x > n / 2)
+            }
+        }
+    }
+    let icon = emulator_pixels(124);
+    assert_eq!(icon.len(), 124 * 124);
+    assert!(icon[62 * 124 + 62] >> 24 > 200);
+    assert!(icon[0] >> 24 < 15);
 }

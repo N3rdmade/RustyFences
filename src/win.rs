@@ -885,6 +885,19 @@ unsafe fn end_edit(h: HWND, commit: bool) {
     InvalidateRect(h, null(), 0);
 }
 unsafe fn launch(h: HWND, path: PathBuf) {
+    if path.starts_with(config().with_file_name("Emulators")) {
+        let name = path.file_stem().unwrap_or_default().to_string_lossy();
+        let missing = state(h, |s| {
+            s.p.extra
+                .systems
+                .iter()
+                .any(|v| v.0 == name && !features::linked(&v.1))
+        });
+        if missing {
+            preferences::show_missing(h, &name);
+            return;
+        }
+    }
     // Ask the Shell to handle the original item, including a link's arguments,
     // custom working directory and any registered URL protocol.
     let file = wide(&path);
@@ -994,6 +1007,7 @@ unsafe fn menu(h: HWND, index: i32, _y: i32) {
     if p.extra.chain {
         m.add(63, "Daisy Chain", p.extra.daisy);
         if p.extra.daisy {
+            m.add(8006, "Icon size", false);
             m.add(8004, "Extra icon spacing", false);
             m.add(8005, "Extra distance", false);
         }

@@ -52,6 +52,20 @@ pub unsafe fn paint(h: HWND) {
     let mut r = zeroed();
     GetClientRect(h, &mut r);
     let n = r.right.clamp(chain::ICON_MIN, chain::ICON_MAX);
+    if state(h, |s| {
+        !s.p.extra.gaming
+            && !s.p.extra.systems.is_empty()
+            && s.p.extra.trigger.as_ref().is_none_or(|p| p.is_dir())
+    }) {
+        let pixels = chain::emulator_pixels(n as usize);
+        frame(h, n, n, |_, data| {
+            for (d, p) in data.iter_mut().zip(pixels) {
+                *d = p.max(0x01000000)
+            }
+        });
+        EndPaint(h, &ps);
+        return;
+    }
     if state(h, |s| s.p.extra.gaming) {
         let b = r.bottom.max(1);
         let pixels = crate::chain::game_pixels(n as usize, b as usize);
@@ -140,10 +154,11 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
             s.p.colors(sync::current()).fg,
         )
     });
+    let requested = state(h, |s| chain::radial_size(&s.p));
     let ring = if daisy {
         {
             let (g, d) = state(h, |s| (s.p.extra.radial_gap, s.p.extra.radial_distance));
-            chain::Route::spaced(work(&r), bx(r), files.len() as i32, names, g, d)
+            chain::Route::sized(work(&r), bx(r), files.len() as i32, names, g, d, requested)
         }
     } else {
         None
@@ -168,11 +183,14 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
     } else {
         y
     };
+    let base = if ring.is_some() { requested } else { 56 };
+    let half = base / 2 + 10;
     let route = ring.unwrap_or(chain::Route {
         center: (x, y),
         count: cap.min(files.len() as i32),
         offset: 0,
         line: (dx * pitch, dy * pitch),
+        hit: 44,
         radius: 0.,
         angle: 0.,
         step: 0.,
@@ -188,9 +206,11 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
         right = right.max(u);
         bottom = bottom.max(v);
     }
-    left -= 46;
-    top -= 64;
-    let (w, b) = (right + 46 - left, bottom + 64 - top);
+    let mx = (half + 8).max(46);
+    let my = half + 26;
+    left -= mx;
+    top -= my;
+    let (w, b) = (right + mx - left, bottom + my - top);
     let class = wide("RustyFencesChainStrip");
     let mut wc: WNDCLASSW = zeroed();
     wc.lpfnWndProc = Some(strip_proc);
@@ -369,7 +389,7 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                                 .find(|v| v.0 == path)
                                 .map(|v| v.1.clone())
                                 .unwrap_or_else(|| path.clone()),
-                            s.p.size,
+                            base,
                         )
                     });
                     drag::begin_at(h, pop, path.clone(), index, msg.pt);
@@ -412,7 +432,8 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                 if !dragging
                     && (embedded || PtInRect(&r, pt) == 0)
                     && (if ring.is_some() {
-                        (pt.x - x).pow(2) + (pt.y - y).pow(2) > (route.radius as i32 + 68).pow(2)
+                        (pt.x - x).pow(2) + (pt.y - y).pow(2)
+                            > (route.radius as i32 + my + 4).pow(2)
                     } else {
                         across > 70 || along < -49 || along > len + 68
                     })
@@ -514,9 +535,9 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                 frame(pop, w, b, |dc, data| {
                     for i in 0..count {
                         let (cx, cy) = route.point(i as f32);
-                        for j in cy - top - 38..cy - top + 38 {
-                            let k = (j * w + cx - left - 38) as usize;
-                            data[k..k + 76].fill(0x01000000);
+                        for j in cy - top - half..cy - top + half {
+                            let k = (j * w + cx - left - half) as usize;
+                            data[k..k + (2 * half) as usize].fill(0x01000000);
                         }
                     }
                     for i in (0..count)
@@ -550,10 +571,10 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                         };
                         let t = (now - since) as f32 / 1000.;
                         let n = if i == hot {
-                            (76. - 20. * (-10. * t).exp() * (21. * t).cos() + 2. * (t * 5.).sin())
-                                as i32
+                            (base as f32 + 20. - 20. * (-10. * t).exp() * (21. * t).cos()
+                                + 2. * (t * 5.).sin()) as i32
                         } else {
-                            56
+                            base
                         };
                         let u = cx - left - n / 2;
                         let v = cy - top - n / 2;
