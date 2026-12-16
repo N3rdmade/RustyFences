@@ -229,9 +229,11 @@ fn new_controls_roundtrip() {
     assert_eq!(q.extra.graph, 5);
 }
 pub fn linked(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|v| v.eq_ignore_ascii_case("exe"))
-        && path.is_file()
+    path.is_dir()
+        || path
+            .extension()
+            .is_some_and(|v| v.eq_ignore_ascii_case("exe"))
+            && path.is_file()
 }
 pub fn unlinked_names(rows: &[(String, PathBuf, PathBuf)]) -> Vec<&str> {
     rows.iter()
@@ -250,4 +252,21 @@ fn unlinked_selection() {
     p.extra.systems = rows;
     p.pins = vec!["PSP.lnk".into(), "Wii.lnk".into()];
     assert_eq!(p.items().0.len(), 2);
+}
+
+#[test]
+fn folder_counts_as_emulator_link() {
+    let dir = std::env::temp_dir().join(format!("RustyFences folder test {}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let exe = dir.join("Emulator.EXE");
+    fs::write(&exe, b"").unwrap();
+    let rows = vec![
+        ("Wii".into(), dir.clone(), PathBuf::new()),
+        ("PS2".into(), exe.clone(), PathBuf::new()),
+        ("Xbox".into(), PathBuf::new(), PathBuf::new()),
+    ];
+    assert_eq!(unlinked_names(&rows), ["Xbox"]);
+    fs::remove_file(exe).unwrap();
+    fs::remove_dir(dir).unwrap();
+    assert_eq!(unlinked_names(&rows), ["Wii", "PS2", "Xbox"]);
 }

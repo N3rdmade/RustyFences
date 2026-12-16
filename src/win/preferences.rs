@@ -221,7 +221,7 @@ impl Ui {
         fill(dc, rect(15, 489, 221, 490), PANEL);
         label(
             dc,
-            "RustyFences    0.26",
+            "RustyFences    0.27",
             rect(22, 501, 224, 540),
             DIM,
             false,
@@ -1070,7 +1070,7 @@ unsafe fn change(win: HWND, h: HWND, id: i32, x: i32) {
     if id == 0 {
         return;
     }
-    if (500..=599).contains(&id) {
+    if (500..=614).contains(&id) {
         wizard_action(win, h, id);
         InvalidateRect(win, null(), 0);
         return;
@@ -1905,7 +1905,7 @@ impl Ui {
         );
         label(
             dc,
-            "Select systems now or link EXEs later. Click a badge to replace it.",
+            "Link a folder or EXE now or later. Click a badge to replace it.",
             rect(231, 99, 798, 123),
             DIM,
             false,
@@ -1924,7 +1924,7 @@ impl Ui {
         for i in start..(start + 5).min(CONSOLES.len()) {
             let y = 132 + ((i - start) as i32) * 58;
             let c = self.wizard.rows[i].clone();
-            let id = 510 + i as i32 * 4;
+            let id = 510 + i as i32 * 5;
             round(dc, rect(223, y, 799, y + 54), CARD, 7);
             self.chip(
                 dc,
@@ -1940,31 +1940,35 @@ impl Ui {
             }
             self.buttons.push((rect(262, y, 318, y + 53), id + 1));
             let (name, hint) = CONSOLES[i];
-            label(dc, name, rect(321, y + 3, 597, y + 27), TEXT, true, false);
+            label(dc, name, rect(321, y + 3, 501, y + 27), TEXT, true, false);
             let path = c.exe.to_string_lossy();
             let help = if name == "Switch" {
-                "EXE optional".to_owned()
+                "Folder or EXE optional".to_owned()
             } else {
                 format!("Example – {hint}")
             };
             label(
                 dc,
                 if path.is_empty() { &help } else { &path },
-                rect(321, y + 26, 598, y + 51),
+                rect(321, y + 26, 501, y + 51),
                 DIM,
                 false,
                 false,
             );
+            let folder = c.exe.is_dir();
             self.chip(
                 dc,
-                rect(601, y + 10, 692, y + 44),
+                rect(507, y + 10, 606, y + 44),
+                id + 4,
+                "Link folder",
+                folder,
+            );
+            self.chip(
+                dc,
+                rect(611, y + 10, 693, y + 44),
                 id + 2,
-                if path.is_empty() {
-                    "Link EXE"
-                } else {
-                    "Change"
-                },
-                false,
+                "Link EXE",
+                !folder && !path.is_empty(),
             );
             self.chip(
                 dc,
@@ -2024,7 +2028,7 @@ unsafe fn wizard_action(win: HWND, _h: HWND, id: i32) {
         }
         let missing = features::unlinked_names(&chosen);
         if !missing.is_empty() {
-            alert(win,&format!("Missing emulator EXEs for {}.\n\nTheir icons will still appear. Click an unlinked icon to finish setup.",missing.join(", ")))
+            alert(win,&format!("No available folder or EXE for {}.\n\nTheir icons will still appear. Click an unlinked icon to finish setup.",missing.join(", ")))
         }
         UI.with(|u| u.borrow_mut().wizard.ready = Some(chosen));
         PostMessageW(win, DONE, 1, 0);
@@ -2033,12 +2037,14 @@ unsafe fn wizard_action(win: HWND, _h: HWND, id: i32) {
     if id < 510 {
         return;
     }
-    let i = ((id - 510) / 4) as usize;
+    let i = ((id - 510) / 5) as usize;
     if i >= CONSOLES.len() {
         return;
     }
-    let action = (id - 510) % 4;
-    let path = if action == 1 || action == 2 {
+    let action = (id - 510) % 5;
+    let path = if action == 4 {
+        choose_folder(win, "Choose a folder to open from this badge")
+    } else if action == 1 || action == 2 {
         tools::choose_file(win, action == 2)
     } else {
         None
@@ -2053,7 +2059,7 @@ unsafe fn wizard_action(win: HWND, _h: HWND, id: i32) {
                     c.art = p
                 }
             }
-            2 => {
+            2 | 4 => {
                 if let Some(p) = path {
                     c.exe = p;
                     c.on = true
@@ -2104,7 +2110,7 @@ unsafe fn install_chain(h: HWND) {
         .iter()
         .zip(&links)
         .filter(|((_, exe, _), _)| features::linked(exe))
-        .map(|((_, exe, art), link)| serde_json::json!({"exe":exe,"art":art,"link":link}))
+        .map(|((_, exe, art), link)| serde_json::json!({"target":exe,"folder":exe.is_dir(),"art":art,"link":link}))
         .collect();
     if fs::create_dir_all(&dir).is_err()
         || (!data.is_empty()

@@ -829,8 +829,11 @@ unsafe fn paint(h: HWND) {
     EndPaint(h, &ps);
 }
 unsafe fn choose(h: HWND) -> Option<PathBuf> {
+    choose_folder(h, "Choose a live folder for this fence")
+}
+unsafe fn choose_folder(h: HWND, prompt: &str) -> Option<PathBuf> {
     let mut info: BROWSEINFOW = zeroed();
-    let title = wide("Choose a live folder for this fence");
+    let title = wide(prompt);
     info.hwndOwner = h;
     info.lpszTitle = title.as_ptr();
     info.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
