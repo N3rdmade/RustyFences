@@ -1,6 +1,6 @@
 use serde::Deserialize;
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
-pub const ROOT: &str = "/N3rdmade/RustyFences-Releases/main";
+pub const ROOT: &str = "/N3rdmade/RustyFences/main";
 pub const MAX: u64 = 64 * 1024 * 1024;
 #[derive(Debug, Deserialize, Clone)]
 pub struct Release {
@@ -75,6 +75,9 @@ mod tests {
         assert!(r.accepts(&d, &"A".repeat(64)));
         assert!(!r.accepts(&d, &"0".repeat(64)));
         assert!(!r.accepts(&d[1..], &r.sha256));
-        assert!(r.path().ends_with("/downloads/RustyFences-2.0.0-Setup.exe"));
+        assert_eq!(
+            r.path(),
+            "/N3rdmade/RustyFences/main/downloads/RustyFences-2.0.0-Setup.exe"
+        );
     }
 }

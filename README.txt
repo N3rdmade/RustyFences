@@ -1,4 +1,7 @@
-RustyFences 0.29 beta   /   Windows x64
+RustyFences 0.30 beta   /   Windows x64
+
+New in 0.30
+  Updates and release notes now come from https://github.com/N3rdmade/RustyFences.
 
 New in 0.29
   Settings → About & updates checks GitHub at startup and daily.

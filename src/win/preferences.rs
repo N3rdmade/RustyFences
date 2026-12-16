@@ -221,7 +221,7 @@ impl Ui {
         fill(dc, rect(15, 489, 221, 490), PANEL);
         label(
             dc,
-            "RustyFences    0.29",
+            "RustyFences    0.30",
             rect(22, 501, 224, 540),
             DIM,
             false,

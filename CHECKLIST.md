@@ -83,3 +83,6 @@ Checked items are implemented in the beta build. Windows desktop checks remain o
 ## 0.29
 - Test offline startup, automatic checks off after restart, manual checks and corrupt downloads.
 - Test both restart now and installation on exit with startup enabled and disabled.
+
+## 0.30
+- Verify 0.29 receives 0.30, then verify 0.30 reads the main repository and opens CHANGELOG.md.

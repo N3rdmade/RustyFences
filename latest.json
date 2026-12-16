@@ -1,1 +1,1 @@
-{"version": "0.29.0", "bytes": 4905866, "sha256": "bb3d90fd45dc47856dee0fb79a039669a98b7e7402e1f89f25004250749fa28a", "notes": "Built-in automatic updates without a GitHub account or CLI."}
+{"version": "0.30.0", "bytes": 4906168, "sha256": "9be438c99b341db4677e9cd4ccbf6844d31d4716d14f7ae70d3b0fa20365965c", "notes": "Updates and release notes now come directly from N3rdmade/RustyFences."}

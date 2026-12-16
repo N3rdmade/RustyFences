@@ -1,23 +1,31 @@
 # RustyFences
 
-Windows x64 desktop fences with hover expansion, folder gates, animated ChainLinks, monitor gauges and tabbed layouts.
- 
-## Experimental emulator setup
+Organize a Windows desktop with panels that roll away, live folders and animated shortcut launchers.
 
-Open Settings → Experimental from an ordinary fence. Check the systems you use. Choose Link folder to open a directory or Link EXE to run a program. Either counts as linked. Both are optional. Save lists missing links and keeps their badges visible. Click an unlinked badge to open its settings page. Click a badge in settings to change the image. Scroll or use the arrows for additional systems. Save & create Daisy Chain places a launcher near the center of the screen. To edit it, open Experimental from that launcher. No emulator or games are bundled. Windows Script Host creates local shortcuts under %APPDATA%\\RustyFences\\Emulators.
+[**Download RustyFences 0.30.0 for Windows x64**](https://raw.githubusercontent.com/N3rdmade/RustyFences/main/downloads/RustyFences-0.30.0-Setup.exe) · [Release notes](CHANGELOG.md) · [SHA-256](SHA256SUMS.txt)
 
-The right-click menu shows Icon size (32–128 px), Icon spacing (−40 to 100 px) and Folder distance (−96 to 320 px) when Daisy Chain is enabled. Negative values tighten the layout within the available space. Full circles keep equal angular spacing. Near the edge, shortcuts form an arc. Scroll to reach overflow.
+## Get started
 
-The original twelve console badges are by Pooterman. Generated additions cover PS3, PS4, Wii, Wii U, Nintendo 3DS, GameCube, Switch, Xbox and Xbox 360.
+1. Exit any older version from its right-click menu. Run the unsigned installer for your Windows account. You can choose to start with Windows.
+2. Open RustyFences from Start. Drag a rectangle on the desktop to choose a panel type, or right-click the desktop and select **Create RustyFence**.
+3. Drop shortcuts onto a fence. Drag its title to dock it, hover to expand it and right-click to customize it.
+
+For folder browsing and file selection, install RustyFiles with the 1.2.2 picker protocol. If detection fails, choose its executable under **Settings → About & updates**.
+
+## Choose your layout
+
+- **RustyFence** groups shortcuts in a collapsible panel. Customize colors, fonts, transparency and corners.
+- **Gate** shows a live folder.
+- **ChainLink** expands shortcuts from a launcher. Enable Daisy Chain for a circular layout and adjust icon size, spacing and distance. Find emulator setup under **Settings → Experimental**.
+- **System monitor** displays resource usage with graphs, tiles or gauges.
 
 ## Updates
 
-**Current version 0.29.0** · [Download the Windows installer](https://github.com/N3rdmade/RustyFences/raw/refs/heads/main/downloads/RustyFences-Setup.exe) · [SHA-256](latest.json)
+Starting with 0.30, the app checks this repository on launch and daily. It downloads newer installers over HTTPS and checks their size and SHA-256 before offering to restart. Choose **No** to install when you exit. Your layout and startup preference carry over.
 
-Exit RustyFences before running Setup. Existing layouts stay in your Windows profile. The installer is unsigned.
+Use **Settings → About & updates** for manual checks or to turn automatic updates off. No GitHub account or command-line tools are required. Version 0.29 can update automatically. Install 0.30 manually if you use an earlier version.
 
-Open **Settings → About & updates** for automatic or manual checks. Updates use the public N3rdmade/RustyFences-Releases repository. Publish the versioned installer under downloads/ and latest.json together. Keep source files here.
-
+Thanks to Pooterman for the original console badges. Games and emulators are supplied separately.
 ## RustyFiles
 
 Folder navigation and file selection use RustyFiles directly. If needed, set the full path to rustyfiles.exe in About & updates. The picker uses the RustyFiles 1.2.2 named-pipe protocol. There is no fallback to Explorer.
@@ -33,6 +41,6 @@ Copy-Item target/release/RustyFences.exe .
 makensis setup.nsi
 ```
 
-For a new version update Cargo.toml, Cargo.lock, the displayed version, setup.nsi and the documentation. Replace downloads/RustyFences-Setup.exe and latest.json together in one commit. Use Get-FileHash with SHA256 on the installer. The updater checks the version against the compiled Cargo version and validates the downloaded file against the manifest. Keep write access restricted.
+For a new version update Cargo.toml, Cargo.lock, the displayed version, setup.nsi and the documentation. Publish downloads/RustyFences-VERSION-Setup.exe, downloads/RustyFences-Setup.exe and latest.json together in one commit. Use Get-FileHash with SHA256 on the installer. The updater checks the version against the compiled Cargo version and validates the downloaded file against the manifest. Keep write access restricted.
 
 See [usage notes](README.txt) for controls and [test checklist](CHECKLIST.md) for desktop checks.

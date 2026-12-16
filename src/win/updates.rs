@@ -321,7 +321,7 @@ pub unsafe fn on_exit() {
     }
 }
 pub unsafe fn website(h: HWND) {
-    let url = "https://github.com/N3rdmade/RustyFences-Releases";
+    let url = "https://github.com/N3rdmade/RustyFences/blob/main/CHANGELOG.md";
     if ShellExecuteW(
         h,
         wide("open").as_ptr(),
