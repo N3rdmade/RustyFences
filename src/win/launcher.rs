@@ -144,13 +144,12 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
     }
     let a = work(&rect(x, y, x + 1, y + 1));
 
-    let (names, above, daisy, face, hide, fg) = state(h, |s| {
+    let (names, above, daisy, face, fg) = state(h, |s| {
         (
             !embedded && s.p.extra.chain_names,
             s.p.extra.names_above,
             !embedded && s.p.extra.daisy,
             s.p.panel.icon_font.clone(),
-            s.p.hide_extensions,
             s.p.colors(sync::current()).fg,
         )
     });
@@ -368,7 +367,7 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
         match msg.message {
             WM_RBUTTONDOWN => {}
             WM_RBUTTONUP => {
-                if !embedded && hot >= 0 {
+                if hot >= 0 && (hot as usize + offset) < files.len() {
                     context = Some(offset as i32 + hot)
                 }
                 break;
@@ -498,11 +497,7 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                             SWP_NOACTIVATE,
                         );
                         let path = &files[offset + hot as usize];
-                        let name = items::label_for(
-                            path,
-                            path.is_dir(),
-                            state(h, |s| s.p.hide_extensions),
-                        );
+                        let name = state(h, |s| s.p.display_label(path, path.is_dir()));
                         frame(tip, 174, 28, |dc, data| {
                             fill(dc, rect(0, 0, 174, 28), 0x151820);
                             label(dc, &name, rect(9, 0, 165, 28), 0xffffff, false, true);
@@ -581,7 +576,7 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                         cache[&(offset + i as usize)].stamp(dc, data, w, u, v, n);
                         if names && ready {
                             let path = &files[offset + i as usize];
-                            let title = items::label_for(path, path.is_dir(), hide);
+                            let title = state(h, |s| s.p.display_label(path, path.is_dir()));
                             let ty = cy - top + if above { -n / 2 - 21 } else { n / 2 + 1 };
                             caption(dc, data, w, cx - left, ty, &title, &face, fg);
                         }
@@ -613,7 +608,7 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
         s.glide = Default::default();
     });
     if let Some(i) = context {
-        menu(h, i, 0);
+        menu_for(h, i, files.get(i as usize).cloned());
         return;
     }
     if let Some(path) = pick {

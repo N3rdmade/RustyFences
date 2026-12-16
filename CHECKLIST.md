@@ -89,3 +89,8 @@ Checked items are implemented in the beta build. Windows desktop checks remain o
 
 ## 0.31
 - Check both monitor layouts, drag and cancel, saved order after restart, extra drives, graph resizing and emulator artwork.
+
+## 0.32
+- Test an empty desktop drag vs icon movement, shortcut and folder shell actions, and cancellation.
+- Check personal desktop drop, move between panels, unpin, undo, restart, uninstall and previously hidden files.
+- Verify item labels, icon replacement and reset on both regular and circular launchers.

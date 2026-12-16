@@ -1,4 +1,10 @@
-RustyFences 0.31 beta   /   Windows x64
+RustyFences 0.32 beta   /   Windows x64
+
+New in 0.32
+  Desktop drops temporarily mark your own desktop items Hidden. Unpin or exit to restore.
+  Right-click a pin to toggle Hide on desktop, rename its label or change its icon.
+  Create RustyFence ChainLink leaves your original visible. Look under Show more options.
+  Tools and layouts also offers ChainLink from file and ChainLink from folder.
 
 New in 0.31
   Right-click a monitor and choose Compact gauges or Dashboard under Monitor style.

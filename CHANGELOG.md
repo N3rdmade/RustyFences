@@ -1,5 +1,12 @@
 # Release notes
 
+## 0.32.0
+
+- Hide personal desktop items on drop and restore them on unpin or normal exit.
+- Check for desktop icon moves before offering to create a fence.
+- Create a ChainLink from a desktop icon while keeping the original visible.
+- Added per-item label and icon controls to fences and ChainLinks.
+
 ## 0.31.0
 
 - Updated the experimental emulator launcher artwork.

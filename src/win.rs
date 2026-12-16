@@ -1,6 +1,7 @@
 use super::appearance::*;
 use super::*;
 use windows_sys::Win32::System::SystemInformation::GetTickCount64;
+mod desk_items;
 mod desktop;
 mod drag;
 mod fonts;
@@ -57,6 +58,7 @@ struct State {
     ok: bool,
     watch: HANDLE,
     edit: HWND,
+    edit_item: Option<PathBuf>,
     icons: HashMap<PathBuf, icons::Icon>,
     cached_size: i32,
     busy: bool,
@@ -193,6 +195,7 @@ unsafe fn persist_except(excluded: &[HWND]) -> bool {
         alert(nil(), "Could not save your layout in AppData.");
         return false;
     }
+    desk_items::reconcile(false);
     true
 }
 
@@ -660,8 +663,7 @@ unsafe fn paint(h: HWND) {
                 if !p.opt.names {
                     continue;
                 }
-                let name =
-                    items::label_for(path, icon.is_some_and(|i| i.folder), p.hide_extensions);
+                let name = p.display_label(path, icon.is_some_and(|i| i.folder));
                 font_label(
                     dc,
                     &name,
@@ -858,24 +860,46 @@ unsafe fn choose_folder(h: HWND, prompt: &str) -> Option<PathBuf> {
     rusty::pick(h, prompt, "")
 }
 unsafe fn edit(h: HWND) {
+    edit_name(h, None)
+}
+unsafe fn edit_name(h: HWND, item: Option<PathBuf>) {
+    end_edit(h, true);
     let p = state(h, |s| s.p.clone());
     let mut area = zeroed();
     GetWindowRect(h, &mut area);
+    let mut name = p.title.clone();
+    let mut width = p.w - 34;
+    if let Some(path) = &item {
+        name = p.display_label(path, path.is_dir());
+        let mut pt = zeroed();
+        GetCursorPos(&mut pt);
+        let a = work(&rect(pt.x, pt.y, pt.x + 1, pt.y + 1));
+        width = 282;
+        area.left = (pt.x - 130).clamp(a.0, (a.2 - width).max(a.0)) - 20;
+        area.top = pt.y.clamp(a.1, (a.3 - 32).max(a.1)) - 8;
+    }
     let e = CreateWindowExW(
         WS_EX_TOOLWINDOW,
         wide("EDIT").as_ptr(),
-        wide(&p.title).as_ptr(),
+        wide(&name).as_ptr(),
         WS_POPUP | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL as u32,
         area.left + 20,
         area.top + 8,
-        p.w - 34,
+        width,
         28,
         h,
         nil(),
         GetModuleHandleW(null()),
         nil(),
     );
-    state(h, |s| s.edit = e);
+    if e.is_null() {
+        return;
+    }
+    state(h, |s| {
+        s.edit = e;
+        s.edit_item = item;
+    });
+    SetForegroundWindow(e);
     SetFocus(e);
     SendMessageW(e, 0xb1, 0, -1);
 }
@@ -884,11 +908,22 @@ unsafe fn end_edit(h: HWND, commit: bool) {
     if e.is_null() {
         return;
     }
+    let item = state(h, |s| s.edit_item.take());
     if commit {
         let mut buf = [0; 128];
         let n = GetWindowTextW(e, buf.as_mut_ptr(), 128);
         state(h, |s| {
-            s.p.rename(&String::from_utf16_lossy(&buf[..n as usize]))
+            let name = String::from_utf16_lossy(&buf[..n as usize]);
+            if let Some(path) = item {
+                s.p.set_label(&path, &name);
+                if s.p.extra.chain {
+                    s.p.extra.chain_names = true
+                } else {
+                    s.p.opt.names = true
+                }
+            } else {
+                s.p.rename(&name)
+            }
         });
         save()
     }
@@ -989,87 +1024,116 @@ unsafe fn relink(h: HWND, old: PathBuf) {
                     *k = path.clone()
                 }
             }
+            for (k, _) in &mut s.p.extra.labels {
+                if *k == old {
+                    *k = path.clone()
+                }
+            }
+            for (k, _) in &mut s.p.extra.art {
+                if *k == old {
+                    *k = path.clone()
+                }
+            }
+            if s.p.extra.trigger.as_ref() == Some(&old) {
+                s.p.extra.trigger = Some(path.clone())
+            }
+            s.p.extra.desktop_pins.retain(|k| *k != old);
             s.p.pins[i] = path;
             s.refresh();
         }
     });
 }
 unsafe fn menu(h: HWND, index: i32, _y: i32) {
-    let (p, file) = state(h, |s| {
+    let file = state(h, |s| s.files.get(index as usize).cloned());
+    menu_for(h, index, file)
+}
+unsafe fn menu_for(h: HWND, index: i32, file: Option<PathBuf>) {
+    let p = state(h, |s| {
         s.busy = true;
-        (s.p.clone(), s.files.get(index as usize).cloned())
+        s.p.clone()
     });
     let mut m = flyout::Menu::new();
-    m.add(8001, "Edge gap", false);
-    if !p.extra.chain || p.extra.chain_bar {
-        m.add(8002, "Corners", false);
-    }
-    if p.extra.locked {
-        m.add(8003, "Unlock layout", true);
-    }
-    m.divider();
-    if p.tab_count() > 1 {
-        m.add(53, "Switch tab…", false);
-        m.add(54, "Detach active tab", false);
-        m.divider();
-    }
-    if p.extra.chain {
-        m.add(63, "Daisy Chain", p.extra.daisy);
-        if p.extra.daisy {
-            m.add(8006, "Icon size", false);
-            m.add(8004, "Icon spacing", false);
-            m.add(8005, "Folder distance", false);
+    if let Some(path) = &file {
+        m = flyout::Menu::default();
+        m.add(10, "Open", false);
+        m.add(71, "Rename label…", false);
+        if p.extra.labels.iter().any(|v| &v.0 == path) {
+            m.add(72, "Restore original name", false);
         }
-        m.add(65, "Icon names  ›", p.extra.chain_names);
-        m.add(66, "Launcher  ›", false);
-    } else {
-        m.add(64, "Hide dropdown background", p.extra.clear_body);
-    }
-    if p.extra.kind == 1 {
-        m.add(57, "Monitor style  ›", false);
-        m.add(8007, "Gauge / graph size", false);
-    }
-    if file.is_some() {
-        m.add(25, "Choose custom icon…", false);
-        if p.extra.art.iter().any(|a| Some(&a.0) == file.as_ref()) {
+        m.add(25, "Change icon…", false);
+        if p.extra.art.iter().any(|v| &v.0 == path) {
             m.add(26, "Restore original icon", false);
         }
-        m.add(10, "Open", false);
-        if file.as_ref().is_some_and(|path| p.pins.contains(path)) {
+        m.add(73, "Create ChainLink copy", false);
+        m.divider();
+        if p.pins.contains(path) {
             m.add(17, "Relink pin…", false);
-            m.add(11, "Unpin from fence", false)
-        } else if p.extra.chain {
-            m.add(60, "Hide from ChainLink", false)
+            if desk_items::belongs(path) {
+                m.add(74, "Hide on desktop", p.extra.desktop_pins.contains(path));
+            }
+            m.add(11, "Unpin", false);
+        } else if path.parent() == p.folder.as_deref() {
+            m.add(60, "Hide from fence", false);
+        }
+        m.add(13, "RustyFences settings…", false);
+    } else {
+        m.add(8001, "Edge gap", false);
+        if !p.extra.chain || p.extra.chain_bar {
+            m.add(8002, "Corners", false);
+        }
+        if p.extra.locked {
+            m.add(8003, "Unlock layout", true);
         }
         m.divider();
-    }
-    if state(h, |s| s.undo.is_some()) {
-        m.add(19, "Undo last removal", false);
-    }
-    if !p.hidden.is_empty() {
-        m.add(20, "Show hidden folder items", false);
-    }
-    m.add(3, "Rename…", false);
-    if !p.extra.chain {
-        m.add(1, if p.rolled { "Keep open" } else { "Roll up" }, false);
-    }
-    if p.extra.kind == 0 {
-        if p.folder.is_some() {
-            m.add(5, "Open linked folder", false);
+        if p.tab_count() > 1 {
+            m.add(53, "Switch tab…", false);
+            m.add(54, "Detach active tab", false);
+            m.divider();
         }
-        m.add(24, "Tabs and filters  ›", false);
-    }
-    if p.folder.is_some() || p.extra.kind != 0 {
-        m.add(7, "Refresh", false);
-    }
-    m.divider();
-    m.add(21, "Tools and layouts  ›", false);
-    if p.tab_count() == 1 && WINDOWS.with(|v| v.borrow().len() > 1) {
-        m.add(9, "Remove this fence…", false)
-    }
-    m.divider();
+        if p.extra.chain {
+            m.add(63, "Daisy Chain", p.extra.daisy);
+            if p.extra.daisy {
+                m.add(8006, "Icon size", false);
+                m.add(8004, "Icon spacing", false);
+                m.add(8005, "Folder distance", false);
+            }
+            m.add(65, "Icon names  ›", p.extra.chain_names);
+            m.add(66, "Launcher  ›", false);
+        } else {
+            m.add(64, "Hide dropdown background", p.extra.clear_body);
+        }
+        if p.extra.kind == 1 {
+            m.add(57, "Monitor style  ›", false);
+            m.add(8007, "Gauge / graph size", false);
+        }
+        if state(h, |s| s.undo.is_some()) {
+            m.add(19, "Undo last removal", false);
+        }
+        if !p.hidden.is_empty() {
+            m.add(20, "Show hidden folder items", false);
+        }
+        m.add(3, "Rename…", false);
+        if !p.extra.chain {
+            m.add(1, if p.rolled { "Keep open" } else { "Roll up" }, false);
+        }
+        if p.extra.kind == 0 {
+            if p.folder.is_some() {
+                m.add(5, "Open linked folder", false);
+            }
+            m.add(24, "Tabs and filters  ›", false);
+        }
+        if p.folder.is_some() || p.extra.kind != 0 {
+            m.add(7, "Refresh", false);
+        }
+        m.divider();
+        m.add(21, "Tools and layouts  ›", false);
+        if p.tab_count() == 1 && WINDOWS.with(|v| v.borrow().len() > 1) {
+            m.add(9, "Remove this fence…", false)
+        }
+        m.divider();
 
-    m.add(12, "Exit RustyFences", false);
+        m.add(12, "Exit RustyFences", false);
+    }
     let mut pt = zeroed();
     GetCursorPos(&mut pt);
     SetForegroundWindow(h);
@@ -1201,6 +1265,18 @@ unsafe fn menu(h: HWND, index: i32, _y: i32) {
                 return;
             }
         }
+        71 => edit_name(h, file),
+        72 => state(h, |s| s.p.set_label(&file.unwrap(), "")),
+        73 => desk_items::chain(file.unwrap()),
+        74 => state(h, |s| {
+            let k = file.unwrap();
+            let d = &mut s.p.extra.desktop_pins;
+            if d.contains(&k) {
+                d.retain(|v| v != &k)
+            } else {
+                d.push(k)
+            }
+        }),
         17 => relink(h, file.unwrap()),
         10 => launch(h, file.unwrap()),
 
@@ -1381,6 +1457,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             .is_ok_and(|list| list.iter().any(|(k, _)| *k == h))
     }) {
         return DefWindowProcW(h, m, w, l);
+    }
+    if m == WM_COPYDATA {
+        return desk_items::receive(l);
     }
     if m == WM_TIMER && w == 41 {
         KillTimer(h, 41);
@@ -1905,6 +1984,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
                 let path = PathBuf::from(String::from_utf16_lossy(&buf[..len as usize]));
                 state(h, |s| {
                     s.p.hidden.retain(|k| *k != path);
+                    if desk_items::belongs(&path) && !s.p.extra.desktop_pins.contains(&path) {
+                        s.p.extra.desktop_pins.push(path.clone());
+                    }
                     if !s.p.pins.contains(&path) {
                         s.p.pins.push(path)
                     }
@@ -2005,6 +2087,7 @@ unsafe fn create(mut p: Panel) {
         ok: true,
         watch: INVALID_HANDLE_VALUE,
         edit: nil(),
+        edit_item: None,
         icons: HashMap::new(),
         cached_size: 0,
         busy: false,
@@ -2025,16 +2108,30 @@ unsafe fn create(mut p: Panel) {
 }
 pub unsafe fn run() {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
-    let from_shell = std::env::args_os().any(|a| a == "--create");
+    let mut args = std::env::args_os().skip(1);
+    let cmd = args.next().unwrap_or_default();
+    let chain_path = if cmd == "--chainlink" {
+        args.next().map(PathBuf::from)
+    } else {
+        None
+    };
+    let from_shell = cmd == "--create";
     let mutex = CreateMutexW(null(), 0, wide("Local\\RustyFences_01").as_ptr());
     if GetLastError() == ERROR_ALREADY_EXISTS {
-        if from_shell {
+        if cmd == "--restore-desktop" {
+            return;
+        }
+        if from_shell || chain_path.is_some() {
             let first = FindWindowW(wide("RustyFencesPanel").as_ptr(), null());
             if !first.is_null() {
                 let mut pid = 0;
                 GetWindowThreadProcessId(first, &mut pid);
                 AllowSetForegroundWindow(pid);
-                PostMessageW(first, desktop::CREATE, 0, 0);
+                if let Some(path) = chain_path {
+                    desk_items::send(first, &path)
+                } else {
+                    PostMessageW(first, desktop::CREATE, 0, 0);
+                }
             }
             return;
         }
@@ -2047,6 +2144,12 @@ pub unsafe fn run() {
         );
         return;
     }
+    if cmd == "--restore-desktop" {
+        desk_items::reconcile(true);
+        CloseHandle(mutex);
+        return;
+    }
+
     CoInitializeEx(nil(), COINIT_APARTMENTTHREADED as u32);
     fonts::restore();
     let mut wc: WNDCLASSW = zeroed();
@@ -2106,6 +2209,10 @@ pub unsafe fn run() {
     if WINDOWS.with(|v| v.borrow().is_empty()) {
         return;
     }
+    desk_items::reconcile(false);
+    if let Some(path) = chain_path {
+        desk_items::chain(path)
+    }
     tools::init();
     updates::init();
     if from_shell {
@@ -2134,6 +2241,7 @@ pub unsafe fn run() {
         DispatchMessageW(&msg);
     }
     save();
+    desk_items::reconcile(true);
     updates::on_exit();
     CoUninitialize();
     CloseHandle(mutex);

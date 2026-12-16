@@ -4,6 +4,8 @@ use std::path::Path;
 #[serde(default)]
 pub struct Extras {
     pub kind: u8,
+    pub labels: Vec<(PathBuf, String)>,
+    pub desktop_pins: Vec<PathBuf>,
     pub graph: u8,
     pub graph_size: u16,
     pub graph_order: Vec<String>,
@@ -272,4 +274,58 @@ fn folder_counts_as_emulator_link() {
     fs::remove_file(exe).unwrap();
     fs::remove_dir(dir).unwrap();
     assert_eq!(unlinked_names(&rows), ["Wii", "PS2", "Xbox"]);
+}
+
+impl Panel {
+    pub fn display_label(&self, path: &Path, dir: bool) -> String {
+        self.extra
+            .labels
+            .iter()
+            .find(|v| v.0 == path)
+            .map(|v| v.1.clone())
+            .unwrap_or_else(|| items::label_for(path, dir, self.hide_extensions))
+    }
+    pub fn set_label(&mut self, path: &Path, name: &str) {
+        self.extra.labels.retain(|v| v.0 != path);
+        if !name.trim().is_empty() {
+            self.extra
+                .labels
+                .push((path.to_owned(), name.trim().into()));
+        }
+    }
+    pub fn managed(&self, out: &mut Vec<PathBuf>) {
+        for path in &self.extra.desktop_pins {
+            if self.pins.contains(path) && !out.contains(path) {
+                out.push(path.clone());
+            }
+        }
+        for page in &self.panel.pages {
+            page.managed(out)
+        }
+    }
+}
+#[test]
+fn local_label() {
+    let mut p = Panel::default();
+    let path = Path::new("Alpha.lnk");
+    p.set_label(path, " Games ");
+    assert_eq!(p.display_label(path, false), "Games");
+    p.set_label(path, "");
+    assert_eq!(p.display_label(path, false), "Alpha");
+}
+#[test]
+fn desktop_membership() {
+    let mut p = Panel::default();
+    let k = PathBuf::from("Game.lnk");
+    p.pins.push(k.clone());
+    p.extra.desktop_pins.push(k.clone());
+    let mut parent = Panel::default();
+    parent.panel.pages.push(p);
+    let mut out = vec![];
+    parent.managed(&mut out);
+    assert_eq!(out, [k.clone()]);
+    parent.panel.pages[0].remove_item(&k);
+    out.clear();
+    parent.managed(&mut out);
+    assert!(out.is_empty());
 }

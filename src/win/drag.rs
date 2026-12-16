@@ -353,6 +353,13 @@ pub unsafe fn finish(h: HWND, commit: bool) {
         save();
         return;
     }
+    let (managed, label, art) = state(h, |s| {
+        (
+            s.p.extra.desktop_pins.contains(&d.path),
+            s.p.extra.labels.iter().find(|v| v.0 == d.path).cloned(),
+            s.p.extra.art.iter().find(|v| v.0 == d.path).cloned(),
+        )
+    });
     if d.target != h {
         state(h, |s| {
             if d.target.is_null() {
@@ -365,6 +372,22 @@ pub unsafe fn finish(h: HWND, commit: bool) {
     if !d.target.is_null() {
         state(d.target, |s| {
             s.p.place_item(&s.files, &d.path, d.slot);
+            if managed {
+                if !s.p.pins.contains(&d.path) {
+                    s.p.pins.push(d.path.clone());
+                }
+                if !s.p.extra.desktop_pins.contains(&d.path) {
+                    s.p.extra.desktop_pins.push(d.path.clone())
+                }
+            }
+            if let Some((k, v)) = label {
+                s.p.set_label(&k, &v)
+            }
+            if let Some(pair) = art {
+                s.p.extra.art.retain(|v| v.0 != d.path);
+                s.p.extra.art.push(pair);
+            }
+
             s.refresh();
         });
         InvalidateRect(d.target, null(), 0);

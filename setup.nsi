@@ -8,13 +8,13 @@ ManifestDPIAware true
 !define RUN "Software\Microsoft\Windows\CurrentVersion\Run"
 !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\RustyFences"
 Name "RustyFences"
-OutFile "RustyFences-0.31-Setup.exe"
+OutFile "RustyFences-0.32-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\RustyFences"
 SetCompressor /SOLID lzma
-VIProductVersion "0.31.0.0"
+VIProductVersion "0.32.0.0"
 VIAddVersionKey "ProductName" "RustyFences"
 VIAddVersionKey "FileDescription" "RustyFences Setup"
-VIAddVersionKey "FileVersion" "0.31.0"
+VIAddVersionKey "FileVersion" "0.32.0"
 VIAddVersionKey "LegalCopyright" "RustyFences"
 Var preference
 Var check
@@ -73,7 +73,7 @@ Function un.onInit
  SetShellVarContext current
 FunctionEnd
 Function Options
- !insertmacro MUI_HEADER_TEXT "Install RustyFences" "Version 0.31   /   Windows x64"
+ !insertmacro MUI_HEADER_TEXT "Install RustyFences" "Version 0.32   /   Windows x64"
  nsDialogs::Create 1018
  Pop $0
  ${NSD_CreateLabel} 0 2u 100% 26u "Setup will install RustyFences for your Windows account and add it to the Start menu. Your existing fences and files will stay in place."
@@ -109,10 +109,18 @@ Section "RustyFences"
  WriteRegStr HKCU "Software\Classes\Directory\Background\shell\RustyFences.New" "" "Create RustyFence..."
  WriteRegStr HKCU "Software\Classes\Directory\Background\shell\RustyFences.New" "AppliesTo" 'System.ItemPathDisplay:="$DESKTOP"'
  WriteRegStr HKCU "Software\Classes\Directory\Background\shell\RustyFences.New\command" "" '"$INSTDIR\RustyFences.exe" --create'
+ WriteRegStr HKCU "Software\Classes\*\shell\RustyFences.ChainLink" "" "Create RustyFence ChainLink"
+ WriteRegStr HKCU "Software\Classes\*\shell\RustyFences.ChainLink" "Icon" "$INSTDIR\RustyFences.exe"
+ WriteRegStr HKCU "Software\Classes\*\shell\RustyFences.ChainLink" "MultiSelectModel" "Single"
+ WriteRegStr HKCU "Software\Classes\*\shell\RustyFences.ChainLink\command" "" '"$INSTDIR\RustyFences.exe" --chainlink "%1"'
+ WriteRegStr HKCU "Software\Classes\Directory\shell\RustyFences.ChainLink" "" "Create RustyFence ChainLink"
+ WriteRegStr HKCU "Software\Classes\Directory\shell\RustyFences.ChainLink" "Icon" "$INSTDIR\RustyFences.exe"
+ WriteRegStr HKCU "Software\Classes\Directory\shell\RustyFences.ChainLink" "MultiSelectModel" "Single"
+ WriteRegStr HKCU "Software\Classes\Directory\shell\RustyFences.ChainLink\command" "" '"$INSTDIR\RustyFences.exe" --chainlink "%1"'
  WriteUninstaller "$INSTDIR\Uninstall.exe"
  CreateShortcut "$SMPROGRAMS\RustyFences.lnk" "$INSTDIR\RustyFences.exe"
  WriteRegStr HKCU "${ARP}" "DisplayName" "RustyFences"
- WriteRegStr HKCU "${ARP}" "DisplayVersion" "0.31.0"
+ WriteRegStr HKCU "${ARP}" "DisplayVersion" "0.32.0"
  WriteRegStr HKCU "${ARP}" "DisplayIcon" "$INSTDIR\RustyFences.exe"
  WriteRegStr HKCU "${ARP}" "InstallLocation" "$INSTDIR"
  WriteRegStr HKCU "${ARP}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
@@ -132,8 +140,11 @@ Section "RustyFences"
 SectionEnd
 Section "Uninstall"
  !insertmacro CheckClosed
+ ExecWait '"$INSTDIR\RustyFences.exe" --restore-desktop' 
  DeleteRegKey HKCU "Software\Classes\DesktopBackground\Shell\RustyFences.Create"
  DeleteRegKey HKCU "Software\Classes\Directory\Background\shell\RustyFences.New"
+ DeleteRegKey HKCU "Software\Classes\*\shell\RustyFences.ChainLink"
+ DeleteRegKey HKCU "Software\Classes\Directory\shell\RustyFences.ChainLink"
  DeleteRegValue HKCU "${RUN}" "RustyFences"
  DeleteRegKey HKCU "${ARP}"
  Delete "$SMPROGRAMS\RustyFences.lnk"

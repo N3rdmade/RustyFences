@@ -1,1 +1,1 @@
-{"version": "0.31.0", "bytes": 4591029, "sha256": "cd9070b80eb6e9b636ee024d2988ea0b55ab45b416b727539d1b6dce8cbbd3f4", "notes": "Compact gauges, a circular dashboard, draggable readings, adjustable graph sizes and new emulator folder artwork."}
+{"version": "0.32.0", "bytes": 4601679, "sha256": "63a1af7e42b7dc3a383633d85629801f8c91cd27c2b5e5e28f830d5a7e50af62", "notes": "Desktop drops now hide personal desktop icons while pinned. New ChainLink and icon menus, local labels and improved desktop drag detection."}

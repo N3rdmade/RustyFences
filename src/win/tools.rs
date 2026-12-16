@@ -3,6 +3,8 @@ use crate::flyout::Menu;
 use std::cell::Cell;
 thread_local! {
  static HIDDEN:Cell<bool>=const{Cell::new(false)};
+ static STAMP:Cell<Stamp>=const{Cell::new((None,None))};
+ static PENDING:Cell<Option<(u64,Box2)>>=const{Cell::new(None)};
  static DRAW:Cell<bool>=const{Cell::new(true)};
  static ORIGIN:Cell<Option<(HWND,i32,i32)>>=const{Cell::new(None)};
  static PEEK:Cell<bool>=const{Cell::new(false)};
@@ -395,6 +397,8 @@ pub unsafe fn command(h: HWND, id: i32, file: Option<PathBuf>) {
         }
     } else {
         m.add(107, "Search fences…", false);
+        m.add(113, "ChainLink from file…", false);
+        m.add(114, "ChainLink from folder…", false);
         m.add(103, "Windows acrylic", e.acrylic);
         m.add(104, "Match wallpaper", false);
         m.add(105, "Desktop Peek", PEEK.with(Cell::get));
@@ -409,6 +413,16 @@ pub unsafe fn command(h: HWND, id: i32, file: Option<PathBuf>) {
     }
     let k = popup(h, m);
     match k {
+        113 => {
+            if let Some(path) = rusty::pick(h, "Create ChainLink", "*.*") {
+                desk_items::chain(path)
+            }
+        }
+        114 => {
+            if let Some(path) = choose(h) {
+                desk_items::chain(path)
+            }
+        }
         109 => {
             updates::start("check");
             preferences::show_page(h, 11)
@@ -718,6 +732,24 @@ unsafe fn surface(pt: POINT) -> HWND {
         _ => nil(),
     }
 }
+// RustyFiles 1.2.2 cover.rs consults its own icon rectangles for WM_MOUSEACTIVATE.
+// Only query the marked window. No activation or synthetic click is performed.
+unsafe fn blank_origin(win: HWND) -> bool {
+    if GetPropW(win, wide("rustyfiles.DesktopCover").as_ptr()).is_null() {
+        return !selected(win);
+    }
+    let mut reply = 0;
+    SendMessageTimeoutW(
+        win,
+        WM_MOUSEACTIVATE,
+        win as usize,
+        ((WM_LBUTTONDOWN << 16) | HTCLIENT) as isize,
+        SMTO_ABORTIFHUNG | SMTO_BLOCK,
+        60,
+        &mut reply,
+    ) != 0
+        && reply == MA_NOACTIVATE as usize
+}
 unsafe fn selected(win: HWND) -> bool {
     if class_of(win) != "SysListView32" {
         return false;
@@ -734,9 +766,44 @@ unsafe fn selected(win: HWND) -> bool {
     ) == 0
         || n > 0
 }
+type Stamp = (Option<std::time::SystemTime>, Option<std::time::SystemTime>);
+unsafe fn desktop_stamp() -> Stamp {
+    let dir = std::env::var_os("RUSTYFILES_CONFIG_DIR")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            config()
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .join("rustyfiles")
+        });
+    let modified = |path: PathBuf| fs::metadata(path).ok()?.modified().ok();
+    (
+        modified(dir.join("desktop-layout.json")),
+        desk_items::folder().and_then(modified),
+    )
+}
 unsafe fn poll() {
     let down = GetAsyncKeyState(VK_LBUTTON as i32) < 0;
     let (was, t, x, y) = LAST.with(Cell::get);
+    // RustyFiles writes icon positions 500 ms after a drop. Wait off the UI thread's
+    // critical path, and discard a pending rectangle if an icon moved or input resumed.
+    if let Some((due, bounds)) = PENDING.with(Cell::get) {
+        if down
+            || [VK_ESCAPE, VK_RBUTTON, VK_MBUTTON]
+                .iter()
+                .any(|k| GetAsyncKeyState(*k as i32) < 0)
+        {
+            PENDING.with(|v| v.set(None));
+        } else if GetTickCount64() >= due {
+            PENDING.with(|v| v.set(None));
+            if DRAW.with(Cell::get) && STAMP.with(Cell::get) == desktop_stamp() {
+                desktop::dispatch_box(false, Some(bounds));
+            }
+        }
+    }
     if !down && !was {
         return;
     }
@@ -747,6 +814,9 @@ unsafe fn poll() {
         ORIGIN.with(|v| v.set(None));
     }
     if was == down {
+        if down && ORIGIN.with(Cell::get).is_some_and(|(h, _, _)| selected(h)) {
+            ORIGIN.with(|v| v.set(None));
+        }
         return;
     }
     let mut pt = zeroed();
@@ -764,7 +834,11 @@ unsafe fn poll() {
                 {
                     LAST.with(|v| v.set((false, 0, 0, 0)));
                     if !selected(win) {
-                        desktop::dispatch_box(false, Some(bounds))
+                        if class_of(win) == "SysListView32" {
+                            desktop::dispatch_box(false, Some(bounds))
+                        } else {
+                            PENDING.with(|v| v.set(Some((GetTickCount64() + 700, bounds))))
+                        }
                     }
                 }
             }
@@ -772,7 +846,7 @@ unsafe fn poll() {
         return;
     }
     let now = GetTickCount64();
-    let blank = !win.is_null() && !skip;
+    let blank = !win.is_null() && !skip && blank_origin(win);
     if blank
         && PEEK.with(Cell::get)
         && t > 0
@@ -785,12 +859,14 @@ unsafe fn poll() {
         LAST.with(|v| v.set((true, 0, 0, 0)));
     } else {
         LAST.with(|v| v.set((true, if blank { now } else { 0 }, pt.x, pt.y)));
-        if blank && DRAW.with(Cell::get) {
+        if blank && DRAW.with(Cell::get) && !selected(win) {
+            STAMP.with(|v| v.set(desktop_stamp()));
             ORIGIN.with(|v| v.set(Some((win, pt.x, pt.y))))
         }
     }
 }
 unsafe fn peek_timer() {
+    PENDING.with(|v| v.set(None));
     TIMER.with(|v| {
         if v.get() != 0 {
             KillTimer(nil(), v.get());
@@ -817,6 +893,13 @@ pub unsafe fn init() {
     RegisterHotKey(nil(), 62, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'P' as u32);
 }
 pub unsafe fn global(m: &MSG) -> bool {
+    if m.hwnd.is_null() && m.message == desk_items::REQUEST {
+        let path = desk_items::REQUESTS.with(|q| q.borrow_mut().pop());
+        if let Some(path) = path {
+            desk_items::chain(path)
+        }
+        return true;
+    }
     if m.hwnd.is_null() && m.message == WM_TIMER && m.wParam == TIMER.with(Cell::get) {
         poll();
         return true;
