@@ -9,10 +9,12 @@ mod icons;
 mod launcher;
 mod pipette;
 mod preferences;
+mod rusty;
 mod stack;
 mod startup;
 mod sync;
 mod tools;
+mod updates;
 mod widgets;
 use std::{
     cell::RefCell,
@@ -832,22 +834,7 @@ unsafe fn choose(h: HWND) -> Option<PathBuf> {
     choose_folder(h, "Choose a live folder for this fence")
 }
 unsafe fn choose_folder(h: HWND, prompt: &str) -> Option<PathBuf> {
-    let mut info: BROWSEINFOW = zeroed();
-    let title = wide(prompt);
-    info.hwndOwner = h;
-    info.lpszTitle = title.as_ptr();
-    info.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
-    let id = SHBrowseForFolderW(&info);
-    if id.is_null() {
-        return None;
-    }
-    let mut buf = [0u16; 260];
-    let ok = SHGetPathFromIDListW(id, buf.as_mut_ptr());
-    CoTaskMemFree(id.cast());
-    if ok == 0 {
-        return None;
-    }
-    Some(String::from_utf16_lossy(&buf[..buf.iter().position(|c| *c == 0).unwrap_or(260)]).into())
+    rusty::pick(h, prompt, "")
 }
 unsafe fn edit(h: HWND) {
     let p = state(h, |s| s.p.clone());
@@ -890,16 +877,31 @@ unsafe fn end_edit(h: HWND, commit: bool) {
 unsafe fn launch(h: HWND, path: PathBuf) {
     if path.starts_with(config().with_file_name("Emulators")) {
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
-        let missing = state(h, |s| {
+        let system = state(h, |s| {
             s.p.extra
                 .systems
                 .iter()
-                .any(|v| v.0 == name && !features::linked(&v.1))
+                .find(|v| v.0 == name)
+                .map(|v| v.1.clone())
         });
-        if missing {
-            preferences::show_missing(h, &name);
-            return;
+        if let Some(target) = system {
+            if target.is_dir() {
+                rusty::folder(h, &target);
+                return;
+            }
+            if !features::linked(&target) {
+                preferences::show_missing(h, &name);
+                return;
+            }
         }
+    }
+    if path.is_dir() {
+        rusty::folder(h, &path);
+        return;
+    }
+    if let Some(folder) = rusty::shortcut_dir(&path) {
+        rusty::folder(h, &folder);
+        return;
     }
     // Ask the Shell to handle the original item, including a link's arguments,
     // custom working directory and any registered URL protocol.
@@ -949,26 +951,9 @@ unsafe fn launch(h: HWND, path: PathBuf) {
     );
 }
 unsafe fn relink(h: HWND, old: PathBuf) {
-    use std::os::windows::ffi::OsStringExt;
-    use windows_sys::Win32::UI::Controls::Dialogs::*;
-    let mut buf = vec![0u16; 32768];
-    let mut ofn: OPENFILENAMEW = zeroed();
-    let title = wide("Relink pin — choose the original shortcut or application");
-    ofn.lStructSize = size_of::<OPENFILENAMEW>() as u32;
-    ofn.hwndOwner = h;
-    ofn.lpstrTitle = title.as_ptr();
-    ofn.lpstrFile = buf.as_mut_ptr();
-    ofn.nMaxFile = buf.len() as u32;
-    ofn.Flags = OFN_FILEMUSTEXIST
-        | OFN_PATHMUSTEXIST
-        | OFN_NOCHANGEDIR
-        | OFN_NODEREFERENCELINKS
-        | OFN_EXPLORER;
-    if GetOpenFileNameW(&mut ofn) == 0 {
+    let Some(path) = rusty::pick(h, "Relink pin", "*.*") else {
         return;
-    }
-    let n = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
-    let path = PathBuf::from(std::ffi::OsString::from_wide(&buf[..n]));
+    };
     if path == old {
         return;
     }
@@ -1011,8 +996,8 @@ unsafe fn menu(h: HWND, index: i32, _y: i32) {
         m.add(63, "Daisy Chain", p.extra.daisy);
         if p.extra.daisy {
             m.add(8006, "Icon size", false);
-            m.add(8004, "Extra icon spacing", false);
-            m.add(8005, "Extra distance", false);
+            m.add(8004, "Icon spacing", false);
+            m.add(8005, "Folder distance", false);
         }
         m.add(65, "Icon names  ›", p.extra.chain_names);
         m.add(66, "Launcher  ›", false);
@@ -1576,7 +1561,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             InvalidateRect(h, null(), 0);
         }
         WM_TIMER if w == 2 => hover(h),
-        WM_TIMER => tick(h),
+        WM_TIMER => {
+            updates::poll();
+            tick(h)
+        }
         WM_MOVING | WM_SIZING => {
             magnet(h, &mut *(l as *mut RECT), m == WM_SIZING);
             return 1;

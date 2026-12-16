@@ -176,8 +176,8 @@ impl Ui {
             );
         }
         for (i, page) in matching(&self.query).into_iter().enumerate() {
-            let y = 100 + i as i32 * 35;
-            let r = rect(9, y, 228, y + 34);
+            let y = 100 + i as i32 * 32;
+            let r = rect(9, y, 228, y + 31);
             let active = self.page == page;
             if active || self.hot == 400 + page {
                 round(dc, r, if active { 0x313135 } else { CARD }, 6);
@@ -187,12 +187,12 @@ impl Ui {
             }
             let icon = [
                 "\u{E790}", "\u{ECA5}", "\u{E768}", "\u{E8B7}", "\u{E771}", "\u{E8D2}", "\u{E921}",
-                "\u{E7F4}", "\u{E8B8}", "\u{E72E}", "\u{E9F9}",
+                "\u{E7F4}", "\u{E8B8}", "\u{E72E}", "\u{E9F9}", "\u{E895}",
             ][page as usize];
             font_label(
                 dc,
                 icon,
-                rect(17, y, 49, y + 36),
+                rect(17, y, 49, y + 31),
                 if active { BLUE } else { DIM },
                 false,
                 true,
@@ -221,7 +221,7 @@ impl Ui {
         fill(dc, rect(15, 489, 221, 490), PANEL);
         label(
             dc,
-            "RustyFences    0.27",
+            "RustyFences    0.28",
             rect(22, 501, 224, 540),
             DIM,
             false,
@@ -245,6 +245,84 @@ impl Ui {
         label(dc, &name, rect(472, 16, 792, 54), DIM, false, true);
         fill(dc, rect(230, 62, 792, 63), PANEL);
         match self.page {
+            11 => {
+                round(dc, rect(220, 84, 800, 238), CARD, 9);
+                label(
+                    dc,
+                    concat!(
+                        "RustyFences   ",
+                        env!("CARGO_PKG_VERSION"),
+                        "    ·    Windows x64"
+                    ),
+                    rect(238, 96, 780, 128),
+                    TEXT,
+                    true,
+                    false,
+                );
+                let status = updates::status();
+                label(dc, &status, rect(238, 133, 791, 166), BLUE, false, false);
+                self.chip(
+                    dc,
+                    rect(238, 180, 468, 218),
+                    700,
+                    if status.starts_with("Available:") {
+                        "Download & install"
+                    } else {
+                        "Check for updates"
+                    },
+                    true,
+                );
+                self.chip(
+                    dc,
+                    rect(478, 180, 781, 218),
+                    701,
+                    "Open private download page",
+                    false,
+                );
+                label(
+                    dc,
+                    "Private GitHub access",
+                    rect(231, 250, 780, 280),
+                    TEXT,
+                    true,
+                    false,
+                );
+                label(
+                    dc,
+                    "Sign in with GitHub CLI for in-app updates, or use your browser above.",
+                    rect(231, 279, 796, 308),
+                    DIM,
+                    false,
+                    false,
+                );
+                self.chip(
+                    dc,
+                    rect(230, 315, 490, 349),
+                    702,
+                    "Sign in with GitHub CLI",
+                    false,
+                );
+                self.chip(dc, rect(500, 315, 790, 349), 703, "Get GitHub CLI", false);
+                label(
+                    dc,
+                    "RustyFiles",
+                    rect(230, 370, 507, 398),
+                    TEXT,
+                    true,
+                    false,
+                );
+                label(
+                    dc,
+                    &rusty::find()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or("Auto-detect running RustyFiles".into()),
+                    rect(231, 405, 600, 442),
+                    DIM,
+                    false,
+                    false,
+                );
+                self.chip(dc, rect(610, 405, 791, 442), 704, "Set EXE path…", false);
+            }
             10 => self.emulators(dc, p),
             9 => {
                 self.row(
@@ -999,7 +1077,9 @@ impl Ui {
             }
         }
         fill(dc, rect(200, 489, W, 490), 0x39393b);
-        if self.page == 10 {
+        if self.page == 11 {
+            self.chip(dc, rect(690, 503, 795, 539), 93, "Done", true);
+        } else if self.page == 10 {
             label(
                 dc,
                 "Use the blue button above to save your emulator choices.",
@@ -1070,6 +1150,23 @@ unsafe fn change(win: HWND, h: HWND, id: i32, x: i32) {
     if id == 0 {
         return;
     }
+    if (700..=704).contains(&id) {
+        match id {
+            700 => updates::start(if updates::status().starts_with("Available:") {
+                "download"
+            } else {
+                "check"
+            }),
+            701 => updates::website(win, false),
+            702 => updates::start("login"),
+            703 => updates::website(win, true),
+            _ => {
+                rusty::configure(win);
+            }
+        }
+        InvalidateRect(win, null(), 0);
+        return;
+    }
     if (500..=614).contains(&id) {
         wizard_action(win, h, id);
         InvalidateRect(win, null(), 0);
@@ -1088,7 +1185,7 @@ unsafe fn change(win: HWND, h: HWND, id: i32, x: i32) {
         let previews = rows.iter().map(|r| preview(&r.art)).collect();
         UI.with(|u| u.borrow_mut().wizard.previews = previews);
     }
-    if (400..411).contains(&id) {
+    if (400..412).contains(&id) {
         UI.with(|c| c.borrow_mut().page = id - 400);
         let edit = EDIT.with(Cell::get);
         if !edit.is_null() {
@@ -1454,6 +1551,10 @@ unsafe extern "system" fn dialog(win: HWND, msg: u32, w: usize, l: isize) -> isi
             if done {
                 KillTimer(win, 7);
             }
+        }
+        WM_TIMER if w == 9 && UI.with(|u| u.borrow().page == 11) => {
+            updates::poll();
+            InvalidateRect(win, null(), 0);
         }
         WM_TIMER if w == 9 => {
             let pending = UI.with(|u| u.borrow().fonts.pending());

@@ -35,7 +35,7 @@ pub unsafe fn switch_tab(h: HWND, back: bool) {
     InvalidateRect(h, null(), 0);
     save()
 }
-unsafe fn input(h: HWND, title: &str, initial: &str, paths: &[PathBuf]) -> Option<String> {
+pub unsafe fn input(h: HWND, title: &str, initial: &str, paths: &[PathBuf]) -> Option<String> {
     let mut r = zeroed();
     GetWindowRect(h, &mut r);
     let a = work(&r);
@@ -410,13 +410,8 @@ pub unsafe fn command(h: HWND, id: i32, file: Option<PathBuf>) {
     let k = popup(h, m);
     match k {
         109 => {
-            if widgets::powershell(include_str!("update.ps1"))
-                .env("RUSTY_CURRENT", env!("CARGO_PKG_VERSION"))
-                .spawn()
-                .is_err()
-            {
-                alert(h,"Could not start the updater. Open github.com/N3rdmade/RustyFences in your browser.")
-            }
+            updates::start("check");
+            preferences::show_page(h, 11)
         }
         108 => theme_all(&p),
         107 => search(h),
@@ -509,37 +504,11 @@ pub unsafe fn choose_art(h: HWND) -> Option<PathBuf> {
     choose_file(h, false)
 }
 pub unsafe fn choose_file(h: HWND, exe: bool) -> Option<PathBuf> {
-    use std::os::windows::ffi::OsStringExt;
-    use windows_sys::Win32::UI::Controls::Dialogs::*;
-    let mut buf = vec![0u16; 32768];
-    let mut ofn: OPENFILENAMEW = zeroed();
-    let title = wide(if exe {
-        "Choose the emulator executable"
+    if exe {
+        rusty::pick(h, "Choose emulator", "*.exe")
     } else {
-        "Pick an ICO, EXE or shortcut to supply the icon"
-    });
-    let filter = wide(if exe {
-        "Applications (*.exe)\0*.exe\0"
-    } else {
-        "Icons and programs\0*.ico;*.exe;*.lnk\0"
-    });
-    ofn.lpstrFilter = filter.as_ptr();
-    ofn.lStructSize = size_of::<OPENFILENAMEW>() as u32;
-    ofn.hwndOwner = h;
-    ofn.lpstrTitle = title.as_ptr();
-    ofn.lpstrFile = buf.as_mut_ptr();
-    ofn.nMaxFile = buf.len() as u32;
-    ofn.Flags = OFN_FILEMUSTEXIST
-        | OFN_PATHMUSTEXIST
-        | OFN_NOCHANGEDIR
-        | OFN_NODEREFERENCELINKS
-        | OFN_EXPLORER;
-    if GetOpenFileNameW(&mut ofn) == 0 {
-        return None;
+        rusty::pick(h, "Choose icon", "*.ico;*.exe;*.lnk")
     }
-    let n = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
-    let path = PathBuf::from(std::ffi::OsString::from_wide(&buf[..n]));
-    Some(path)
 }
 pub unsafe fn move_group(h: HWND, old: Panel) {
     if !old.extra.group || old.extra.locked || GetAsyncKeyState(VK_SHIFT as i32) < 0 {

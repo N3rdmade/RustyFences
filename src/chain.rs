@@ -366,8 +366,8 @@ impl Route {
         r: Box2,
         total: i32,
         names: bool,
-        spacing: u16,
-        distance: u16,
+        spacing: i16,
+        distance: i16,
     ) -> Option<Self> {
         Self::sized(a, r, total, names, spacing, distance, 56)
     }
@@ -376,16 +376,27 @@ impl Route {
         r: Box2,
         total: i32,
         names: bool,
-        spacing: u16,
-        distance: u16,
+        spacing: i16,
+        distance: i16,
         size: i32,
     ) -> Option<Self> {
         use std::f32::consts::{FRAC_PI_2, TAU};
         let center = ((r.0 + r.2) / 2, (r.1 + r.3) / 2);
+        let spacing = spacing.clamp(-40, 100);
+        let distance = distance.clamp(-96, 320);
         let side = (size / 2 + 18).max(if names { 39 } else { 0 });
+        let clearance = (side + distance.min(0) as i32).max(size / 2 + 2);
+        let vertical = clearance + if names { 18 } else { 0 };
         let pad = if names { side + 18 } else { side };
-        let pitch =
-            (if names { 131.0 } else { 84.0 }) + (size - 56) as f32 + spacing.min(100) as f32;
+        let pitch = ((if names { 131.0 } else { 84.0 })
+            + (size - 56) as f32
+            + spacing as f32
+            + (distance.min(0) as f32 * 0.35))
+            .max(if names {
+                (size + 24).max(76) as f32
+            } else {
+                (size + 2) as f32
+            });
         let mut best = None;
         let mut capacity = 0;
         let natural = if distance > 0 {
@@ -393,7 +404,7 @@ impl Route {
         } else {
             108 + spacing.min(100) as i32 / 2
         };
-        let start = natural + distance.min(320) as i32;
+        let start = (natural + distance as i32).max(size / 2 + 4);
         for radius in (start..=840).step_by(6) {
             let mut q = Self {
                 center,
@@ -414,7 +425,10 @@ impl Route {
                     && x <= a.2 - side
                     && y >= a.1 + pad
                     && y <= a.3 - pad
-                    && (x < r.0 - side || x > r.2 + side || y < r.1 - pad || y > r.3 + pad)
+                    && (x < r.0 - clearance
+                        || x > r.2 + clearance
+                        || y < r.1 - vertical
+                        || y > r.3 + vertical)
                 {
                     run += 1;
                     if run > longest {
@@ -451,13 +465,13 @@ impl Route {
             if n == 1 && !full {
                 q.angle += arc / 2.
             }
-            if spacing > 0 && !full && n > 1 {
+            if spacing != 0 && !full && n > 1 {
                 q.angle += (arc - gap * (n - 1) as f32) * 0.5;
             }
             q.step = if full {
                 TAU / n as f32
             } else {
-                if spacing > 0 {
+                if spacing != 0 {
                     gap
                 } else {
                     arc / (n - 1).max(1) as f32
@@ -599,4 +613,30 @@ fn size_and_hits() {
     assert_eq!(icon.len(), 124 * 124);
     assert!(icon[62 * 124 + 62] >> 24 > 200);
     assert!(icon[0] >> 24 < 15);
+}
+
+#[test]
+fn tighter_layout() {
+    let a = Box2(0, 0, 1920, 1080);
+    let r = Box2(920, 500, 1000, 580);
+    let normal = Route::sized(a, r, 4, false, 0, 0, 56).unwrap();
+    let compact = Route::sized(a, r, 4, false, -20, -35, 56).unwrap();
+    assert!(compact.radius < normal.radius);
+    assert_eq!(compact.count, 4);
+    let edge = Box2(0, 380, 90, 470);
+    let near = Route::sized(a, edge, 5, false, -30, -96, 56).unwrap();
+    let wide = Route::sized(a, edge, 5, false, 0, 0, 56).unwrap();
+    let chord = |q: Route| 2. * q.radius * (q.step / 2.).sin();
+    assert!(chord(near) < chord(wide));
+    for i in 0..near.count {
+        let (x, y) = near.point(i as f32);
+        assert_eq!(near.slot(x, y), Some(i as usize));
+    }
+    let mut p = crate::Panel::default();
+    p.extra.radial_distance = -96;
+    p.extra.radial_gap = -40;
+    let mut decoded: crate::Panel =
+        serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
+    decoded.normalize();
+    assert_eq!(decoded.extra, p.extra)
 }

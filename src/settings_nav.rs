@@ -1,4 +1,4 @@
-pub const PAGES: [&str; 11] = [
+pub const PAGES: [&str; 12] = [
     "Colors & transparency",
     "Icons & layout",
     "Motion",
@@ -10,6 +10,7 @@ pub const PAGES: [&str; 11] = [
     "Layouts & backups",
     "Layout lock",
     "Experimental",
+    "About & updates",
 ];
 pub fn matching(query: &str) -> Vec<i32> {
     let aliases = [
@@ -24,8 +25,9 @@ pub fn matching(query: &str) -> Vec<i32> {
         "save restore backup profile load recover layout gaming work general",
         "lock locked unlock pin position move drag drop resize",
         "emulator emulators console daisy chain games",
+        "version github check for updates rustyfiles location",
     ];
-    [3, 9, 4, 0, 1, 5, 6, 7, 2, 8, 10]
+    [3, 9, 4, 0, 1, 5, 6, 7, 2, 8, 10, 11]
         .into_iter()
         .filter(|&i| {
             let v = format!(
@@ -42,10 +44,11 @@ pub fn matching(query: &str) -> Vec<i32> {
 fn pages_and_queries() {
     let mut pages = matching("");
     pages.sort();
-    assert_eq!(pages, (0..11).collect::<Vec<_>>());
+    assert_eq!(pages, (0..12).collect::<Vec<_>>());
     for key in ["save", "restore", "backup", "load profile"] {
         assert_eq!(matching(key), vec![8]);
     }
+    assert_eq!(matching("check for updates"), vec![11]);
     assert_eq!(matching("vertical"), vec![7]);
     assert_eq!(matching("lock"), vec![9]);
     assert_eq!(matching("file extensions"), vec![1]);

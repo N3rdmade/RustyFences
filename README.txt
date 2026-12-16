@@ -1,11 +1,11 @@
-RustyFences 0.27 beta   /   Windows x64
+RustyFences 0.28 beta   /   Windows x64
 
-New in 0.27
+New in 0.28
 ## Experimental emulator setup
 
 Open Settings → Experimental from an ordinary fence. Check the systems you use. Choose Link folder to open a directory or Link EXE to run a program. Either counts as linked. Both are optional. Save lists missing links and keeps their badges visible. Click an unlinked badge to open its settings page. Click a badge in settings to change the image. Scroll or use the arrows for additional systems. Save & create Daisy Chain places a launcher near the center of the screen. To edit it, open Experimental from that launcher. No emulator or games are bundled. Windows Script Host creates local shortcuts under %APPDATA%\RustyFences\Emulators.
 
-The right-click menu shows Icon size (32–128 px), Extra icon spacing and Extra distance when Daisy Chain is enabled. Spacing and distance add to the automatic minimum. Full circles keep equal angular spacing. Near the edge, shortcuts form an arc. Scroll to reach overflow.
+The right-click menu shows Icon size (32–128 px), Icon spacing and Folder distance when Daisy Chain is enabled. Spacing and distance allow negative adjustments. Full circles keep equal angular spacing. Near the edge, shortcuts form an arc. Scroll to reach overflow.
 
 The original twelve console badges are by Pooterman. Generated additions cover PS3, PS4, Wii, Wii U, Nintendo 3DS, GameCube, Switch, Xbox and Xbox 360.
  
@@ -19,7 +19,7 @@ Changes in 0.24
   Use Icon names for placement and Launcher for linked folder and artwork.
   Monitor style > Gauges · Tile colors uses a different color per resource.
   Tools and layouts > Check for updates checks the private GitHub repository
-  with GitHub CLI installed in Program Files and signed in. Otherwise open
+  with GitHub CLI installed and signed in. Otherwise open
   the repository in a signed-in browser. Setup is unsigned.
 
 Changes in 0.23
@@ -57,7 +57,7 @@ Start here
   size and only shrink to fit. Clear Glass keeps at least 60% tint.
 
   Exit RustyFences and close Thunderbird before upgrading. Extract the ZIP
-  and run RustyFences-0.27-Setup.exe. Existing layouts load automatically.
+  and run RustyFences-0.28-Setup.exe. Existing layouts load automatically.
   Setup removes the old mail bridge and its host registration. If you
   installed RustyFences Inbox in Thunderbird, remove it under Add-ons and
   Themes. You no longer need Thunderbird for RustyFences. Existing mail

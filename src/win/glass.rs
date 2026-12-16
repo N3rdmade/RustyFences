@@ -87,18 +87,12 @@ unsafe fn draw(h: HWND, p: &Popup) {
                 false,
                 true,
             );
-            let min = if e.id == 8001 {
-                -64
-            } else if e.id == 8006 {
-                32
-            } else {
-                0
-            };
+            let min = minimum(e.id);
             let pos = 20 + (value - min) * (W - 40) / (max - min);
             fill(dc, rect(20, t + 30, W - 20, t + 33), 0x526070);
             fill(dc, rect(20, t + 30, pos, t + 33), accent);
-            if e.id == 8001 {
-                let zero = 20 + (W - 40) * 64 / 160;
+            if min < 0 {
+                let zero = 20 + (W - 40) * (-min) / (max - min);
                 fill(dc, rect(zero, t + 26, zero + 2, t + 37), 0xffffff);
             }
             let brush = CreateSolidBrush(accent.swap_bytes() >> 8);
@@ -157,6 +151,15 @@ unsafe fn draw(h: HWND, p: &Popup) {
     DeleteDC(dc);
     EndPaint(h, &ps);
 }
+fn minimum(id: i32) -> i32 {
+    match id {
+        8001 => -64,
+        8004 => -40,
+        8005 => -96,
+        8006 => 32,
+        _ => 0,
+    }
+}
 unsafe fn geometry(owner: HWND, id: i32) -> (i32, i32) {
     state(owner, |s| {
         if id == 8006 {
@@ -174,13 +177,7 @@ unsafe fn geometry(owner: HWND, id: i32) -> (i32, i32) {
 }
 unsafe fn slide(h: HWND, owner: HWND, id: i32, x: i32, step: i32) {
     let (old, max) = geometry(owner, id);
-    let min = if id == 8001 {
-        -64
-    } else if id == 8006 {
-        32
-    } else {
-        0
-    };
+    let min = minimum(id);
     let value = if step == 0 {
         min + ((x - 20).clamp(0, W - 40) * (max - min) + (W - 40) / 2) / (W - 40)
     } else {
@@ -196,9 +193,9 @@ unsafe fn slide(h: HWND, owner: HWND, id: i32, x: i32, step: i32) {
         if id == 8006 {
             s.p.extra.radial_size = value as u16
         } else if id == 8004 {
-            s.p.extra.radial_gap = value as u16
+            s.p.extra.radial_gap = value as i16
         } else if id == 8005 {
-            s.p.extra.radial_distance = value as u16
+            s.p.extra.radial_distance = value as i16
         } else if id == 8001 {
             adjust_gap(&mut s.p, raw, value as i16)
         } else {
