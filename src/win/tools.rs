@@ -508,7 +508,7 @@ pub unsafe fn command(h: HWND, id: i32, file: Option<PathBuf>) {
             } else {
                 [
                     "",
-                    "lnk,url,exe,appref-ms",
+                    "lnk,ink,url,exe,appref-ms",
                     "pdf,doc,docx,txt,xlsx,csv,pptx",
                     "png,jpg,jpeg,gif,webp,bmp",
                     "mp3,flac,mp4,wav,mkv,avi,mov",

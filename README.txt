@@ -1,4 +1,7 @@
-RustyFences 0.34 beta   /   Windows x64
+RustyFences 0.35 beta   /   Windows x64
+
+New in 0.35
+  Drop shortcuts into position on a fence or an expanded ChainLink. Dropping a pin again repositions it.
 
 New in 0.34
   Padded shortcut icons now scale to the available space in fences and ChainLinks.

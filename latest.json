@@ -1,1 +1,1 @@
-{"version": "0.34.0", "bytes": 4603844, "sha256": "c479523991983154cf5b16f6ec6a908d4458ba4111853c8a345242e00192499b", "notes": "Fixed undersized shortcut artwork in fences and ChainLinks. Existing icons reload on restart."}
+{"version": "0.35.0", "bytes": 4605811, "sha256": "09d7feb32574280e08093ba160bc136aaed4e03f4d303549aab1943ad3b6d21d", "notes": "Improved shortcut drops and reordering across fences and ChainLinks, including transparent layouts."}

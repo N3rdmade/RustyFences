@@ -235,6 +235,9 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
         return;
     }
     state(h, |s| s.busy = true);
+    if !embedded {
+        drops::register(pop, h);
+    }
     let mut cache = HashMap::new();
     let mut idle = false;
     let mut offset = 0usize;
@@ -271,6 +274,16 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
             if ok == 0 {
                 PostQuitMessage(msg.wParam as i32);
             }
+            break;
+        }
+        if msg.hwnd == pop && matches!(msg.message, WM_DROPFILES | drops::RECEIVED) {
+            drops::consume(
+                h,
+                pop,
+                msg.message,
+                msg.wParam,
+                Some(chain::Route { offset, ..route }),
+            );
             break;
         }
         if dragging {
@@ -329,6 +342,7 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                     | WM_RBUTTONUP
                     | WM_HOTKEY
                     | WM_DROPFILES
+                    | drops::RECEIVED
                     | WM_NCLBUTTONDOWN
                     | WM_CLOSE
                     | WM_LBUTTONDBLCLK
@@ -594,6 +608,9 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
     }
     if !tip.is_null() {
         DestroyWindow(tip);
+    }
+    if !embedded {
+        drops::revoke(pop);
     }
     DestroyWindow(pop);
     if IsWindow(h) == 0 {

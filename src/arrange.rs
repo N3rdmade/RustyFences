@@ -134,3 +134,46 @@ fn drag_all_slots() {
         }
     }
 }
+
+impl Panel {
+    // Pin the shell's original paths, never the files that shortcuts point at.
+    pub fn drop_paths(&mut self, files: &[PathBuf], paths: &[PathBuf], slot: usize) {
+        let mut batch = Vec::new();
+        for path in paths {
+            if batch.contains(path) {
+                continue;
+            }
+            self.hidden.retain(|p| p != path);
+            if !self.pins.contains(path) {
+                self.pins.push(path.clone());
+            }
+            batch.push(path.clone());
+        }
+        let mut order: Vec<_> = files
+            .iter()
+            .filter(|p| !batch.contains(p))
+            .cloned()
+            .collect();
+        let at = slot.min(order.len());
+        order.splice(at..at, batch);
+        self.order = order;
+    }
+}
+#[test]
+fn shortcut_drops() {
+    for chain in [false, true] {
+        let mut p = Panel::default();
+        p.extra.chain = chain;
+        let [a, b, c, d] = ["A.LNK", "B.ink", "C.url", "D.lnk"].map(PathBuf::from);
+        p.drop_paths(&[], &[a.clone(), c.clone()], 0);
+        p.drop_paths(&p.items().0, &[b.clone(), d.clone(), b.clone()], 1);
+        assert_eq!(p.items().0, [a.clone(), b.clone(), d.clone(), c.clone()]);
+        p.drop_paths(&p.items().0, &[a.clone()], 3);
+        assert_eq!(p.items().0, [b.clone(), d.clone(), c.clone(), a.clone()]);
+        assert_eq!(p.pins.len(), 4);
+        let mut copy: Panel = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
+        assert_eq!(copy.items().0, p.items().0);
+        copy.remove_item(&a);
+        assert!(!copy.items().0.contains(&a));
+    }
+}

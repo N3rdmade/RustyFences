@@ -4,6 +4,7 @@ use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 mod desk_items;
 mod desktop;
 mod drag;
+mod drops;
 mod fonts;
 mod glass;
 mod icons;
@@ -779,6 +780,15 @@ unsafe fn paint(h: HWND) {
                         }
                         return;
                     }
+                    // A layered window passes fully transparent pixels to the desktop.
+                    // Keep the insertion gap hittable while the preview moves icons away.
+                    if p.extra.kind == 0 && s.press.as_ref().is_some_and(|d| d.moving) {
+                        for pixel in &mut pixels[(HEADER * w) as usize..] {
+                            if *pixel == 0 {
+                                *pixel = 0x01000000;
+                            }
+                        }
+                    }
                     let cw = (w - 20) / p.cols();
                     for (i, path) in s
                         .files
@@ -796,6 +806,17 @@ unsafe fn paint(h: HWND) {
                             continue;
                         }
                         let x = 10 + (cx * cw as f32).round() as i32 + (cw - p.size) / 2;
+                        // Accept grabs anywhere inside the icon square, including logo cutouts.
+                        for row in y.max(HEADER)..(y + p.size).min(b) {
+                            let line = &mut pixels[(row * w) as usize..((row + 1) * w) as usize];
+                            for pixel in
+                                &mut line[x.clamp(0, w) as usize..(x + p.size).clamp(0, w) as usize]
+                            {
+                                if *pixel == 0 {
+                                    *pixel = 0x01000000;
+                                }
+                            }
+                        }
                         if let Some(icon) = s.icons.get(path) {
                             icon.blend(pixels, w, x, y - s.lift(i), p.size)
                         }
@@ -1898,38 +1919,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             menu(h, index, y)
         }
         WM_KEYDOWN if w == VK_F2 as usize => edit(h),
-        WM_DROPFILES => {
-            let hd = w as HDROP;
-            if state(h, |s| s.p.extra.kind != 0 || s.p.extra.locked) {
-                DragFinish(hd);
-                return 0;
-            }
-            let n = DragQueryFileW(hd, u32::MAX, nil(), 0);
-            for i in 0..n {
-                let len = DragQueryFileW(hd, i, nil(), 0);
-                let mut buf = vec![0; len as usize + 1];
-                DragQueryFileW(hd, i, buf.as_mut_ptr(), len + 1);
-                let path = PathBuf::from(String::from_utf16_lossy(&buf[..len as usize]));
-                state(h, |s| {
-                    s.p.hidden.retain(|k| *k != path);
-                    if desk_items::belongs(&path) && !s.p.extra.desktop_pins.contains(&path) {
-                        s.p.extra.desktop_pins.push(path.clone());
-                    }
-                    if !s.p.pins.contains(&path) {
-                        s.p.pins.push(path)
-                    }
-                })
-            }
-            DragFinish(hd);
-            state(h, |s| {
-                s.refresh();
-                s.scroll = 0
-            });
-            save();
-            InvalidateRect(h, null(), 0);
-        }
+        WM_DROPFILES | drops::RECEIVED => drops::consume(h, h, m, w, None),
         WM_CLOSE => PostQuitMessage(0),
         WM_DESTROY => {
+            drops::revoke(h);
             let back = state(h, |s| s.back);
             if !back.is_null() {
                 DestroyWindow(back);
@@ -2026,7 +2019,7 @@ unsafe fn create(mut p: Panel) {
     WINDOWS.with(|v| v.borrow_mut().push((h, s)));
     let round = 1u32;
     DwmSetWindowAttribute(h, 33, (&round as *const u32).cast(), 4);
-    DragAcceptFiles(h, 1);
+    drops::register(h, h);
     apply(h);
     ShowWindow(h, SW_SHOWNOACTIVATE);
     InvalidateRect(h, null(), 0);
@@ -2078,7 +2071,7 @@ pub unsafe fn run() {
         return;
     }
 
-    CoInitializeEx(nil(), COINIT_APARTMENTTHREADED as u32);
+    let ole = windows_sys::Win32::System::Ole::OleInitialize(nil()) >= 0;
     fonts::restore();
     let mut wc: WNDCLASSW = zeroed();
     let class = wide("RustyFencesPanel");
@@ -2170,7 +2163,13 @@ pub unsafe fn run() {
     }
     save();
     desk_items::reconcile(true);
+    WINDOWS
+        .with(|v| v.borrow().iter().map(|e| e.0).collect::<Vec<_>>())
+        .into_iter()
+        .for_each(|h| drops::revoke(h));
     updates::on_exit();
-    CoUninitialize();
+    if ole {
+        windows_sys::Win32::System::Ole::OleUninitialize();
+    }
     CloseHandle(mutex);
 }

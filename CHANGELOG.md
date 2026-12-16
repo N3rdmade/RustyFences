@@ -1,5 +1,10 @@
 # Release notes
 
+## 0.35.0
+
+- Accept native shell file drops on fences and ChainLinks. Dragging an existing shortcut back in moves it to the drop position.
+- Keep shortcut paths intact when arranging them. Include .ink in the apps and shortcuts filter.
+
 ## 0.34.0
 
 - Corrected tiny game shortcut icons by measuring visible artwork at each available size and preserving the aspect ratio. Existing pins refresh on restart.
