@@ -1,5 +1,9 @@
 # Release notes
 
+## 0.34.0
+
+- Corrected tiny game shortcut icons by measuring visible artwork at each available size and preserving the aspect ratio. Existing pins refresh on restart.
+
 ## 0.33.0
 
 - Set title orientation from the title bar menu. Choose Auto, Horizontal, Vertical left or Vertical right.

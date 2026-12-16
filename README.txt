@@ -1,4 +1,7 @@
-RustyFences 0.33 beta   /   Windows x64
+RustyFences 0.34 beta   /   Windows x64
+
+New in 0.34
+  Padded shortcut icons now scale to the available space in fences and ChainLinks.
 
 New in 0.33
   Right-click the bar and choose Title orientation. Auto follows the snapped edge.

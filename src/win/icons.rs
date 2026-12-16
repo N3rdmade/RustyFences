@@ -31,7 +31,7 @@ impl Drop for Icon {
         }
     }
 }
-unsafe fn read_pixels(bmp: HBITMAP, size: i32, large: bool) -> Option<Vec<u32>> {
+unsafe fn read_pixels(bmp: HBITMAP) -> Option<raster::IconFrame> {
     let mut meta: BITMAP = zeroed();
     if GetObjectW(
         bmp,
@@ -70,18 +70,7 @@ unsafe fn read_pixels(bmp: HBITMAP, size: i32, large: bool) -> Option<Vec<u32>> 
     if got != h {
         return None;
     }
-    let first = data.iter().position(|c| c >> 24 > 8)?;
-    let last = data.iter().rposition(|c| c >> 24 > 8)?;
-    // A jumbo Windows icon may just be a tiny resource on a padded canvas.
-    if large && w > size && (last / w as usize - first / w as usize + 1) * 2 < h as usize {
-        return None;
-    }
-    Some(raster::resize(
-        data,
-        w as usize,
-        h as usize,
-        if size == 0 { w as usize } else { size as usize },
-    ))
+    raster::icon_frame(data, w as usize)
 }
 unsafe fn shell_bitmap(path: *const u16, size: i32) -> Option<Art> {
     let mut obj = nil();
@@ -89,22 +78,40 @@ unsafe fn shell_bitmap(path: *const u16, size: i32) -> Option<Art> {
         return None;
     }
     let table = &**(obj as *const *const ImageFactory);
-    let mut result = None;
-    for side in [256, if size == 0 { 64 } else { size }] {
+    let requested = if size == 0 { 64 } else { size };
+    let mut best: Option<raster::IconFrame> = None;
+    let sizes = [256, requested, 48, 32];
+    for (i, &side) in sizes.iter().enumerate() {
+        if sizes[..i].contains(&side) {
+            continue;
+        }
         let mut bmp = nil();
         let hr = (table.get_image)(obj, SIZE { cx: side, cy: side }, SIIGBF_ICONONLY, &mut bmp);
-        if !bmp.is_null() {
-            if hr >= 0 {
-                result = read_pixels(bmp, size, side == 256 && size < 256).map(Art::Pixels)
-            }
-            DeleteObject(bmp);
+        if bmp.is_null() {
+            continue;
         }
-        if result.is_some() {
+        let candidate = if hr >= 0 { read_pixels(bmp) } else { None };
+        DeleteObject(bmp);
+        let Some(frame) = candidate else { continue };
+        let native = !frame.padded;
+        if best
+            .as_ref()
+            .is_none_or(|old| frame.detail > old.detail || (native && frame.detail == old.detail))
+        {
+            best = Some(frame);
+        }
+        if native
+            || best
+                .as_ref()
+                .is_some_and(|v| v.detail >= requested as usize)
+        {
             break;
         }
     }
     (table.release)(obj);
-    result
+    let f = best?;
+    let n = if size == 0 { f.side } else { size as usize };
+    Some(Art::Pixels(raster::resize(f.pixels, f.side, f.side, n)))
 }
 impl Icon {
     pub unsafe fn load(path: &Path, size: i32) -> Self {

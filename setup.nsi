@@ -8,13 +8,13 @@ ManifestDPIAware true
 !define RUN "Software\Microsoft\Windows\CurrentVersion\Run"
 !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\RustyFences"
 Name "RustyFences"
-OutFile "RustyFences-0.33-Setup.exe"
+OutFile "RustyFences-0.34-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\RustyFences"
 SetCompressor /SOLID lzma
-VIProductVersion "0.33.0.0"
+VIProductVersion "0.34.0.0"
 VIAddVersionKey "ProductName" "RustyFences"
 VIAddVersionKey "FileDescription" "RustyFences Setup"
-VIAddVersionKey "FileVersion" "0.33.0"
+VIAddVersionKey "FileVersion" "0.34.0"
 VIAddVersionKey "LegalCopyright" "RustyFences"
 Var preference
 Var check
@@ -73,7 +73,7 @@ Function un.onInit
  SetShellVarContext current
 FunctionEnd
 Function Options
- !insertmacro MUI_HEADER_TEXT "Install RustyFences" "Version 0.33   /   Windows x64"
+ !insertmacro MUI_HEADER_TEXT "Install RustyFences" "Version 0.34   /   Windows x64"
  nsDialogs::Create 1018
  Pop $0
  ${NSD_CreateLabel} 0 2u 100% 26u "Setup will install RustyFences for your Windows account and add it to the Start menu. Your existing fences and files will stay in place."
@@ -120,7 +120,7 @@ Section "RustyFences"
  WriteUninstaller "$INSTDIR\Uninstall.exe"
  CreateShortcut "$SMPROGRAMS\RustyFences.lnk" "$INSTDIR\RustyFences.exe"
  WriteRegStr HKCU "${ARP}" "DisplayName" "RustyFences"
- WriteRegStr HKCU "${ARP}" "DisplayVersion" "0.33.0"
+ WriteRegStr HKCU "${ARP}" "DisplayVersion" "0.34.0"
  WriteRegStr HKCU "${ARP}" "DisplayIcon" "$INSTDIR\RustyFences.exe"
  WriteRegStr HKCU "${ARP}" "InstallLocation" "$INSTDIR"
  WriteRegStr HKCU "${ARP}" "UninstallString" '"$INSTDIR\Uninstall.exe"'

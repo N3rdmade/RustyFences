@@ -2,7 +2,7 @@
 
 Organize a Windows desktop with panels that roll away, live folders and animated shortcut launchers.
 
-[**Download RustyFences 0.33.0 for Windows x64**](https://raw.githubusercontent.com/N3rdmade/RustyFences/main/downloads/RustyFences-0.33.0-Setup.exe) · [Release notes](CHANGELOG.md) · [SHA-256](SHA256SUMS.txt)
+[**Download RustyFences 0.34.0 for Windows x64**](https://raw.githubusercontent.com/N3rdmade/RustyFences/main/downloads/RustyFences-0.34.0-Setup.exe) · [Release notes](CHANGELOG.md) · [SHA-256](SHA256SUMS.txt)
 
 ## Get started
 
@@ -41,7 +41,7 @@ Right-click a system monitor and choose **Monitor → Compact gauges** or **Dash
 
 Starting with 0.30, the app checks this repository on launch and daily. It downloads newer installers over HTTPS and checks their size and SHA-256 before offering to restart. Choose **No** to install when you exit. Your layout and startup preference carry over.
 
-Use **Settings → About & updates** for manual checks or to turn automatic updates off. No GitHub account or command-line tools are required. Version 0.29 can update automatically. Install 0.33 manually if you use an earlier version.
+Use **Settings → About & updates** for manual checks or to turn automatic updates off. No GitHub account or command-line tools are required. Version 0.29 can update automatically. Install 0.34 manually if you use an earlier version.
 
 Thanks to Pooterman for the original console badges. Games and emulators are supplied separately.
 ## RustyFiles

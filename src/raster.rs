@@ -238,3 +238,104 @@ fn ring_fill() {
     assert_eq!(buf[130 * 200 + 166] >> 24, 255);
     assert_eq!(buf[130 * 200 + 33] >> 24, 50);
 }
+
+// Shell image lists can center a small icon in a transparent jumbo bitmap.
+// Measure the visible resource before scaling, including at the requested size.
+pub struct IconFrame {
+    pub pixels: Vec<u32>,
+    pub side: usize,
+    pub detail: usize,
+    pub padded: bool,
+}
+pub fn icon_frame(data: Vec<u32>, w: usize) -> Option<IconFrame> {
+    if w == 0 || data.len() != w.checked_mul(w)? {
+        return None;
+    }
+    let max = data.iter().map(|c| c >> 24).max()?;
+    if max <= 8 {
+        return None;
+    }
+    // Ignore faint shadows and the thin translucent frame around some shell icons.
+    let threshold = (max / 4).max(8);
+    let (mut l, mut t, mut r, mut b) = (w, w, 0, 0);
+    for (i, c) in data.iter().enumerate() {
+        if c >> 24 <= threshold {
+            continue;
+        }
+        let (x, y) = (i % w, i / w);
+        l = l.min(x);
+        r = r.max(x + 1);
+        t = t.min(y);
+        b = b.max(y + 1);
+    }
+    let detail = (r - l).max(b - t);
+    if detail < 3 {
+        return None;
+    }
+    if detail * 4 >= w * 3 {
+        return Some(IconFrame {
+            pixels: data,
+            side: w,
+            detail,
+            padded: false,
+        });
+    }
+    let side = (detail + 2 * detail.div_ceil(24)).min(w);
+    let x = ((l + r).saturating_sub(side) / 2).min(w - side);
+    let y = ((t + b).saturating_sub(side) / 2).min(w - side);
+    let mut pixels = Vec::with_capacity(side * side);
+    for row in y..y + side {
+        pixels.extend_from_slice(&data[row * w + x..row * w + x + side]);
+    }
+    Some(IconFrame {
+        pixels,
+        side,
+        detail,
+        padded: true,
+    })
+}
+#[cfg(test)]
+mod icon_tests {
+    use super::*;
+    #[test]
+    fn padded_logo() {
+        for w in [64, 256] {
+            let mut data = vec![0; w * w];
+            for i in 0..w {
+                data[i] = 0x20202020;
+                data[w * w - 1 - i] = 0x20202020;
+            }
+            for y in w / 2 - 4..w / 2 + 4 {
+                for x in w / 2 - 8..w / 2 + 8 {
+                    data[y * w + x] = 0xffff0000;
+                }
+            }
+            let f = icon_frame(data, w).unwrap();
+            assert!(f.padded);
+            assert_eq!(f.detail, 16);
+            let out = resize(f.pixels, f.side, f.side, 64);
+            let count = |it: Vec<u32>| it.iter().filter(|c| **c >> 24 > 127).count();
+            assert_eq!(count(out[32 * 64..33 * 64].to_vec()), 56);
+            assert_eq!(count(out.iter().step_by(64).copied().collect()), 0);
+            assert_eq!(count(out[32..].iter().step_by(64).copied().collect()), 28);
+        }
+    }
+    #[test]
+    fn full_width_logo_stays_intact() {
+        let mut data = vec![0; 64 * 64];
+        data[28 * 64..36 * 64].fill(0xffffffff);
+        let f = icon_frame(data.clone(), 64).unwrap();
+        assert!(!f.padded);
+        assert_eq!(f.pixels, data);
+    }
+    #[test]
+    fn corner_resource() {
+        let mut data = vec![0; 256 * 256];
+        for y in 224..256 {
+            data[y * 256..y * 256 + 32].fill(0xff778899);
+        }
+        let f = icon_frame(data, 256).unwrap();
+        assert_eq!(f.pixels.iter().filter(|&&p| p != 0).count(), 1024);
+        assert!(icon_frame(vec![0; 32 * 32], 32).is_none());
+    }
+}
