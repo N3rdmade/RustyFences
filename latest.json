@@ -1,1 +1,1 @@
-{"version": "0.32.0", "bytes": 4601679, "sha256": "63a1af7e42b7dc3a383633d85629801f8c91cd27c2b5e5e28f830d5a7e50af62", "notes": "Desktop drops now hide personal desktop icons while pinned. New ChainLink and icon menus, local labels and improved desktop drag detection."}
+{"version": "0.33.0", "bytes": 4602768, "sha256": "494d636fb2acbf1ea51a789fd7a4c023210ad98adf74d84c96a8f32b5c0dd3a1", "notes": "Choose title orientation from the right-click menu. Layout, Daisy Chain and Monitor now group their own controls."}

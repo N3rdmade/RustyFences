@@ -370,3 +370,81 @@ fn retire_mail() {
     old.normalize();
     assert_eq!(old.extra.kind, 0);
 }
+
+impl Panel {
+    // A fixed orientation uses the existing automatic edge switch plus the current side.
+    pub fn orientation(&self) -> usize {
+        if !self.panel.keep_horizontal {
+            0
+        } else {
+            match self.panel.side {
+                -1 => 2,
+                1 => 3,
+                _ => 1,
+            }
+        }
+    }
+    pub fn orient(&mut self, mode: usize, a: Box2) {
+        if self.extra.chain && !self.extra.chain_bar {
+            return;
+        }
+        let old = self.panel.side;
+        let right = old > 0 || self.x + self.w == a.2;
+        let left = old < 0 || self.x == a.0;
+        let side = match mode {
+            1 => 0,
+            2 => -1,
+            3 => 1,
+            _ if !self.opt.snap => 0,
+            _ if old != 0 => old,
+            _ if self.y == a.1 || self.y + self.height(false) == a.3 => 0,
+            _ if left => -1,
+            _ if right => 1,
+            _ => 0,
+        };
+        self.panel.keep_horizontal = mode != 0;
+        self.panel.side = side;
+        self.area = Some(a);
+        let (w, h) = if self.extra.chain {
+            chain::dimensions(self)
+        } else {
+            (
+                self.w,
+                if side != 0 {
+                    self.h - HEADER
+                } else {
+                    self.height(false)
+                },
+            )
+        };
+        self.x = match side {
+            -1 => a.0,
+            1 => a.2 - w,
+            _ if right => a.2 - w,
+            _ => self.x,
+        }
+        .clamp(a.0, (a.2 - w).max(a.0));
+        self.y = self.y.clamp(a.1, (a.3 - h).max(a.1));
+    }
+}
+#[test]
+fn fixed_titles() {
+    for chain in [false, true] {
+        let mut p = Panel::default();
+        p.extra.chain = chain;
+        p.extra.chain_bar = chain;
+        let a = Box2(-1920, 0, 0, 1080);
+        for mode in [2, 3, 1, 0] {
+            p.orient(mode, a);
+            p.normalize();
+            let copy: Panel = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
+            assert_eq!(copy.orientation(), mode);
+            if mode == 3 {
+                assert_eq!(copy.x, if chain { -HEADER } else { -p.w });
+            }
+            if mode == 1 {
+                assert_eq!(copy.x, -p.w);
+            }
+        }
+    }
+}

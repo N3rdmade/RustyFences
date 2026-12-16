@@ -1052,107 +1052,42 @@ unsafe fn menu_for(h: HWND, index: i32, file: Option<PathBuf>) {
         s.busy = true;
         s.p.clone()
     });
-    let mut m = flyout::Menu::new();
-    if let Some(path) = &file {
-        m = flyout::Menu::default();
+    let m = if let Some(path) = &file {
+        let mut m = flyout::Menu::default();
         m.add(10, "Open", false);
         m.add(71, "Rename label…", false);
-        if p.extra.labels.iter().any(|v| &v.0 == path) {
-            m.add(72, "Restore original name", false);
-        }
         m.add(25, "Change icon…", false);
-        if p.extra.art.iter().any(|v| &v.0 == path) {
-            m.add(26, "Restore original icon", false);
+        if p.extra.labels.iter().any(|a| &a.0 == path) {
+            m.add(72, "Restore name", false);
         }
-        m.add(73, "Create ChainLink copy", false);
+        if p.extra.art.iter().any(|a| &a.0 == path) {
+            m.add(26, "Restore icon", false);
+        }
         m.divider();
+        m.add(73, "Create ChainLink copy", false);
         if p.pins.contains(path) {
             m.add(17, "Relink pin…", false);
             if desk_items::belongs(path) {
                 m.add(74, "Hide on desktop", p.extra.desktop_pins.contains(path));
             }
+            m.divider();
             m.add(11, "Unpin", false);
         } else if path.parent() == p.folder.as_deref() {
             m.add(60, "Hide from fence", false);
         }
-        m.add(13, "RustyFences settings…", false);
+        m
     } else {
-        m.add(8001, "Edge gap", false);
-        if !p.extra.chain || p.extra.chain_bar {
-            m.add(8002, "Corners", false);
-        }
-        if p.extra.locked {
-            m.add(8003, "Unlock layout", true);
-        }
-        m.divider();
-        if p.tab_count() > 1 {
-            m.add(53, "Switch tab…", false);
-            m.add(54, "Detach active tab", false);
-            m.divider();
-        }
-        if p.extra.chain {
-            m.add(63, "Daisy Chain", p.extra.daisy);
-            if p.extra.daisy {
-                m.add(8006, "Icon size", false);
-                m.add(8004, "Icon spacing", false);
-                m.add(8005, "Folder distance", false);
-            }
-            m.add(65, "Icon names  ›", p.extra.chain_names);
-            m.add(66, "Launcher  ›", false);
-        } else {
-            m.add(64, "Hide dropdown background", p.extra.clear_body);
-        }
-        if p.extra.kind == 1 {
-            m.add(57, "Monitor style  ›", false);
-            m.add(8007, "Gauge / graph size", false);
-        }
-        if state(h, |s| s.undo.is_some()) {
-            m.add(19, "Undo last removal", false);
-        }
-        if !p.hidden.is_empty() {
-            m.add(20, "Show hidden folder items", false);
-        }
-        m.add(3, "Rename…", false);
-        if !p.extra.chain {
-            m.add(1, if p.rolled { "Keep open" } else { "Roll up" }, false);
-        }
-        if p.extra.kind == 0 {
-            if p.folder.is_some() {
-                m.add(5, "Open linked folder", false);
-            }
-            m.add(24, "Tabs and filters  ›", false);
-        }
-        if p.folder.is_some() || p.extra.kind != 0 {
-            m.add(7, "Refresh", false);
-        }
-        m.divider();
-        m.add(21, "Tools and layouts  ›", false);
-        if p.tab_count() == 1 && WINDOWS.with(|v| v.borrow().len() > 1) {
-            m.add(9, "Remove this fence…", false)
-        }
-        m.divider();
-
-        m.add(12, "Exit RustyFences", false);
-    }
+        flyout::panel_menu(
+            &p,
+            state(h, |s| s.undo.is_some()),
+            WINDOWS.with(|v| v.borrow().len() > 1),
+        )
+    };
     let mut pt = zeroed();
     GetCursorPos(&mut pt);
     SetForegroundWindow(h);
     let id = match glass::show(h, pt, m) {
-        65 => {
-            let mut m = flyout::Menu::default();
-            m.add(67, "Hidden", !p.extra.chain_names);
-            m.add(
-                68,
-                "Above icons",
-                p.extra.chain_names && p.extra.names_above,
-            );
-            m.add(
-                69,
-                "Below icons",
-                p.extra.chain_names && !p.extra.names_above,
-            );
-            tools::popup(h, m)
-        }
+        key @ (65 | 75..=78 | 57) => tools::popup(h, flyout::options(&p, key)),
         66 => {
             let mut m = flyout::Menu::default();
             m.add(
@@ -1177,7 +1112,13 @@ unsafe fn menu_for(h: HWND, index: i32, file: Option<PathBuf>) {
     };
     match id {
         8001 | 8002 => preferences::show_page(h, if id == 8001 { 7 } else { 1 }),
-        8003 => state(h, |s| s.p.extra.locked = false),
+        8003 => state(h, |s| s.p.extra.locked = !p.extra.locked),
+        80..=83 => {
+            let mut r = zeroed();
+            GetWindowRect(h, &mut r);
+            let a = panel_work(h, &r);
+            state(h, |s| s.p.orient((id - 80) as usize, a));
+        }
         67..=69 => state(h, |s| {
             s.p.extra.chain_names = id != 67;
             if id != 67 {
@@ -1219,33 +1160,13 @@ unsafe fn menu_for(h: HWND, index: i32, file: Option<PathBuf>) {
             chain::switch(&mut s.p, bar)
         }),
         59 => state(h, |s| s.p.extra.gaming = !s.p.extra.gaming),
-        57 => {
-            let mut choices = flyout::Menu::default();
-            for (i, name) in [
-                "Trace",
-                "Meters",
-                "Bars",
-                "Tiles",
-                "Match fence",
-                "Circle gauges",
-                "Gauges · Tile colors",
-                "Compact gauges",
-                "Dashboard",
-            ]
-            .iter()
-            .enumerate()
-            {
-                choices.add(100 + i as i32, *name, p.extra.graph == i as u8);
+        100..=108 => state(h, |s| {
+            if s.p.extra.graph != (id - 100) as u8 {
+                s.p.extra.graph = (id - 100) as u8;
+                s.p.extra.graph_size = 0;
+                s.widget.offset = 0;
             }
-            let id = tools::popup(h, choices);
-            if (100..109).contains(&id) {
-                state(h, |s| {
-                    s.p.extra.graph = (id - 100) as u8;
-                    s.p.extra.graph_size = 0;
-                    s.widget.offset = 0;
-                })
-            }
-        }
+        }),
         21 | 22 | 24 | 25 | 26 => tools::command(h, id, file),
         1 => toggle(h, false),
         3 => edit(h),
@@ -1566,10 +1487,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
                         chain::dock(&mut s.p, a, side);
                         return;
                     }
-                    let side = if s.p.opt.snap
-                        && !s.p.panel.keep_horizontal
-                        && GetAsyncKeyState(VK_SHIFT as i32) >= 0
-                    {
+                    let side = if s.p.panel.keep_horizontal {
+                        s.p.panel.side
+                    } else if s.p.opt.snap && GetAsyncKeyState(VK_SHIFT as i32) >= 0 {
                         s.intent.resolve(bx(r), a)
                     } else {
                         0
@@ -1862,7 +1782,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             state(h, |s| {
                 s.busy = false;
                 s.p.area = Some(area);
-                let side = if GetAsyncKeyState(VK_SHIFT as i32) < 0 {
+                let side = if s.p.panel.keep_horizontal {
+                    s.p.panel.side
+                } else if GetAsyncKeyState(VK_SHIFT as i32) < 0 {
                     0
                 } else {
                     s.intent.resolve(bx(r), area)
@@ -1873,11 +1795,17 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
                     s.p.y = r.top;
                     s.p.h = (r.bottom - r.top + HEADER).clamp(164, 4000);
                     if s.roll.height > HEADER {
-                        s.p.w = (r.right - r.left - HEADER).max(255);
+                        if s.roll.height == original.h
+                            && r.right - r.left != (s.p.w + HEADER).min(area.2 - area.0)
+                        {
+                            s.p.w = (r.right - r.left - HEADER).max(255);
+                        }
                         s.roll = Roll::new(s.p.h);
                     }
                     s.p.panel.side = side;
-                    if side > 0 {
+                    if side < 0 {
+                        s.p.x = area.0;
+                    } else if side > 0 {
                         s.p.x = (area.2 - s.p.w).max(area.0);
                     }
                     if side == 0 {

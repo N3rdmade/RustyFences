@@ -94,3 +94,7 @@ Checked items are implemented in the beta build. Windows desktop checks remain o
 - Test an empty desktop drag vs icon movement, shortcut and folder shell actions, and cancellation.
 - Check personal desktop drop, move between panels, unpin, undo, restart, uninstall and previously hidden files.
 - Verify item labels, icon replacement and reset on both regular and circular launchers.
+
+## 0.33
+- Check title orientation on regular, tabbed and collapsed ChainLink bars after restart and resizing. Verify both sides and Auto at corners.
+- Confirm layout sliders, monitor controls, icon actions and profile commands remain accessible.

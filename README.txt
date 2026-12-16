@@ -1,13 +1,19 @@
-RustyFences 0.32 beta   /   Windows x64
+RustyFences 0.33 beta   /   Windows x64
+
+New in 0.33
+  Right-click the bar and choose Title orientation. Auto follows the snapped edge.
+  Horizontal keeps the title at the top. Vertical left and right stack letters upright.
+  Layout groups edge gap, corners, background and locking. Monitor and Daisy Chain
+  include their own size controls. Right-click an item for item actions only.
 
 New in 0.32
   Desktop drops temporarily mark your own desktop items Hidden. Unpin or exit to restore.
   Right-click a pin to toggle Hide on desktop, rename its label or change its icon.
   Create RustyFence ChainLink leaves your original visible. Look under Show more options.
-  Tools and layouts also offers ChainLink from file and ChainLink from folder.
+  Tools and layouts > Create ChainLink offers From file and From folder.
 
 New in 0.31
-  Right-click a monitor and choose Compact gauges or Dashboard under Monitor style.
+  Right-click a monitor and choose Compact gauges or Dashboard under Monitor.
   Drag readings to swap them. Scroll for more drives. Use Gauge / graph size to resize.
   Experimental emulator folders use new controller artwork.
 
@@ -36,7 +42,7 @@ Changes in 0.24
   Zero aligns the artwork with the Windows work area. Edge gap goes down
   to -64 px for large icons. Small icons and bars stop before disappearing.
   Use Icon names for placement and Launcher for linked folder and artwork.
-  Monitor style > Gauges · Tile colors uses a different color per resource.
+  Monitor > Gauges · Tile colors uses a different color per resource.
 
 Changes in 0.23
   Right-click a Chainlink to show icon names, move names above or below
@@ -46,7 +52,7 @@ Changes in 0.23
   Tools and layouts > Apply this theme to all fences copies appearance
   including the screen edge gap. It keeps each layout and shortcut list.
   Save a profile first if you want to restore your current mix of themes.
-  Monitor style > Match fence follows the accent. Circle gauges show usage
+  Monitor > Match fence follows the accent. Circle gauges show usage
   around each reading. Scroll for additional counters.
 
 Changes in 0.22
@@ -106,7 +112,7 @@ RustyFence · ChainLink
   Right-click a directory and choose Open for normal folder navigation.
 
 System Monitor styles
-  Right-click a monitor > Monitor style, or use Settings > Fence & startup.
+  Right-click a monitor > Monitor, or use Settings > Fence & startup.
   Trace shows a rolling line graph. Meters show compact current readings.
   Bars show rolling history. Tiles uses two columns at 370 pixels or wider.
   The graph history stays in memory while changing styles.
@@ -132,7 +138,7 @@ Drawing and vertical fences
   Drag a title to the left or right work-area edge and release. With
   snapping enabled, the title stacks upright and the panel opens inward.
   Move away to restore a top title. Hold Shift to bypass snapping.
-  Settings > Docking & tabs controls Auto vertical (now on by default,
+  Settings > Docking & tabs controls Title orientation (now on by default,
   including upgraded layouts), Vertical text size and Letter spacing.
   Select Motion > Hover for automatic opening and closing.
 
@@ -142,7 +148,7 @@ Drawing and vertical fences
   may vary slightly. Hold Shift during the drag to skip the prompt.
   Windows icon selections are skipped on recognized list views. RustyFiles
   may show the prompt after an icon selection. Toggle this feature under
-  Tools and layouts > Draw fences on desktop. Ctrl+Alt+N remains available
+  Tools and layouts > Desktop behavior > Draw fences on desktop. Ctrl+Alt+N remains available
   for unsupported shell surfaces or precise sizing.
 
   Shared space: drag a fence by its title and release over another.
@@ -181,8 +187,8 @@ System Monitor
   each monitor. Removing the monitor ends its worker. If your organization
   blocks PowerShell or a counter is missing, readings may be unavailable.
 
-Tabs and filters
-  Right-click a standard fence > Tabs and filters. Add a folder tab
+Folders and filters
+  Right-click a standard fence > Folders and filters. Add a folder tab
   for each directory. Use the header arrows, wheel over the header or the
   named tab menu. Pinned shortcuts are shared across tabs. The active
   directory updates live. Closing a tab leaves its files in place.

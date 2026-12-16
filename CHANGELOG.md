@@ -1,5 +1,10 @@
 # Release notes
 
+## 0.33.0
+
+- Set title orientation from the title bar menu. Choose Auto, Horizontal, Vertical left or Vertical right.
+- Grouped layout, launcher, monitor and desktop controls. Item menus now focus on the selected icon.
+
 ## 0.32.0
 
 - Hide personal desktop items on drop and restore them on unpin or normal exit.

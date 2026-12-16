@@ -165,3 +165,147 @@ fn slider_hit_areas() {
         }
     }
 }
+
+pub fn panel_menu(p: &crate::Panel, undo: bool, removable: bool) -> Menu {
+    let mut m = Menu::new();
+    m.add(3, "Rename fence…", false);
+    if !p.extra.chain || p.extra.chain_bar {
+        m.add(75, "Title orientation  ›", false);
+    }
+    if !p.extra.chain {
+        m.add(1, if p.rolled { "Keep open" } else { "Roll up" }, false);
+    }
+    m.add(76, "Layout  ›", false);
+    m.divider();
+    if p.extra.chain {
+        m.add(66, "Launcher  ›", false);
+        m.add(77, "Daisy Chain  ›", p.extra.daisy);
+        m.add(65, "Icon names  ›", p.extra.chain_names);
+    } else if p.extra.kind == 1 {
+        m.add(57, "Monitor  ›", false);
+    }
+    if p.tab_count() > 1 {
+        m.add(78, "Tabs  ›", false);
+    }
+    if p.extra.kind == 0 {
+        m.add(24, "Folders and filters  ›", false);
+    }
+    if p.folder.is_some() {
+        m.add(5, "Open linked folder", false);
+    }
+    if p.folder.is_some() || p.extra.kind != 0 {
+        m.add(7, "Refresh", false);
+    }
+    if undo {
+        m.add(19, "Undo last removal", false);
+    }
+    if !p.hidden.is_empty() {
+        m.add(20, "Show hidden items", false);
+    }
+    m.divider();
+    m.add(21, "Tools and layouts  ›", false);
+    if removable && p.tab_count() == 1 {
+        m.add(9, "Remove fence…", false);
+    }
+    m.add(12, "Exit RustyFences", false);
+    m
+}
+pub fn options(p: &crate::Panel, id: i32) -> Menu {
+    let mut m = Menu::default();
+    match id {
+        75 => {
+            for (i, name) in [
+                "Auto · follow edge",
+                "Horizontal",
+                "Vertical · left",
+                "Vertical · right",
+            ]
+            .iter()
+            .enumerate()
+            {
+                m.add(80 + i as i32, *name, p.orientation() == i);
+            }
+        }
+        76 => {
+            m.add(8001, "Edge gap", false);
+            if !p.extra.chain || p.extra.chain_bar {
+                m.add(8002, "Corners", false);
+            }
+            m.divider();
+            if !p.extra.chain {
+                m.add(64, "Hide background", p.extra.clear_body);
+            }
+            m.add(8003, "Lock layout", p.extra.locked);
+        }
+        77 => {
+            m.add(63, "Use Daisy Chain", p.extra.daisy);
+            if p.extra.daisy {
+                m.divider();
+                m.add(8006, "Icon size", false);
+                m.add(8004, "Icon spacing", false);
+                m.add(8005, "Folder distance", false);
+            }
+        }
+        78 => {
+            m.add(53, "Switch tab…", false);
+            m.add(54, "Detach active tab", false);
+        }
+        65 => {
+            m.add(67, "Hidden", !p.extra.chain_names);
+            m.add(
+                68,
+                "Above icons",
+                p.extra.chain_names && p.extra.names_above,
+            );
+            m.add(
+                69,
+                "Below icons",
+                p.extra.chain_names && !p.extra.names_above,
+            );
+        }
+        57 => {
+            m.add(8007, "Gauge / graph size", false);
+            m.divider();
+            for (i, name) in [
+                "Trace",
+                "Meters",
+                "Bars",
+                "Tiles",
+                "Match fence",
+                "Circle gauges",
+                "Gauges · Tile colors",
+                "Compact gauges",
+                "Dashboard",
+            ]
+            .iter()
+            .enumerate()
+            {
+                if i == 5 {
+                    m.divider();
+                }
+                m.add(100 + i as i32, *name, p.extra.graph == i as u8);
+            }
+        }
+        _ => {}
+    }
+    m
+}
+#[test]
+fn grouped_controls() {
+    let mut p = crate::Panel::default();
+    let has = |m: Menu, id| m.rows.iter().any(|e| e.id == id);
+    assert!(has(panel_menu(&p, false, true), 75));
+    assert!(has(options(&p, 76), 8002));
+    assert_eq!(options(&p, 75).rows.iter().filter(|e| e.checked).count(), 1);
+    p.extra.chain = true;
+    assert!(!has(panel_menu(&p, false, false), 75));
+    assert!(!has(options(&p, 77), 8006));
+    p.extra.daisy = true;
+    p.extra.chain_bar = true;
+    assert!(has(options(&p, 77), 8006));
+    assert!(has(panel_menu(&p, false, true), 75));
+    p.extra.chain = false;
+    p.extra.kind = 1;
+    assert!(has(options(&p, 57), 8007));
+    assert!(!has(panel_menu(&p, false, true), 24));
+}

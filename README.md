@@ -2,7 +2,7 @@
 
 Organize a Windows desktop with panels that roll away, live folders and animated shortcut launchers.
 
-[**Download RustyFences 0.32.0 for Windows x64**](https://raw.githubusercontent.com/N3rdmade/RustyFences/main/downloads/RustyFences-0.32.0-Setup.exe) · [Release notes](CHANGELOG.md) · [SHA-256](SHA256SUMS.txt)
+[**Download RustyFences 0.33.0 for Windows x64**](https://raw.githubusercontent.com/N3rdmade/RustyFences/main/downloads/RustyFences-0.33.0-Setup.exe) · [Release notes](CHANGELOG.md) · [SHA-256](SHA256SUMS.txt)
 
 ## Get started
 
@@ -12,11 +12,17 @@ Organize a Windows desktop with panels that roll away, live folders and animated
 
 For folder browsing and file selection, install RustyFiles with the 1.2.2 picker protocol. If detection fails, choose its executable under **Settings → About & updates**.
 
+## Right-click controls
+
+Choose **Title orientation** on a title bar. **Auto** follows the snapped edge. **Horizontal** keeps the bar across the top. **Vertical · left** and **Vertical · right** dock to that side, stack letters upright and open toward the desktop center. For an icon-only ChainLink, choose **Launcher → Use collapsed bar** first.
+
+**Layout** groups edge gap, corners, background and locking where applicable. **Daisy Chain** and **Monitor** have their own sliders. Right-click an item to see just its own commands.
+
 ## Desktop icons
 
 Drop a personal desktop file or folder onto a fence or launcher to hide the desktop copy while pinned. RustyFences toggles the Windows Hidden attribute and keeps the original path. Unpin it, drag it out, turn off **Hide on desktop**, or exit normally to restore visibility. Hidden items can still appear when Show hidden files is enabled. Public Desktop and virtual system icons are excluded.
 
-Right-click a desktop file or folder and choose **Create RustyFence ChainLink** under **Show more options**. This keeps the original visible. The launcher appears near the pointer and can be dragged into position. If the shell omits the command, open **Tools and layouts → ChainLink from file** or **ChainLink from folder**.
+Right-click a desktop file or folder and choose **Create RustyFence ChainLink** under **Show more options**. This keeps the original visible. The launcher appears near the pointer and can be dragged into position. If the shell omits the command, open **Tools and layouts → Create ChainLink → From file** or **From folder**.
 
 Right-click an item for **Rename label** or **Change icon**. Press Enter to save a label or Esc to cancel. Labels and artwork are local to the fence.
 
@@ -29,13 +35,13 @@ Right-click an item for **Rename label** or **Change icon**. Press Enter to save
 
 ## Monitor controls
 
-Right-click a system monitor and choose **Monitor style → Compact gauges** or **Dashboard**. Dashboard groups four readings in one dial. Scroll to see more drives. Drag a gauge onto another to swap positions. The order is saved for that monitor. Use **Gauge / graph size** in the menu or settings to resize the selected style. Changing styles restores the default size.
+Right-click a system monitor and choose **Monitor → Compact gauges** or **Dashboard**. Dashboard groups four readings in one dial. Scroll to see more drives. Drag a gauge onto another to swap positions. The order is saved for that monitor. Use **Gauge / graph size** in the menu or settings to resize the selected style. Changing styles restores the default size.
 
 ## Updates
 
 Starting with 0.30, the app checks this repository on launch and daily. It downloads newer installers over HTTPS and checks their size and SHA-256 before offering to restart. Choose **No** to install when you exit. Your layout and startup preference carry over.
 
-Use **Settings → About & updates** for manual checks or to turn automatic updates off. No GitHub account or command-line tools are required. Version 0.29 can update automatically. Install 0.32 manually if you use an earlier version.
+Use **Settings → About & updates** for manual checks or to turn automatic updates off. No GitHub account or command-line tools are required. Version 0.29 can update automatically. Install 0.33 manually if you use an earlier version.
 
 Thanks to Pooterman for the original console badges. Games and emulators are supplied separately.
 ## RustyFiles

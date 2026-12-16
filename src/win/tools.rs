@@ -397,21 +397,39 @@ pub unsafe fn command(h: HWND, id: i32, file: Option<PathBuf>) {
         }
     } else {
         m.add(107, "Search fences…", false);
-        m.add(113, "ChainLink from file…", false);
-        m.add(114, "ChainLink from folder…", false);
-        m.add(103, "Windows acrylic", e.acrylic);
-        m.add(104, "Match wallpaper", false);
-        m.add(105, "Desktop Peek", PEEK.with(Cell::get));
-        m.add(106, "Draw fences on desktop", DRAW.with(Cell::get));
+        m.add(150, "Create ChainLink  ›", false);
+        m.add(151, "Desktop behavior  ›", false);
         m.divider();
-        m.add(108, "Apply this theme to all fences", false);
+        m.add(152, "Appearance  ›", false);
+        m.add(108, "Apply theme to all fences", false);
+        m.divider();
         m.add(110, "Save profile…", false);
         m.add(111, "Load profile…", false);
         m.add(112, "Restore backup…", false);
         m.divider();
         m.add(109, "Check for updates…", false);
     }
-    let k = popup(h, m);
+    let k = match popup(h, m) {
+        id @ 150..=152 => {
+            let mut sub = Menu::default();
+            match id {
+                150 => {
+                    sub.add(113, "From file…", false);
+                    sub.add(114, "From folder…", false);
+                }
+                151 => {
+                    sub.add(105, "Desktop Peek", PEEK.with(Cell::get));
+                    sub.add(106, "Draw fences on desktop", DRAW.with(Cell::get));
+                }
+                _ => {
+                    sub.add(103, "Windows acrylic", e.acrylic);
+                    sub.add(104, "Match wallpaper", false);
+                }
+            }
+            popup(h, sub)
+        }
+        other => other,
+    };
     match k {
         113 => {
             if let Some(path) = rusty::pick(h, "Create ChainLink", "*.*") {

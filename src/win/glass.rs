@@ -140,7 +140,12 @@ unsafe fn draw(h: HWND, p: &Popup) {
         } else {
             0xf5f8ff
         };
-        label(dc, &e.name, rect(42, t, W - 12, b), color, settings, false);
+        if let Some(name) = e.name.strip_suffix("  ›") {
+            label(dc, name, rect(42, t, W - 34, b), color, false, false);
+            label(dc, "›", rect(W - 34, t, W - 10, b), accent, true, true);
+        } else {
+            label(dc, &e.name, rect(42, t, W - 12, b), color, settings, false);
+        }
         if e.id == 3 {
             label(dc, "F2", rect(W - 52, t, W - 14, b), 0xc5d6e6, false, true);
         }

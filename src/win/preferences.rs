@@ -232,7 +232,7 @@ impl Ui {
         fill(dc, rect(15, 489, 221, 490), PANEL);
         label(
             dc,
-            "RustyFences    0.32",
+            "RustyFences    0.33",
             rect(22, 501, 224, 540),
             DIM,
             false,
@@ -426,34 +426,41 @@ impl Ui {
             }
 
             7 => {
-                self.row(
-                    dc,
-                    86,
-                    "Title bar",
-                    200,
-                    &["Top", "Left", "Right"],
-                    match p.panel.side {
-                        -1 => 1,
-                        1 => 2,
-                        _ => 0,
-                    },
-                );
-                self.row(
-                    dc,
-                    140,
-                    "Auto vertical",
-                    203,
-                    &["Off", "On"],
-                    (!p.panel.keep_horizontal) as usize,
-                );
-                label(
-                    dc,
-                    "At a corner, touch the edge you want with the pointer.",
-                    rect(230, 184, 796, 217),
-                    DIM,
-                    false,
-                    false,
-                );
+                if !p.extra.chain || p.extra.chain_bar {
+                    self.row(
+                        dc,
+                        86,
+                        "Title orientation",
+                        200,
+                        &["Auto", "Horizontal", "Left", "Right"],
+                        p.orientation(),
+                    );
+                    label(
+                        dc,
+                        "Left and Right stack the title vertically and open toward the center.",
+                        rect(230, 131, 796, 166),
+                        DIM,
+                        false,
+                        false,
+                    );
+                    label(
+                        dc,
+                        "Auto follows the edge you snap to.",
+                        rect(230, 167, 796, 203),
+                        DIM,
+                        false,
+                        false,
+                    );
+                } else {
+                    label(
+                        dc,
+                        "Switch to a collapsed bar to show a title.",
+                        rect(230, 86, 796, 133),
+                        DIM,
+                        false,
+                        false,
+                    );
+                }
                 self.row(
                     dc,
                     235,
@@ -1336,19 +1343,11 @@ unsafe fn change(win: HWND, h: HWND, id: i32, x: i32) {
                 p.body_transparency = Some(72);
                 p.radius = 16;
             }
-            200..=202 => {
-                p.panel.side = if p.extra.chain && !p.extra.chain_bar {
-                    0
-                } else {
-                    [0, -1, 1][(id - 200) as usize]
-                };
-                if let Some(a) = p.area {
-                    p.x = match p.panel.side {
-                        -1 => a.0,
-                        1 => a.2 - if p.extra.chain { HEADER } else { p.w },
-                        _ => p.x.clamp(a.0, (a.2 - p.w).max(a.0)),
-                    };
-                }
+            200..=203 => {
+                let mut r = zeroed();
+                GetWindowRect(h, &mut r);
+                let a = motion::inset(work(&r), chain::effective_gap(p));
+                p.orient((id - 200) as usize, a);
             }
             360..=363 => {
                 p.extra.graph = (id - 355) as u8;
@@ -1383,7 +1382,7 @@ unsafe fn change(win: HWND, h: HWND, id: i32, x: i32) {
                 p.extra.trigger = None
             }
             278 | 279 => p.extra.expand_folders = id == 279,
-            203 | 204 => p.panel.keep_horizontal = id == 203,
+
             213 => {
                 let mut r = zeroed();
                 GetWindowRect(h, &mut r);
