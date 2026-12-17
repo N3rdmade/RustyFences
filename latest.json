@@ -1,1 +1,6 @@
-{"paused":true,"notes":"Distribution suspended pending security review. See SECURITY.md."}
+{
+  "version": "0.41.0",
+  "sha256": "2520da4548f704a944d449fba26e7a7461485196ebc1cb7c6cfaf29606c9285e",
+  "bytes": 4681338,
+  "notes": "Installer withdrawn pending security review. See SECURITY.md."
+}
