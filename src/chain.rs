@@ -363,7 +363,6 @@ pub struct Route {
 struct Table {
     items: Vec<(i32, i32, u8)>,
     spots: Vec<crate::rings::Spot>,
-    grips: [(i32, i32); 3],
 }
 thread_local! {
     static TABLE: std::cell::RefCell<Table> = std::cell::RefCell::new(Table::default());
@@ -387,7 +386,6 @@ impl Route {
         let table = Table {
             items,
             spots: crate::rings::spots(geo, files, seats, lifted),
-            grips: geo.grips(),
         };
         TABLE.with(|t| *t.borrow_mut() = table);
         Route {
@@ -499,10 +497,6 @@ impl Route {
         });
         best.map(|v| v.1)
     }
-    /// Where the ring size, spacing and icon size grips sit.
-    pub fn grips(self) -> [(i32, i32); 3] {
-        TABLE.with(|t| t.borrow().grips)
-    }
     pub fn slot(self, x: i32, y: i32) -> Option<usize> {
         if self.radius == 0. {
             let (u, v) = (x - self.center.0, y - self.center.1);
@@ -560,15 +554,7 @@ impl Route {
         let clearance = (side + distance.min(0) as i32).max(size / 2 + 2);
         let vertical = clearance + if names { 18 } else { 0 };
         let pad = if names { side + 18 } else { side };
-        let pitch = ((if names { 131.0 } else { 84.0 })
-            + (size - 56) as f32
-            + spacing as f32
-            + (distance.min(0) as f32 * 0.35))
-            .max(if names {
-                (size + 24).max(76) as f32
-            } else {
-                (size + 2) as f32
-            });
+        let pitch = auto_pitch(names, size, spacing, distance);
         let fit = Fit {
             a,
             r,
@@ -700,12 +686,11 @@ impl Fit {
     }
 }
 /// Distance between icon centres in the automatic layout.
-pub fn auto_pitch(names: bool, size: i32, spacing: i16, distance: i16) -> f32 {
-    let (spacing, distance) = (spacing.clamp(-40, 100), distance.clamp(-96, 320));
+pub fn auto_pitch(names: bool, size: i32, spacing: i16, _distance: i16) -> f32 {
+    let spacing = spacing.clamp(-40, 100);
     ((if names { 131.0 } else { 84.0 })
         + (size - 56) as f32
-        + spacing as f32
-        + (distance.min(0) as f32 * 0.35))
+        + spacing as f32)
         .max(if names {
             (size + 24).max(76) as f32
         } else {
@@ -745,15 +730,7 @@ impl Route {
             clearance,
             vertical: clearance + if names { 18 } else { 0 },
             pad: if names { side + 18 } else { side },
-            pitch: ((if names { 131.0 } else { 84.0 })
-                + (size - 56) as f32
-                + spacing as f32
-                + (distance.min(0) as f32 * 0.35))
-                .max(if names {
-                    (size + 24).max(76) as f32
-                } else {
-                    (size + 2) as f32
-                }),
+            pitch: auto_pitch(names, size, spacing, distance),
             spacing,
         };
         let step = fit.pitch.round() as i32;
@@ -983,6 +960,7 @@ fn size_and_hits() {
 
 #[test]
 fn tighter_layout() {
+    assert_eq!(auto_pitch(false, 56, 4, -80), auto_pitch(false, 56, 4, 100));
     let a = Box2(0, 0, 1920, 1080);
     let r = Box2(920, 500, 1000, 580);
     let normal = Route::sized(a, r, 4, false, 0, 0, 56).unwrap();

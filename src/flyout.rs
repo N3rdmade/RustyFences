@@ -1,6 +1,6 @@
 pub const WIDTH: i32 = 272;
 pub fn slider(id: i32) -> bool {
-    matches!(id, 8001 | 8002 | 8004..=8011)
+    matches!(id, 8001 | 8002 | 8004..=8013)
 }
 pub struct Entry {
     pub id: i32,
@@ -191,12 +191,16 @@ pub fn panel_menu(p: &crate::Panel, undo: bool, removable: bool) -> Menu {
     m.add(8001, "Edge offset", false);
     if p.extra.chain {
         m.add(8006, "Icon size", false);
-        // Arranged by hand, spacing and distance are set on the rings (hold Alt), not here.
-        if !(p.extra.daisy && !p.extra.chain_bar && p.extra.ring_manual) {
+        let manual = p.extra.daisy && !p.extra.chain_bar && p.extra.ring_manual;
+        if manual {
+            m.add(8013, "Ring spacing", false);
+        } else {
             m.add(8004, "Icon spacing", false);
         }
         m.add(8008, "Icon padding", false);
-        if !(p.extra.daisy && !p.extra.chain_bar && p.extra.ring_manual) {
+        if manual {
+            m.add(8012, "Outer radius", false);
+        } else {
             m.add(8005, "Distance from folder", false);
         }
         if p.extra.daisy && !p.extra.chain_bar {
@@ -369,6 +373,8 @@ fn arranging_by_hand_hides_the_automatic_sliders() {
         assert!(has(88));
         assert_eq!(has(8004), !manual);
         assert_eq!(has(8005), !manual);
+        assert_eq!(has(8012), manual);
+        assert_eq!(has(8013), manual);
         assert!(has(8006) && has(8011));
     }
     p.extra.chain_bar = true;

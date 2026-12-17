@@ -550,7 +550,7 @@ pub unsafe fn choose_file(h: HWND, exe: bool) -> Option<PathBuf> {
     if exe {
         rusty::pick(h, "Choose emulator", "*.exe")
     } else {
-        rusty::pick(h, "Choose icon", "*.ico;*.exe;*.lnk")
+        gallery::choose(h)
     }
 }
 pub unsafe fn move_group(h: HWND, old: Panel) {

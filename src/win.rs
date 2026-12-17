@@ -9,6 +9,7 @@ mod drop_surface;
 mod drops;
 mod fonts;
 mod glass;
+mod gallery;
 mod icons;
 mod launcher;
 mod personal;
@@ -1176,7 +1177,7 @@ unsafe fn menu_for(h: HWND, index: i32, file: Option<PathBuf>) {
         63 => state(h, |s| s.p.extra.daisy = !p.extra.daisy),
         88 => {
             // Start from the arrangement on screen so nothing moves.
-            if !p.extra.ring_manual {
+            if !p.extra.ring_manual && p.extra.ring_seats.is_empty() {
                 launcher::adopt_layout(h);
             }
             state(h, |s| s.p.extra.ring_manual = !p.extra.ring_manual)

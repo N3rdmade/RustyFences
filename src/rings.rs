@@ -97,39 +97,7 @@ impl Geometry {
             })
         })
     }
-    /// Where the three grips sit, just outside the outer ring and kept on screen.
-    /// In order: ring size, spacing, icon size.
-    pub fn grips(&self) -> [(i32, i32); 3] {
-        let out = self.radius as f32 + self.pitch() / 2. + 18.;
-        let a = self.area;
-        let at = |deg: f32| {
-            let t = deg.to_radians();
-            (
-                (self.center.0 + (out * t.cos()).round() as i32).clamp(a.0 + 16, (a.2 - 16).max(a.0 + 16)),
-                (self.center.1 + (out * t.sin()).round() as i32).clamp(a.1 + 16, (a.3 - 16).max(a.1 + 16)),
-            )
-        };
-        // At a screen edge, rotate the whole control group toward open space.
-        // Prefer the usual right-hand position on ties.
-        let mut best = [at(-40.), at(40.), at(0.)];
-        let mut score = -1.;
-        for axis in [0., 180., 90., -90., 45., -45., 135., -135.] {
-            let group = [at(axis - 40.), at(axis + 40.), at(axis)];
-            let mut clearance = out;
-            for (i, &(x, y)) in group.iter().enumerate() {
-                let distance = |(u, v): (i32, i32)| ((x - u) as f32).hypot((y - v) as f32);
-                clearance = clearance.min(distance(self.center));
-                for &other in &group[..i] {
-                    clearance = clearance.min(distance(other) * 1.5);
-                }
-            }
-            if clearance > score {
-                best = group;
-                score = clearance;
-            }
-        }
-        best
-    }
+
 }
 fn seat_of<'a>(seats: &'a [Seat], path: &Path) -> Option<&'a Seat> {
     seats.iter().find(|s| s.path == path)
@@ -299,19 +267,6 @@ mod tests {
     }
     fn names(n: usize) -> Vec<PathBuf> {
         (0..n).map(|i| PathBuf::from(format!("app{i}"))).collect()
-    }
-    #[test]
-    fn corner_handles_clear_the_ring_and_each_other() {
-        for center in [(50, 50), (1870, 50), (50, 1030), (1870, 1030)] {
-            let g = Geometry { center, ..geo() };
-            let handles = g.grips();
-            for (i, &(x, y)) in handles.iter().enumerate() {
-                assert!((x - center.0).pow(2) + (y - center.1).pow(2) > (g.radius + 32).pow(2));
-                for &(u, v) in &handles[..i] {
-                    assert!((x - u).pow(2) + (y - v).pow(2) > 32 * 32);
-                }
-            }
-        }
     }
     #[test]
     fn empty_inner_ring_survives_resize_and_drop() {

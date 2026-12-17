@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.41.11
+
+DaisyChain shows snap circles during drags. Hold Shift when dropping on the desktop to remove a shortcut. Move icons normally between fences. Use the right-click sliders to resize. Arrange by hand offers Outer radius and Ring spacing. Alt previews the guides.
+
+Change icon now offers a folder of previews via RustyFiles. It remembers the folder for the next selection. Improved cropping for small logos surrounded by translucent shell frames.
+
 ## 0.41.10
 
 DaisyChain keeps the inner ring available when resizing. Hold Alt to resize and release Alt to move icons. Drops inside gaps cancel safely, and dropping desktop items into a manual layout keeps it open. Resize handles turn inward near screen edges.

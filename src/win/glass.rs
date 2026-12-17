@@ -177,6 +177,8 @@ fn minimum(id: i32) -> i32 {
         8007 => 68,
         8009 => -4,
         8011 => 1,
+        8012 => 24,
+        8013 => rings::MIN_GAP,
         _ => 0,
     }
 }
@@ -192,6 +194,10 @@ unsafe fn geometry(owner: HWND, id: i32) -> (i32, i32) {
             )
         } else if id == 8009 {
             (s.p.opt.spacing, 20)
+        } else if id == 8012 {
+            (launcher::hand_settings(s).0, 840)
+        } else if id == 8013 {
+            (launcher::hand_settings(s).1, 160)
         } else if id == 8011 {
             (chain::rings(&s.p) as i32, 3)
         } else if id == 8008 {
@@ -242,7 +248,11 @@ unsafe fn slide(h: HWND, owner: HWND, id: i32, x: i32, step: i32) {
         } else if id == 8007 {
             s.p.extra.graph_size = value as u16
         } else if id == 8006 {
-            s.p.extra.radial_size = launcher::limit_icon_size(s, &r, value) as u16
+            s.p.extra.radial_size = launcher::limit_setting(s, &r, id, value) as u16
+        } else if id == 8012 {
+            s.p.extra.ring_radius = launcher::limit_setting(s, &r, id, value) as u16
+        } else if id == 8013 {
+            s.p.extra.ring_gap = launcher::limit_setting(s, &r, id, value) as u16
         } else if id == 8004 {
             s.p.extra.radial_gap = value as i16
         } else if id == 8005 {

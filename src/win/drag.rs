@@ -7,7 +7,7 @@ pub struct Press {
     index: usize,
     pub moving: bool,
     badge: HWND,
-    target: HWND,
+    pub(super) target: HWND,
     slot: usize,
     /// What the item is held over, when rings are arranged by hand.
     pub over: Option<chain::Target>,
@@ -223,7 +223,7 @@ pub unsafe fn update_at(h: HWND, pt: POINT) {
         _ => None,
     };
     let by_hand = strip.is_some_and(|v| v.manual);
-    let dest = if over.is_some() || strip.is_some_and(|r| r.inside_manual(pt.x, pt.y)) {
+    let mut dest = if over.is_some() || strip.is_some_and(|r| r.inside_manual(pt.x, pt.y)) {
         h
     } else if WindowFromPoint(pt) == badge {
         // Some shells include click-through windows when hit-testing.
@@ -232,6 +232,10 @@ pub unsafe fn update_at(h: HWND, pt: POINT) {
     } else {
         target(pt)
     };
+    // A missed DaisyChain drop cancels unless Shift explicitly requests removal.
+    if dest.is_null() && strip.is_some_and(|r| r.radius > 0.) && GetAsyncKeyState(VK_SHIFT as i32) >= 0 {
+        dest = h;
+    }
     if !dest.is_null() && dest != h {
         hover(dest)
     }

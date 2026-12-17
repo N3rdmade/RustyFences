@@ -123,7 +123,7 @@ unsafe fn geometry(
     }
 }
 /// What is set for hand arrangement: outer radius, gap between icons and icon size.
-fn hand_settings(s: &State) -> (i32, i32, i32) {
+pub(super) fn hand_settings(s: &State) -> (i32, i32, i32) {
     let radius = match s.p.extra.ring_radius {
         0 => hand::DEFAULT_RADIUS,
         v => v as i32,
@@ -131,15 +131,22 @@ fn hand_settings(s: &State) -> (i32, i32, i32) {
     let gap = (s.p.extra.ring_gap as i32).max(hand::MIN_GAP);
     (radius, gap, chain::radial_size(&s.p))
 }
-pub(super) unsafe fn limit_icon_size(s: &State, r: &RECT, want: i32) -> i32 {
+pub(super) unsafe fn limit_setting(s: &State, r: &RECT, id: i32, want: i32) -> i32 {
     if !s.p.extra.ring_manual || !s.p.extra.daisy || s.p.extra.chain_bar {
         return want;
     }
     let (radius, gap, size) = hand_settings(s);
     let geo = geometry(r, s.p.extra.chain_names, chain::rings(&s.p) as usize, radius, gap, size);
     let seats = hand::settle(&geo, &s.files, &s.p.extra.ring_seats);
-    hand::toward(size, want, |v| {
-        hand::fits(&hand::Geometry { size: v, ..geo }, &s.files, &seats)
+    let start = match id { 8012 => radius, 8013 => gap, _ => size };
+    hand::toward(start, want, |v| {
+        let mut next = geo;
+        match id {
+            8012 => next.radius = v,
+            8013 => next.gap = v,
+            _ => next.size = v,
+        }
+        hand::fits(&next, &s.files, &seats)
     })
 }
 /// Turning on hand arrangement: take over the positions the automatic layout shows now, so
@@ -247,10 +254,7 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
             )
         })
     };
-    // The icon size can change while the chain is open (its grip), so keep it in cells.
-    let requested = std::cell::Cell::new(requested);
-    let base = std::cell::Cell::new(base);
-    // Rebuilt when icons move, or when the size or spacing is dragged.
+    // Rebuild from saved seats when icons move.
     let seats_changed = std::cell::Cell::new(false);
     let make_ring = |h: HWND, files: &[PathBuf], lifted: Option<usize>| {
         if !daisy {
@@ -288,7 +292,7 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
             names,
             g,
             d,
-            requested.get(),
+            requested,
             rings,
         )
     };
@@ -296,9 +300,7 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
     if seats_changed.replace(false) {
         save();
     }
-    // Rings that can be edited leave room for the largest icons.
-    let editable = daisy && state(h, |s| s.p.extra.ring_manual);
-    let half = if editable { 128 } else { requested.get() } / 2 + 10;
+    let half = requested / 2 + 10;
     let margin = half + 7;
     let extra = if names { 22 } else { 0 };
     let x = if dy != 0 {
@@ -319,7 +321,7 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
             (x, y),
             (dx, dy),
             files.len() as i32,
-            requested.get(),
+            requested,
             names,
             g,
             d,
@@ -337,7 +339,6 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
         let spots = (0..route.count)
             .map(|i| route.point(i as f32))
             .chain(route.ghosts().into_iter().map(|g| (g.0, g.1)))
-            .chain(route.manual.then(|| route.grips()).into_iter().flatten())
             .chain(route.manual.then(|| {
                 let r = route.radius as i32;
                 [(0, -r), (0, r), (-r, 0), (r, 0)].map(|d| {
@@ -382,12 +383,15 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
     if pop.is_null() {
         return;
     }
-    // Rebuild the layout after icons or the grips changed it, and fit the window to it.
+    // Refit the popup after a drop.
     macro_rules! relayout {
         ($next:expr) => {
             if let Some(next) = $next {
                 route = next;
                 count = route.count;
+                if seats_changed.replace(false) {
+                    save();
+                }
                 (left, top, w, b) = area(&route);
                 SetWindowPos(pop, nil(), left, top, w, b, SWP_NOZORDER | SWP_NOACTIVATE);
             }
@@ -426,9 +430,6 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
     let mut pick = None;
     let mut context = None;
     let mut dragging = false;
-    // A ring grip being dragged: which one, its value when grabbed and the cursor's distance then.
-    let mut grip: Option<(usize, i32, f32)> = None;
-    let from_center = |p: POINT| (((p.x - x).pow(2) + (p.y - y).pow(2)) as f32).sqrt();
     let mut msg: MSG = zeroed();
     while timer != 0 && IsWindow(h) != 0 {
         let ok = GetMessageW(&mut msg, nil(), 0, 0);
@@ -480,7 +481,7 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                 } else {
                     let reordered = state(h, |s| {
                         matches!(s.glide.mode, glide::Mode::Hold(..) | glide::Mode::Lift(..))
-                            && s.press.is_some()
+                            && s.press.as_ref().is_some_and(|p| p.target == h)
                     });
                     drag::finish(h, true);
                     if reordered {
@@ -509,48 +510,6 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
             }
             if msg.message == WM_RBUTTONDOWN {
                 break;
-            }
-        }
-        if let Some((kind, start, from)) = grip {
-            if msg.hwnd == pop && matches!(msg.message, WM_MOUSEMOVE | WM_LBUTTONUP) {
-                let delta = (from_center(msg.pt) - from).round() as i32;
-                let (now_radius, now_gap, now_size, seats) = state(h, |s| {
-                    let (radius, gap, size) = hand_settings(s);
-                    (radius, gap, size, s.p.extra.ring_seats.clone())
-                });
-                // Each setting moves only while every icon still fits where it is.
-                let fits = |radius: i32, gap: i32, size: i32| {
-                    hand::fits(
-                        &geometry(&r, names, rings as usize, radius, gap, size),
-                        &files,
-                        &seats,
-                    )
-                };
-                let (mut radius, mut gap, mut size) = (now_radius, now_gap, now_size);
-                match kind {
-                    0 => radius = hand::toward(radius, (start + delta).clamp(24, 840), |v| fits(v, gap, size)),
-                    1 => gap = hand::toward(gap, (start + delta).clamp(hand::MIN_GAP, 160), |v| fits(radius, v, size)),
-                    _ => size = hand::toward(size, (start + delta / 2).clamp(32, 128), |v| fits(radius, gap, v)),
-                }
-                state(h, |s| {
-                    s.p.extra.ring_radius = radius as u16;
-                    s.p.extra.ring_gap = gap as u16;
-                    s.p.extra.radial_size = size as u16;
-                    requested.set(chain::radial_size(&s.p));
-                    base.set(chain::artwork_size(&s.p));
-                });
-                relayout!(make_ring(h, &files, None));
-                idle = false;
-                if msg.message == WM_LBUTTONUP {
-                    grip = None;
-                    ReleaseCapture();
-                    save();
-                }
-                continue;
-            }
-            if GetCapture() != pop || GetAsyncKeyState(VK_ESCAPE as i32) < 0 {
-                grip = None;
-                save();
             }
         }
         if msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE as usize {
@@ -588,7 +547,7 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
         let now = GetTickCount64();
         let next = route.slot(pt.x, pt.y).map_or(-1, |i| i as i32);
         let next = if first
-            || (route.manual && (dragging || grip.is_some() || GetAsyncKeyState(VK_MENU as i32) < 0))
+            || (daisy && dragging)
             || next < 0
             || (chain::travel(next, now - start) - 76. * (next + 1) as f32).abs() > 22.
         {
@@ -610,31 +569,6 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                 break;
             }
             WM_LBUTTONDOWN => {
-                if route.manual
-                    && !embedded
-                    && GetAsyncKeyState(VK_MENU as i32) < 0
-                    && !state(h, |s| s.p.extra.locked)
-                {
-                    let spots = route.grips();
-                    let near = (0..3).find(|&k| {
-                        (pt.x - spots[k].0).pow(2) + (pt.y - spots[k].1).pow(2) <= 16 * 16
-                    });
-                    if let Some(kind) = near {
-                        let start = state(h, |s| {
-                            let (radius, gap, size) = hand_settings(s);
-                            [radius, gap, size][kind]
-                        });
-                        SetCapture(pop);
-                        if GetCapture() == pop {
-                            grip = Some((kind, start, from_center(pt)));
-                        }
-                        continue;
-                    }
-                }
-                if route.manual && GetAsyncKeyState(VK_MENU as i32) < 0 {
-                    // Alt is exclusively for the resize handles.
-                    continue;
-                }
                 if hot < 0 {
                     break;
                 }
@@ -650,7 +584,7 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                                 .find(|v| v.0 == path)
                                 .map(|v| v.1.clone())
                                 .unwrap_or_else(|| path.clone()),
-                            base.get(),
+                            base,
                         )
                     });
                     drag::begin_at(h, pop, path.clone(), index, msg.pt);
@@ -695,7 +629,6 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                     break;
                 }
                 if !dragging
-                    && grip.is_none()
                     && (embedded || PtInRect(&r, pt) == 0)
                     && (if ring.is_some() {
                         let reach = if route.manual {
@@ -800,7 +733,7 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                 idle = hot < 0 && age > 450 + count as u64 * 38 && now - since > 120;
                 frame(pop, w, b, |dc, data| {
                     // Keep the backing surface large, but hit-test only current icon cells.
-                    let half = requested.get() / 2 + 6;
+                    let half = requested / 2 + 6;
                     for i in 0..count {
                         let (cx, cy) = route.point(i as f32);
                         for j in cy - top - half..cy - top + half {
@@ -808,9 +741,18 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                             data[k..k + (2 * half) as usize].fill(0x01000000);
                         }
                     }
-                    // Guides and grips only show while rearranging, or with Alt held.
-                    let alt = GetAsyncKeyState(VK_MENU as i32) < 0;
-                    let editing = dragging || grip.is_some() || alt;
+                    // Show the real drop targets in both layouts, including occupied seats.
+                    if daisy && dragging {
+                        let target = route.target(pt.x, pt.y);
+                        for i in 0..count {
+                            let (cx, cy) = route.point(i as f32);
+                            let lit = target == Some(chain::Target::Item(offset + i as usize));
+                            shade(data, w, (cx - left, cy - top),
+                                (base as f32 / 2. + 2., if lit { 3. } else { 1.5 }),
+                                if lit { 250 } else { 150 }, 0);
+                        }
+                    }
+                    let editing = dragging || GetAsyncKeyState(VK_MENU as i32) < 0;
                     if route.manual && editing {
                         let at = |p: (i32, i32)| (p.0 - left, p.1 - top);
                         let over = route.target(pt.x, pt.y);
@@ -827,7 +769,7 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                                 0,
                             );
                         }
-                        let ghost = (base.get() as f32 + 4.).min(route.step - 2.) / 2.;
+                        let ghost = (base as f32 + 4.).min(route.step - 2.) / 2.;
                         if dragging {
                             // Every free place on every ring, the one under the icon lit.
                             let target = over.and_then(|t| match t {
@@ -849,34 +791,6 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                                     (ghost, 0.),
                                     if lit { 235 } else { 140 },
                                     if lit { 100 } else { 40 },
-                                );
-                            }
-                        } else if !state(h, |s| s.p.extra.locked) {
-                            // Grips: ring size, spacing and icon size.
-                            let names = ["Ring size", "Spacing", "Icon size"];
-                            for (k, spot) in route.grips().into_iter().enumerate() {
-                                let lit = grip.is_some_and(|v| v.0 == k)
-                                    || (grip.is_none()
-                                        && (pt.x - spot.0).pow(2) + (pt.y - spot.1).pow(2)
-                                            <= 16 * 16);
-                                shade(
-                                    data,
-                                    w,
-                                    at(spot),
-                                    (11., 0.),
-                                    if lit { 255 } else { 170 },
-                                    if lit { 190 } else { 90 },
-                                );
-                                shade(data, w, at(spot), (4., 0.), 255, 255);
-                                caption(
-                                    dc,
-                                    data,
-                                    w,
-                                    spot.0 - left,
-                                    spot.1 - top + 14,
-                                    names[k],
-                                    &face,
-                                    fg,
                                 );
                             }
                         }
@@ -916,7 +830,6 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                             )
                         };
                         let t = (now - since) as f32 / 1000.;
-                        let base = base.get();
                         let n = if i == hot {
                             (base as f32 + 20. - 20. * (-10. * t).exp() * (21. * t).cos()
                                 + 2. * (t * 5.).sin()) as i32

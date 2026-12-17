@@ -335,7 +335,7 @@ fn without_thin_lines(
     let band = (w / 32).max(3);
     let stray = (t..b)
         .flat_map(|y| (l..r).map(move |x| (x, y)))
-        .filter(|&(x, y)| on(x, y) && !(a..d).contains(&x) | !(c..e).contains(&y))
+        .filter(|&(x, y)| on(x, y) && (!(a..d).contains(&x) || !(c..e).contains(&y)))
         .filter(|&(x, y)| {
             x >= l + band && x + band < r && y >= t + band && y + band < b
         })
@@ -369,8 +369,26 @@ pub fn icon_frame(data: Vec<u32>, w: usize) -> Option<IconFrame> {
     }
     // An outline around the artwork is not the artwork, wherever it sits in the bitmap.
     // Artwork that merely has a border and fills it stays whole.
+    // A shell tile can have a translucent fill as well as a rounded outline.
+    // Only trim it if a small opaque logo is isolated well inside all four edges.
+    let core = || {
+        let (mut x0, mut y0, mut x1, mut y1) = (w, w, 0, 0);
+        for (i, pixel) in data.iter().enumerate() {
+            if pixel >> 24 > max * 2 / 3 {
+                x0 = x0.min(i % w);
+                y0 = y0.min(i / w);
+                x1 = x1.max(i % w + 1);
+                y1 = y1.max(i / w + 1);
+            }
+        }
+        let inset = detail / 5;
+        let span = (x1 - x0).max(y1 - y0);
+        (span >= 5 && span * 2 <= detail && x0 >= l + inset && y0 >= t + inset
+            && x1 + inset <= r && y1 + inset <= b).then_some((x0, y0, x1, y1))
+    };
     let outline = inside_frame(&data, w, threshold, (l, t, r, b))
-        .or_else(|| without_thin_lines(&data, w, threshold, (l, t, r, b)));
+        .or_else(|| without_thin_lines(&data, w, threshold, (l, t, r, b)))
+        .or_else(core);
     if let Some((a, c, d, e)) = outline {
         let inner = (d - a).max(e - c);
         if inner * 20 < detail * 17 {
@@ -403,6 +421,15 @@ pub fn icon_frame(data: Vec<u32>, w: usize) -> Option<IconFrame> {
 #[cfg(test)]
 mod icon_tests {
     use super::*;
+    #[test]
+    fn shell_tile_with_translucent_fill() {
+        let mut tile = vec![0x48111111; 64 * 64];
+        for y in 26..38 {
+            tile[y * 64 + 26..y * 64 + 38].fill(0xffeeeeee);
+        }
+        let frame = icon_frame(tile, 64).unwrap();
+        assert_eq!((frame.detail, frame.side), (12, 14));
+    }
     #[test]
     fn padded_logo() {
         for w in [64, 256] {
