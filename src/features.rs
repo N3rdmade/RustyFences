@@ -329,3 +329,28 @@ fn desktop_membership() {
     parent.managed(&mut out);
     assert!(out.is_empty());
 }
+
+#[test]
+fn restore_desktop_after_last_pin() {
+    for name in ["Notepad++.lnk", "Game.url", "App.ico", "Tools", "App.exe"] {
+        let k = PathBuf::from(name);
+        let mut source = Panel::default();
+        source.drop_paths(&[], std::slice::from_ref(&k), 0);
+        source.extra.desktop_pins.push(k.clone());
+        let mut dest = Panel::default();
+        dest.extra.chain = true;
+        dest.place_item(&[], &k, 0);
+        dest.extra.desktop_pins.push(k.clone());
+        let collect = |a: &Panel, b: &Panel| {
+            let mut v = vec![];
+            a.managed(&mut v);
+            b.managed(&mut v);
+            v
+        };
+        assert_eq!(collect(&source, &dest), [k.clone()]);
+        source.remove_item(&k);
+        assert_eq!(collect(&source, &dest), [k.clone()]);
+        dest.remove_item(&k);
+        assert!(collect(&source, &dest).is_empty());
+    }
+}

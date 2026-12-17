@@ -51,3 +51,34 @@ pub unsafe fn selection() -> Option<Vec<PathBuf>> {
     let data: IDataObject = view.GetItemObject(SVGIO_SELECTION).ok()?;
     from_object(data.as_raw())
 }
+
+// Ask the shell to keep its original drag image above the layered fence.
+use windows::Win32::{
+    Foundation::{HWND, POINT},
+    System::Ole::DROPEFFECT,
+};
+use windows_sys::Win32::Foundation::POINTL;
+pub struct Visual(IDropTargetHelper);
+impl Visual {
+    pub unsafe fn enter(h: *mut c_void, obj: *mut c_void, p: POINTL, e: u32) -> Option<Self> {
+        let data = IDataObject::from_raw_borrowed(&obj)?;
+        let clsid = windows::core::GUID::from_u128(0x4657278a_411b_11d2_839a_00c04fd918d0);
+        let helper: IDropTargetHelper =
+            CoCreateInstance(&clsid, None, CLSCTX_INPROC_SERVER).ok()?;
+        helper
+            .DragEnter(HWND(h), data, &POINT { x: p.x, y: p.y }, DROPEFFECT(e))
+            .ok()?;
+        Some(Self(helper))
+    }
+    pub unsafe fn over(&self, p: POINTL, e: u32) {
+        let _ = self.0.DragOver(&POINT { x: p.x, y: p.y }, DROPEFFECT(e));
+    }
+    pub unsafe fn finish(self, obj: *mut c_void, p: POINTL, e: u32) {
+        if let Some(data) = IDataObject::from_raw_borrowed(&obj) {
+            let _ = self.0.Drop(data, &POINT { x: p.x, y: p.y }, DROPEFFECT(e));
+        }
+    }
+    pub unsafe fn leave(self) {
+        let _ = self.0.DragLeave();
+    }
+}

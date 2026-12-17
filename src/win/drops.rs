@@ -50,7 +50,10 @@ pub unsafe fn apply_drop(h: HWND, mut pt: POINT, files: Vec<PathBuf>, route: Opt
     let slot = route.and_then(|r| r.slot(pt.x, pt.y));
     ScreenToClient(h, &mut pt);
     let (x, y) = stack::coords(h, pt.x, pt.y);
-    let desktop: Vec<_> = files.iter().filter(|p| desk_items::belongs(p)).collect();
+    let desktop = desk_items::for_drop(h, &files);
+    if !enabled(h) {
+        return;
+    }
     state(h, |s| {
         let pos = slot.unwrap_or_else(|| {
             if s.p.extra.chain {
@@ -59,6 +62,11 @@ pub unsafe fn apply_drop(h: HWND, mut pt: POINT, files: Vec<PathBuf>, route: Opt
                 s.p.slot(x, y, s.scroll, s.files.len())
             }
         });
+        for path in &files {
+            if !desktop.contains(&path) {
+                s.p.extra.desktop_pins.retain(|k| k != path);
+            }
+        }
         for k in desktop {
             if !s.p.extra.desktop_pins.contains(k) {
                 s.p.extra.desktop_pins.push(k.clone());
@@ -99,6 +107,7 @@ struct Target {
     h: HWND,
     owner: HWND,
     accept: bool,
+    visual: Option<shell_drop::Visual>,
 }
 #[repr(C)]
 struct Vtable {
@@ -162,9 +171,13 @@ unsafe extern "system" fn enter(
     (*t).accept = !obj.is_null()
         && (((**(obj as *const *const ObjectTable)).query)(obj, &format()) == 0
             || shell_drop::from_object(obj).is_some());
-    over(t, k, p, e)
+    over(t, k, p, e);
+    if *e != 0 {
+        (*t).visual = shell_drop::Visual::enter((*t).h, obj, p, *e);
+    }
+    0
 }
-unsafe extern "system" fn over(t: *mut Target, _: u32, _: POINTL, e: *mut u32) -> i32 {
+unsafe extern "system" fn over(t: *mut Target, _: u32, p: POINTL, e: *mut u32) -> i32 {
     *e = if !(*t).accept || !enabled((*t).owner) {
         0
     } else if *e & DROPEFFECT_LINK != 0 {
@@ -172,9 +185,15 @@ unsafe extern "system" fn over(t: *mut Target, _: u32, _: POINTL, e: *mut u32) -
     } else {
         *e & DROPEFFECT_COPY
     };
+    if let Some(v) = &(*t).visual {
+        v.over(p, *e);
+    }
     0
 }
 unsafe extern "system" fn leave(t: *mut Target) -> i32 {
+    if let Some(v) = (*t).visual.take() {
+        v.leave();
+    }
     (*t).accept = false;
     0
 }
@@ -189,7 +208,7 @@ unsafe extern "system" fn receive(
     let effect = *e;
     *e = 0;
     if effect == 0 || obj.is_null() {
-        return 0;
+        return leave(t);
     }
     let mut medium = zeroed();
     let mut files = Vec::new();
@@ -206,6 +225,9 @@ unsafe extern "system" fn receive(
     if !files.is_empty() && PostMessageW(h, RECEIVED, 0, 0) != 0 {
         QUEUE.with(|q| q.borrow_mut().push((h, POINT { x: p.x, y: p.y }, files)));
         *e = effect;
+    }
+    if let Some(v) = (*t).visual.take() {
+        v.finish(obj, p, *e);
     }
     leave(t)
 }
@@ -231,6 +253,7 @@ unsafe fn register_to(window: HWND, h: HWND, owner: HWND) {
         h,
         owner,
         accept: false,
+        visual: None,
     }));
     if RegisterDragDrop(window, t.cast()) < 0 {
         DragAcceptFiles(window, 1);
@@ -253,21 +276,7 @@ fn layout() -> Option<shortcuts::Positions> {
     shortcuts::positions(&fs::read(path).ok()?)
 }
 unsafe fn desktop_files() -> Vec<(String, PathBuf)> {
-    let mut public = [0u16; 260];
-    let shared = if SHGetFolderPathW(
-        nil(),
-        CSIDL_COMMON_DESKTOPDIRECTORY as i32,
-        nil(),
-        0,
-        public.as_mut_ptr(),
-    ) == 0
-    {
-        Some(PathBuf::from(String::from_utf16_lossy(
-            &public[..public.iter().position(|v| *v == 0).unwrap_or(260)],
-        )))
-    } else {
-        None
-    };
+    let shared = desk_items::shared_folder();
     let mut out = vec![];
     for (prefix, dir) in [("u:", desk_items::folder()), ("p:", shared)] {
         let Some(dir) = dir else { continue };
@@ -276,10 +285,11 @@ unsafe fn desktop_files() -> Vec<(String, PathBuf)> {
         };
         for item in entries.flatten() {
             let p = item.path();
-            if ["lnk", "url", "ink"]
-                .iter()
-                .any(|ext| items::suffix(&p, ext))
-                && p.is_file()
+            use std::os::windows::fs::MetadataExt;
+            if !item.file_name().eq_ignore_ascii_case("desktop.ini")
+                && item.metadata().is_ok_and(|m| {
+                    m.file_attributes() & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) == 0
+                })
             {
                 out.push((
                     format!(
@@ -298,10 +308,13 @@ unsafe fn desktop_files() -> Vec<(String, PathBuf)> {
 pub unsafe fn pick(h: HWND) {
     let files: Vec<_> = desktop_files().into_iter().map(|v| v.1).collect();
     if files.is_empty() {
-        alert(h, "No shortcuts found on the personal or shared desktop.");
+        alert(
+            h,
+            "No visible items found on the personal or shared desktop.",
+        );
         return;
     }
-    if let Some(k) = tools::input(h, "Pin desktop shortcut — Enter to pin", "", &files) {
+    if let Some(k) = tools::input(h, "Pin desktop item — Enter to pin", "", &files) {
         let mut r = zeroed();
         GetWindowRect(h, &mut r);
         apply_drop(
@@ -475,7 +488,7 @@ pub unsafe fn poll(down: bool) {
             let mut pt = zeroed();
             if GetCursorPos(&mut pt) != 0 {
                 let h = destination(pt).unwrap_or(nil());
-                drop_surface::show(h);
+                drop_surface::show(h, pt);
                 if !h.is_null() {
                     hover(h);
                 }
@@ -519,7 +532,7 @@ pub unsafe fn poll(down: bool) {
         }
         if !watch.rusty && watch.icon {
             // A captured desktop move may never enter OLE. Only trust a real
-            // selection of existing shortcuts from the two desktop directories.
+            // selection of existing items from the two desktop directories.
             if let Some(files) = shell_drop::selection() {
                 let known = desktop_files();
                 if !files.is_empty()
@@ -533,7 +546,7 @@ pub unsafe fn poll(down: bool) {
                         && !tools::confirm(
                             h,
                             &format!(
-                                "Pin {} selected desktop shortcut(s) to this fence?",
+                                "Pin {} selected desktop item(s) to this fence?",
                                 files.len()
                             ),
                         )

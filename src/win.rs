@@ -1215,15 +1215,14 @@ unsafe fn menu_for(h: HWND, index: i32, file: Option<PathBuf>) {
         71 => edit_name(h, file),
         72 => state(h, |s| s.p.set_label(&file.unwrap(), "")),
         73 => desk_items::chain(file.unwrap()),
-        74 => state(h, |s| {
+        74 => {
             let k = file.unwrap();
-            let d = &mut s.p.extra.desktop_pins;
-            if d.contains(&k) {
-                d.retain(|v| v != &k)
-            } else {
-                d.push(k)
+            if state(h, |s| s.p.extra.desktop_pins.contains(&k)) {
+                state(h, |s| s.p.extra.desktop_pins.retain(|p| p != &k));
+            } else if desk_items::approve(h, &k) {
+                state(h, |s| s.p.extra.desktop_pins.push(k));
             }
-        }),
+        }
         17 => relink(h, file.unwrap()),
         10 => launch(h, file.unwrap()),
 

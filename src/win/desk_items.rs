@@ -1,36 +1,109 @@
 use super::*;
 use std::{os::windows::fs::MetadataExt, path::Path};
-pub unsafe fn folder() -> Option<PathBuf> {
+unsafe fn desktop_dir(id: i32) -> Option<PathBuf> {
     let mut buf = [0; 260];
-    if SHGetFolderPathW(
-        nil(),
-        CSIDL_DESKTOPDIRECTORY as i32,
-        nil(),
-        0,
-        buf.as_mut_ptr(),
-    ) != 0
-    {
+    if SHGetFolderPathW(nil(), id, nil(), 0, buf.as_mut_ptr()) != 0 {
         return None;
     }
     Some(PathBuf::from(String::from_utf16_lossy(
         &buf[..buf.iter().position(|x| *x == 0)?],
     )))
 }
+pub unsafe fn folder() -> Option<PathBuf> {
+    desktop_dir(CSIDL_DESKTOPDIRECTORY as i32)
+}
+pub unsafe fn shared_folder() -> Option<PathBuf> {
+    desktop_dir(CSIDL_COMMON_DESKTOPDIRECTORY as i32)
+}
+fn same(a: &Path, b: &Path) -> bool {
+    a.as_os_str().eq_ignore_ascii_case(b.as_os_str())
+}
+unsafe fn shared(p: &Path) -> bool {
+    shared_folder().is_some_and(|d| p.parent().is_some_and(|v| same(v, &d)))
+}
 pub unsafe fn belongs(path: &Path) -> bool {
     path.is_absolute()
         && path
             .file_name()
             .is_some_and(|v| !v.eq_ignore_ascii_case("desktop.ini"))
-        && folder().is_some_and(|d| {
-            path.parent()
-                .is_some_and(|p| p.as_os_str().eq_ignore_ascii_case(d.as_os_str()))
-        })
+        && (folder().is_some_and(|d| path.parent().is_some_and(|v| same(v, &d))) || shared(path))
+}
+thread_local! {
+    static FAILED:RefCell<Vec<(PathBuf,bool)>>=const{RefCell::new(Vec::new())};
+}
+pub unsafe fn approve(h: HWND, path: &Path) -> bool {
+    if !belongs(path) {
+        return false;
+    }
+    FAILED.with(|v| v.borrow_mut().retain(|(p, _)| !same(p, path)));
+    if !shared(path) || info(path).is_some_and(|(_, a)| a & FILE_ATTRIBUTE_HIDDEN != 0) {
+        return true;
+    }
+    tools::confirm(h,&format!("Hide {} on the Public Desktop while pinned?\n\nThis affects every Windows account on this PC. Windows may ask for administrator approval to hide and restore it. Choose No to keep the desktop icon visible.",path.file_name().unwrap_or_default().to_string_lossy()))
+}
+pub unsafe fn for_drop<'a>(h: HWND, files: &'a [PathBuf]) -> Vec<&'a PathBuf> {
+    let mut out = Vec::new();
+    for p in files {
+        if !out.contains(&p) && approve(h, p) {
+            out.push(p);
+        }
+    }
+    out
+}
+// Only allow the system attribute utility to operate on one exact, existing
+// Public Desktop entry. No shell command interpreter or recursive operation.
+unsafe fn public_attribute(path: &Path, hide: bool) -> bool {
+    if !shared(path)
+        || !belongs(path)
+        || !info(path)
+            .is_some_and(|(_, a)| a & (FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_REPARSE_POINT) == 0)
+    {
+        return false;
+    }
+    let Some(p) = path.to_str() else { return false };
+    if p.contains(['*', '?', '"', '\r', '\n', '\0']) || p.chars().skip(2).any(|c| c == ':') {
+        return false;
+    }
+    let mut buf = [0u16; 512];
+    let n = windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW(
+        buf.as_mut_ptr(),
+        buf.len() as u32,
+    ) as usize;
+    if n == 0 || n >= buf.len() {
+        return false;
+    }
+    let dir = PathBuf::from(String::from_utf16_lossy(&buf[..n]));
+    let program = wide(dir.join("attrib.exe"));
+    let cwd = wide(dir);
+    let args = wide(format!("{}H \"{}\" /L", if hide { "+" } else { "-" }, p));
+    let verb = wide("runas");
+    let mut req: SHELLEXECUTEINFOW = zeroed();
+    req.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
+    req.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+    req.lpVerb = verb.as_ptr();
+    req.lpFile = program.as_ptr();
+    req.lpDirectory = cwd.as_ptr();
+    req.lpParameters = args.as_ptr();
+    req.nShow = SW_HIDE;
+    if ShellExecuteExW(&mut req) == 0 || req.hProcess.is_null() {
+        return false;
+    }
+    let done = WaitForSingleObject(req.hProcess, 15000) == WAIT_OBJECT_0;
+    CloseHandle(req.hProcess);
+    done && info(path).is_some_and(|(_, a)| (a & FILE_ATTRIBUTE_HIDDEN != 0) == hide)
 }
 fn info(path: &Path) -> Option<(u64, u32)> {
     let m = fs::symlink_metadata(path).ok()?;
     Some((m.creation_time(), m.file_attributes()))
 }
 unsafe fn visibility(path: &Path, attrs: u32, hide: bool) -> bool {
+    if FAILED.with(|v| {
+        v.borrow()
+            .iter()
+            .any(|(p, mode)| same(p, path) && *mode == hide)
+    }) {
+        return false;
+    }
     let bits = if hide {
         (attrs & !FILE_ATTRIBUTE_NORMAL) | FILE_ATTRIBUTE_HIDDEN
     } else {
@@ -45,7 +118,22 @@ unsafe fn visibility(path: &Path, attrs: u32, hide: bool) -> bool {
             bits
         },
     ) == 0
+        && !(GetLastError() == ERROR_ACCESS_DENIED && public_attribute(path, hide))
     {
+        FAILED.with(|v| v.borrow_mut().push((path.to_owned(), hide)));
+        alert(
+            nil(),
+            &format!(
+                "{} remains {}. {}",
+                path.display(),
+                if hide { "visible" } else { "hidden" },
+                if hide {
+                    "Toggle Hide on desktop off and back on to retry."
+                } else {
+                    "RustyFences will retry restoration on restart. You can also clear Hidden in the item's Properties."
+                }
+            ),
+        );
         return false;
     }
     SHChangeNotify(
@@ -67,6 +155,10 @@ pub unsafe fn reconcile(exit: bool) {
             }
         });
     }
+    FAILED.with(|v| {
+        v.borrow_mut()
+            .retain(|(p, mode)| *mode == wanted.iter().any(|k| same(k, p)))
+    });
     if wanted.is_empty() && !journal.exists() {
         return;
     }
@@ -94,17 +186,17 @@ pub unsafe fn reconcile(exit: bool) {
         if created != *birth || a & FILE_ATTRIBUTE_HIDDEN == 0 {
             continue;
         }
-        if wanted.contains(path) || !visibility(path, a, false) {
+        if wanted.iter().any(|k| same(k, path)) || !visibility(path, a, false) {
             next.push((path.clone(), *birth));
         }
     }
     for path in wanted {
-        if !belongs(&path) {
+        if !belongs(&path) || next.iter().any(|(k, _)| same(k, &path)) {
             continue;
         }
         if let Some((birth, a)) = info(&path) {
             if a & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) == 0
-                && !old.iter().any(|(k, t)| k == &path && *t != birth)
+                && !old.iter().any(|(k, t)| same(k, &path) && *t != birth)
             {
                 next.push((path.clone(), birth));
                 hide.push((path, birth));
@@ -126,11 +218,8 @@ pub unsafe fn reconcile(exit: bool) {
     }
     for (path, birth) in hide {
         if let Some((created, a)) = info(&path) {
-            if created == birth && !visibility(&path, a, true) {
-                alert(
-                    nil(),
-                    "Pinned the item, but Windows could not hide its desktop icon.",
-                )
+            if created == birth && a & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) == 0 {
+                visibility(&path, a, true);
             }
         }
     }

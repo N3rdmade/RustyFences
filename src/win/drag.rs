@@ -42,7 +42,7 @@ pub unsafe fn begin_at(h: HWND, capture: HWND, path: PathBuf, index: usize, orig
     }
 }
 use crate::glide::Mode;
-unsafe fn preview(h: HWND, mode: Mode) {
+pub(super) unsafe fn preview(h: HWND, mode: Mode) {
     if h.is_null() || IsWindow(h) == 0 {
         return;
     }

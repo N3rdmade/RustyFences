@@ -2,7 +2,7 @@
 
 Organize a Windows desktop with panels that roll away, live folders and animated shortcut launchers.
 
-[**Download RustyFences 0.38.0 for Windows x64**](https://raw.githubusercontent.com/N3rdmade/RustyFences/main/downloads/RustyFences-0.38.0-Setup.exe) · [Release notes](CHANGELOG.md) · [SHA-256](SHA256SUMS.txt)
+[**Download RustyFences 0.39.0 for Windows x64**](https://raw.githubusercontent.com/N3rdmade/RustyFences/main/downloads/RustyFences-0.39.0-Setup.exe) · [Release notes](CHANGELOG.md) · [SHA-256](SHA256SUMS.txt)
 
 ## Get started
 
@@ -20,11 +20,11 @@ Choose **Title orientation** on a title bar. **Auto** follows the snapped edge. 
 
 ## Desktop icons
  
-Drag a desktop shortcut over an unlocked fence. When **+ Add to fence** appears, release the mouse. If RustyFiles only supplies an icon position, confirm the shortcut name before pinning.
+Drag desktop items straight into a fence. Nearby icons slide aside to show the insertion point. Drag the item out of its last fence to restore it on the desktop. If the desktop only supplies a grid position, confirm the item name before pinning.
 
-If the shell blocks dragging a shared shortcut, right-click an unlocked fence and choose **Pin desktop shortcut**. Search by name and press Enter. Shared desktop originals stay visible.
+RustyFences uses the Hidden attribute and keeps the original path. For Public Desktop items it asks first because the change affects all accounts. Windows may request administrator approval when hiding or restoring a shared item. Choose No to pin without hiding. For an existing pin, right-click the item and choose **Hide on desktop**.
 
-Drop a personal desktop file or folder onto a fence or launcher to hide the desktop copy while pinned. RustyFences toggles the Windows Hidden attribute and keeps the original path. Unpin it, drag it out, turn off **Hide on desktop**, or exit normally to restore visibility. Hidden items can still appear when Show hidden files is enabled. Public Desktop and virtual system icons are excluded.
+Unpin, disable **Hide on desktop**, or exit normally to restore managed items. Items can still appear if the desktop shows hidden files. System files and virtual desktop icons are excluded.
 
 Right-click a desktop file or folder and choose **Create RustyFence ChainLink** under **Show more options**. This keeps the original visible. The launcher appears near the pointer and can be dragged into position. If the shell omits the command, open **Tools and layouts → Create ChainLink → From file** or **From folder**.
 
@@ -45,7 +45,7 @@ Right-click a system monitor and choose **Monitor → Compact gauges** or **Dash
 
 Starting with 0.30, the app checks this repository on launch and daily. It downloads newer installers over HTTPS and checks their size and SHA-256 before offering to restart. Choose **No** to install when you exit. Your layout and startup preference carry over.
 
-Use **Settings → About & updates** for manual checks or to turn automatic updates off. No GitHub account or command-line tools are required. Version 0.29 can update automatically. Install 0.38 manually if you use an earlier version.
+Use **Settings → About & updates** for manual checks or to turn automatic updates off. No GitHub account or command-line tools are required. Version 0.29 can update automatically. Install 0.39 manually if you use an earlier version.
 
 Thanks to Pooterman for the original console badges. Games and emulators are supplied separately.
 ## RustyFiles

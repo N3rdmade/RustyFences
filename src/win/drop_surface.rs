@@ -15,8 +15,17 @@ pub fn owner(hit: HWND) -> Option<HWND> {
     })
 }
 pub unsafe fn clear() {
-    let (proxy, _) = CURRENT.with(|v| v.replace((nil(), nil())));
+    let (proxy, dest) = CURRENT.with(|v| v.replace((nil(), nil())));
     if !proxy.is_null() {
+        if WINDOWS.with(|v| {
+            v.try_borrow().is_ok_and(|w| {
+                w.iter().any(|(h, s)| {
+                    *h == dest && s.press.is_none() && matches!(s.glide.mode, glide::Mode::Gap(..))
+                })
+            })
+        }) {
+            drag::preview(dest, glide::Mode::Home);
+        }
         ShowWindow(proxy, SW_HIDE);
         windows_sys::Win32::System::Ole::RevokeDragDrop(proxy);
         DestroyWindow(proxy);
@@ -30,20 +39,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             let dc = BeginPaint(h, &mut ps);
             let mut r = zeroed();
             GetClientRect(h, &mut r);
-            fill(dc, r, 0x69dfff);
-            fill(dc, rect(3, 3, r.right - 3, r.bottom - 3), 0x123753);
-            let mid = r.bottom / 2;
-            let width = (r.right - 6).min(218);
-            let x = (r.right - width) / 2;
-            fill(dc, rect(x, mid - 17, x + width, mid + 17), 0x001525);
-            label(
-                dc,
-                if width >= 130 { "+  Add to fence" } else { "+" },
-                rect(x, mid - 17, x + width, mid + 17),
-                0xffffff,
-                true,
-                true,
-            );
+            // Zero alpha passes pointer hits through to the desktop.
+            fill(dc, r, 0);
             EndPaint(h, &ps);
             0
         }
@@ -58,7 +55,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
         _ => DefWindowProcW(h, m, w, l),
     }
 }
-pub unsafe fn show(dest: HWND) {
+pub unsafe fn show(dest: HWND, mut pt: POINT) {
     if !over_panel(dest) {
         clear();
     }
@@ -95,12 +92,19 @@ pub unsafe fn show(dest: HWND) {
         if proxy.is_null() {
             return;
         }
-        if SetLayeredWindowAttributes(proxy, 0, 156, LWA_ALPHA) == 0 {
+        if SetLayeredWindowAttributes(proxy, 0, 1, LWA_ALPHA) == 0 {
             DestroyWindow(proxy);
             return;
         }
         CURRENT.with(|v| v.set((proxy, dest)));
         drops::register_surface(proxy, dest);
+    }
+    ScreenToClient(dest, &mut pt);
+    let (x, y) = stack::coords(dest, pt.x, pt.y);
+    if let Some(slot) = state(dest, |s| {
+        (!s.p.extra.chain && s.strip.is_none()).then(|| s.p.slot(x, y, s.scroll, s.files.len()))
+    }) {
+        drag::preview(dest, glide::Mode::Gap(slot, None));
     }
     let mut old = zeroed();
     GetWindowRect(proxy, &mut old);

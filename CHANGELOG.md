@@ -1,5 +1,10 @@
 # Release notes
 
+## 0.39.0
+
+- Replace the visible drop overlay with a smooth insertion gap and native drag image support.
+- Support hiding and restoring Public Desktop pins with confirmation. Include ordinary files and folders in desktop drag recovery.
+
 ## 0.38.0
 
 - Add a temporary Windows drop target over the hovered fence and preserve the target at release.

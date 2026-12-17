@@ -1,4 +1,7 @@
-RustyFences 0.38 beta   /   Windows x64
+RustyFences 0.39 beta   /   Windows x64
+
+New in 0.39
+  Drag items directly into a fence. Shared Desktop items require confirmation to hide for all accounts.
 
 New in 0.38
   Look for + Add to fence while dragging desktop icons. The drop target stays selected when a fence rolls up.

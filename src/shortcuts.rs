@@ -53,6 +53,14 @@ pub fn ico_size(header: &[u8]) -> Option<i32> {
         .map(|e| if e[0] == 0 { 256 } else { e[0] as i32 })
         .max()
 }
+fn desktop_id(key: &str) -> bool {
+    let Some(name) = key.strip_prefix("p:").or_else(|| key.strip_prefix("u:")) else {
+        return false;
+    };
+    !matches!(name, "" | "." | "..")
+        && !name.eq_ignore_ascii_case("desktop.ini")
+        && !name.contains(['/', '\\', ':', '\0', '*', '?'])
+}
 pub type Positions = BTreeMap<String, u64>;
 pub fn positions(data: &[u8]) -> Option<Positions> {
     let v: serde_json::Value = serde_json::from_slice(data).ok()?;
@@ -64,9 +72,7 @@ pub fn positions(data: &[u8]) -> Option<Positions> {
         for layout in monitor.as_object()?.values() {
             if let Some(items) = layout["items"].as_object() {
                 for (id, slot) in items {
-                    if !(id.starts_with("p:") || id.starts_with("u:"))
-                        || id[2..].contains(['/', '\\', ':'])
-                    {
+                    if !desktop_id(id) {
                         continue;
                     }
                     let stamp = slot["at"].as_u64().unwrap_or(0);
@@ -83,11 +89,7 @@ pub fn moved<'a>(before: &Positions, after: &'a Positions) -> Option<&'a str> {
         .iter()
         .filter(|(k, v)| before.get(*k).copied().unwrap_or(0) < **v);
     let id = it.next()?.0;
-    (it.next().is_none()
-        && ["lnk", "url", "ink"]
-            .iter()
-            .any(|ext| crate::items::suffix(std::path::Path::new(id), ext)))
-    .then_some(id)
+    (it.next().is_none() && desktop_id(id)).then_some(id)
 }
 #[test]
 fn local_ico_only() {
@@ -177,12 +179,7 @@ pub fn shortcut_at(
     if hits.len() != 1 {
         return None;
     }
-    hits.pop_first().filter(|k| {
-        (k.starts_with("p:") || k.starts_with("u:"))
-            && ["lnk", "url", "ink"]
-                .iter()
-                .any(|ext| crate::items::suffix(std::path::Path::new(k), ext))
-    })
+    hits.pop_first().filter(|k| desktop_id(k))
 }
 #[test]
 fn shared_grid() {
@@ -231,4 +228,33 @@ fn blocked_and_ambiguous_drops() {
     assert_eq!(resolve(name, Some("u:other.lnk"), true), None);
     assert_eq!(resolve(None, None, false), None);
     assert_eq!(resolve(None, name, true), name);
+}
+
+#[test]
+fn desktop_formats() {
+    for name in [
+        "Notepad++.lnk",
+        "game.url",
+        "custom.ico",
+        "app.exe",
+        "Document.pdf",
+        "Tools",
+        "apps.appref-ms",
+    ] {
+        for prefix in ["u:", "p:"] {
+            let key = format!("{prefix}{name}");
+            let after = Positions::from([(key.clone(), 1)]);
+            assert_eq!(moved(&Positions::new(), &after), Some(key.as_str()));
+        }
+    }
+    for key in [
+        "p:desktop.ini",
+        "u:..",
+        "virtual:bin",
+        "p:*.lnk",
+        r"p:..\file",
+        "u:folder/file",
+    ] {
+        assert!(!desktop_id(key));
+    }
 }
