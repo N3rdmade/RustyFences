@@ -187,10 +187,18 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
     };
     // Rebuilt when icons move between rings.
     let make_ring = |h: HWND, total: i32| {
-        let (manual, split) = state(h, |s| (s.p.extra.ring_manual, s.p.extra.ring_split));
         if !daisy {
-            None
-        } else if manual && rings > 1 {
+            return None;
+        }
+        let (manual, split, g, d) = state(h, |s| {
+            (
+                s.p.extra.ring_manual,
+                s.p.extra.ring_split,
+                s.p.extra.radial_gap,
+                s.p.extra.radial_distance,
+            )
+        });
+        if manual && rings > 1 {
             chain::Route::manual(work(&r), bx(r), total, names, g, d, requested, rings, split)
         } else {
             chain::Route::layered(work(&r), bx(r), total, names, g, d, requested, rings)
@@ -235,7 +243,8 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
         let (mut left, mut top, mut right, mut bottom) = (x, y, x, y);
         let spots = (0..route.count)
             .map(|i| route.point(i as f32))
-            .chain(route.ghosts().into_iter().map(|g| (g.0, g.1)));
+            .chain(route.ghosts().into_iter().map(|g| (g.0, g.1)))
+            .chain(route.manual.then(|| route.grips()).into_iter().flatten());
         for (u, v) in spots {
             left = left.min(u);
             top = top.min(v);
@@ -271,6 +280,17 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
     if pop.is_null() {
         return;
     }
+    // Rebuild the layout after icons or the grips changed it, and fit the window to it.
+    macro_rules! relayout {
+        ($next:expr) => {
+            if let Some(next) = $next {
+                route = next;
+                count = route.count;
+                (left, top, w, b) = area(&route);
+                SetWindowPos(pop, nil(), left, top, w, b, SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+        };
+    }
     state(h, |s| s.busy = true);
     if !embedded {
         drops::register(pop, h);
@@ -304,6 +324,9 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
     let mut pick = None;
     let mut context = None;
     let mut dragging = false;
+    // A ring grip being dragged: which one, its value when grabbed and the cursor's distance then.
+    let mut grip: Option<(usize, i32, f32)> = None;
+    let from_center = |p: POINT| (((p.x - x).pow(2) + (p.y - y).pow(2)) as f32).sqrt();
     let mut msg: MSG = zeroed();
     while timer != 0 && IsWindow(h) != 0 {
         let ok = GetMessageW(&mut msg, nil(), 0, 0);
@@ -351,20 +374,7 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                         });
                         if ring.is_some() {
                             // An icon may have joined another ring, which changes the layout.
-                            if let Some(next) = make_ring(h, files.len() as i32) {
-                                route = next;
-                                count = route.count;
-                                (left, top, w, b) = area(&route);
-                                SetWindowPos(
-                                    pop,
-                                    nil(),
-                                    left,
-                                    top,
-                                    w,
-                                    b,
-                                    SWP_NOZORDER | SWP_NOACTIVATE,
-                                );
-                            }
+                            relayout!(make_ring(h, files.len() as i32));
                         }
                         dragging = false;
                         pressed = -1;
@@ -384,6 +394,30 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
             }
             if msg.message == WM_RBUTTONDOWN {
                 break;
+            }
+        }
+        if let Some((kind, start, from)) = grip {
+            if msg.hwnd == pop && matches!(msg.message, WM_MOUSEMOVE | WM_LBUTTONUP) {
+                let delta = (from_center(msg.pt) - from).round() as i32;
+                state(h, |s| {
+                    if kind == 0 {
+                        s.p.extra.radial_distance = (start + delta).clamp(-96, 320) as i16
+                    } else {
+                        s.p.extra.radial_gap = (start + delta).clamp(-40, 100) as i16
+                    }
+                });
+                relayout!(make_ring(h, files.len() as i32));
+                idle = false;
+                if msg.message == WM_LBUTTONUP {
+                    grip = None;
+                    ReleaseCapture();
+                    save();
+                }
+                continue;
+            }
+            if GetCapture() != pop || GetAsyncKeyState(VK_ESCAPE as i32) < 0 {
+                grip = None;
+                save();
             }
         }
         if msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE as usize {
@@ -442,6 +476,26 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                 break;
             }
             WM_LBUTTONDOWN => {
+                if route.manual && !embedded && !state(h, |s| s.p.extra.locked) {
+                    let spots = route.grips();
+                    let near = (0..2).find(|&k| {
+                        (pt.x - spots[k].0).pow(2) + (pt.y - spots[k].1).pow(2) <= 16 * 16
+                    });
+                    if let Some(kind) = near {
+                        let start = state(h, |s| {
+                            if kind == 0 {
+                                s.p.extra.radial_distance as i32
+                            } else {
+                                s.p.extra.radial_gap as i32
+                            }
+                        });
+                        SetCapture(pop);
+                        if GetCapture() == pop {
+                            grip = Some((kind, start, from_center(pt)));
+                        }
+                        continue;
+                    }
+                }
                 if hot < 0 {
                     break;
                 }
@@ -498,6 +552,7 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                     break;
                 }
                 if !dragging
+                    && grip.is_none()
                     && (embedded || PtInRect(&r, pt) == 0)
                     && (if ring.is_some() {
                         (pt.x - x).pow(2) + (pt.y - y).pow(2)
@@ -591,7 +646,7 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                         break;
                     }
                 }
-                if idle && !dragging {
+                if idle && !dragging && !route.manual {
                     continue;
                 }
                 idle = hot < 0 && age > 450 + count as u64 * 38 && now - since > 120;
@@ -603,39 +658,93 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                             data[k..k + (2 * half) as usize].fill(0x01000000);
                         }
                     }
-                    if dragging && route.manual {
-                        // Show where the held icon can land: free places on the inner
-                        // rings, and the outer ring itself.
-                        let over = route.drop_ring(pt.x, pt.y);
-                        let near = |g: &(i32, i32, usize)| {
-                            (pt.x - g.0).pow(2) + (pt.y - g.1).pow(2) <= route.hit * route.hit
+                    if route.manual {
+                        let at = |p: (i32, i32)| (p.0 - left, p.1 - top);
+                        let over = route.target(pt.x, pt.y);
+                        let hovered = match over {
+                            Some(chain::Target::Ring(k)) if k > 0 => route
+                                .ghosts()
+                                .into_iter()
+                                .filter(|g| g.2 == k)
+                                .min_by_key(|g| (pt.x - g.0).pow(2) + (pt.y - g.1).pow(2)),
+                            _ => None,
                         };
-                        let hovered = route
-                            .ghosts()
-                            .into_iter()
-                            .filter(near)
-                            .min_by_key(|g| (pt.x - g.0).pow(2) + (pt.y - g.1).pow(2));
-                        if route.room > 0 {
-                            let lit = over == Some(0);
+                        // Ring guides, so every ring can be seen while arranging.
+                        let mut rings_drawn = vec![(route.radius, 0)];
+                        rings_drawn.extend(
+                            route
+                                .inner
+                                .iter()
+                                .filter(|v| v.cap > 0)
+                                .map(|v| (v.radius, 1)),
+                        );
+                        for (k, (radius, _)) in rings_drawn.iter().enumerate() {
+                            let lit = dragging && over == Some(chain::Target::Ring(k));
                             shade(
                                 data,
                                 w,
-                                (route.center.0 - left, route.center.1 - top),
-                                (route.radius, 1.6),
-                                if lit { 200 } else { 84 },
+                                at(route.center),
+                                (*radius, 1.2),
+                                if lit { 200 } else { 60 },
                                 0,
                             );
                         }
-                        for g in route.ghosts() {
-                            let lit = hovered.is_some_and(|v| (v.0, v.1) == (g.0, g.1));
-                            shade(
-                                data,
-                                w,
-                                (g.0 - left, g.1 - top),
-                                (base as f32 / 2. + 2., 0.),
-                                if lit { 235 } else { 140 },
-                                if lit { 100 } else { 40 },
-                            );
+                        if dragging {
+                            // Show where the held icon can land.
+                            let size = (route.band * 2. - 6.).min(base as f32 + 4.) / 2.;
+                            for g in route.ghosts() {
+                                let lit = hovered.is_some_and(|v| (v.0, v.1) == (g.0, g.1));
+                                shade(
+                                    data,
+                                    w,
+                                    at((g.0, g.1)),
+                                    (size, 0.),
+                                    if lit { 235 } else { 140 },
+                                    if lit { 100 } else { 40 },
+                                );
+                            }
+                        } else if !state(h, |s| s.p.extra.locked) {
+                            // Grips: drag the first to resize the rings, the second to space them.
+                            let names = ["Ring size", "Spacing"];
+                            for (k, spot) in route.grips().into_iter().enumerate() {
+                                let lit = grip.is_some_and(|v| v.0 == k)
+                                    || (grip.is_none()
+                                        && (pt.x - spot.0).pow(2) + (pt.y - spot.1).pow(2)
+                                            <= 16 * 16);
+                                shade(
+                                    data,
+                                    w,
+                                    at(spot),
+                                    (11., 0.),
+                                    if lit { 255 } else { 170 },
+                                    if lit { 190 } else { 90 },
+                                );
+                                shade(data, w, at(spot), (4., 0.), 255, 255);
+                                caption(
+                                    dc,
+                                    data,
+                                    w,
+                                    spot.0 - left,
+                                    spot.1 - top + 14,
+                                    names[k],
+                                    &face,
+                                    fg,
+                                );
+                            }
+                        }
+                        // How full each ring is.
+                        let sizes = chain::ring_sizes(files.len(), state(h, |s| s.p.extra.ring_split));
+                        let rows: Vec<String> = std::iter::once(format!(
+                            "Ring 1 · {} of {}",
+                            sizes[0],
+                            sizes[0] as i32 + route.room
+                        ))
+                        .chain(route.inner.iter().enumerate().filter(|(_, v)| v.cap > 0).map(
+                            |(k, v)| format!("Ring {} · {} of {}", k + 2, v.count, v.cap),
+                        ))
+                        .collect();
+                        for (k, text) in rows.iter().enumerate() {
+                            tag(dc, data, w, 92, 8 + 22 * k as i32, text, &face, fg, 84);
                         }
                     }
                     for i in (0..count)
@@ -732,30 +841,45 @@ unsafe fn caption(
     face: &str,
     fg: u32,
 ) {
-    if x < 37 || x + 37 > w || y < 0 || (y + 20) * w > data.len() as i32 {
+    tag(dc, data, w, x, y, name, face, fg, 36)
+}
+// Centered text with a soft shadow, `half` pixels either side of `x`.
+unsafe fn tag(
+    dc: HDC,
+    data: &mut [u32],
+    w: i32,
+    x: i32,
+    y: i32,
+    name: &str,
+    face: &str,
+    fg: u32,
+    half: i32,
+) {
+    if x < half + 1 || x + half + 1 > w || y < 0 || (y + 20) * w > data.len() as i32 {
         return;
     }
-    let r = rect(x - 36, y, x + 36, y + 20);
+    let width = (2 * half) as usize;
+    let r = rect(x - half, y, x + half, y + 20);
     fill(dc, r, 0);
     font_label(dc, name, r, 0xffffff, false, true, face);
     GdiFlush();
-    let mut mask = [0u32; 1440];
+    let mut mask = vec![0u32; width * 20];
     for j in 0..20 {
-        for i in 0..72 {
-            let p = data[((y + j) * w + x - 36 + i) as usize];
-            mask[(j * 72 + i) as usize] = ((p & 255) + (p >> 8 & 255) + (p >> 16 & 255)) / 3;
+        for i in 0..width {
+            let p = data[((y + j) * w + x - half) as usize + i];
+            mask[j as usize * width + i] = ((p & 255) + (p >> 8 & 255) + (p >> 16 & 255)) / 3;
         }
     }
     let shadow = if fg < 0x808080 { 0xffffff } else { 0 };
-    for j in 0..20 {
-        for i in 0..72 {
-            let k = (j * 72 + i) as usize;
+    for j in 0..20usize {
+        for i in 0..width {
+            let k = j * width + i;
             let a = mask[k];
-            let b = if j > 0 { mask[k - 72] * 4 / 5 } else { 0 };
+            let b = if j > 0 { mask[k - width] * 4 / 5 } else { 0 };
             let ch = |shift: u32| {
                 ((fg >> shift & 255) * a + (shadow >> shift & 255u32) * b * (255 - a) / 255) / 255
             };
-            data[((y + j) * w + x - 36 + i) as usize] =
+            data[((y + j as i32) * w + x - half) as usize + i] =
                 ((a + b * (255 - a) / 255).max(1) << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0);
         }
     }

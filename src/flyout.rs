@@ -208,7 +208,7 @@ pub fn panel_menu(p: &crate::Panel, undo: bool, removable: bool) -> Menu {
     if p.extra.chain {
         m.add(63, "Daisy Chain", p.extra.daisy);
         if p.extra.daisy && !p.extra.chain_bar && p.extra.radial_rings > 1 {
-            m.add(88, "Place rings by hand", p.extra.ring_manual);
+            m.add(88, "Edit rings by hand", p.extra.ring_manual);
         }
         m.add(66, "Launcher  ›", false);
         m.add(65, "Icon names  ›", p.extra.chain_names);

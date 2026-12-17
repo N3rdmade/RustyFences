@@ -207,10 +207,15 @@ pub unsafe fn update_at(h: HWND, pt: POINT) {
         }
     }
     let strip = state(h, |s| s.strip);
-    let on_strip = strip.and_then(|v| v.slot(pt.x, pt.y));
-    let ring = strip
-        .filter(|_| on_strip.is_none())
-        .and_then(|v| v.drop_ring(pt.x, pt.y));
+    let over = strip.and_then(|v| v.target(pt.x, pt.y));
+    let on_strip = match over {
+        Some(chain::Target::Item(i)) => Some(i),
+        _ => None,
+    };
+    let ring = match over {
+        Some(chain::Target::Ring(k)) => Some(k),
+        _ => None,
+    };
     let dest = if on_strip.is_some() || ring.is_some() {
         h
     } else if WindowFromPoint(pt) == badge {

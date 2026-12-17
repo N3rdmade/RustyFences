@@ -1,5 +1,12 @@
 # Release notes
 
+## 0.41.6
+
+- Edit rings by hand (ChainLink menu, with Rings set to 2 or 3) is now a proper layout editor. Two round grips sit just outside the outer ring: drag **Ring size** in or out to resize all the rings, and drag **Spacing** to change how far apart icons and rings are. The layout updates as you drag, and rings shrink to fit rather than overlapping the center icon or running off screen.
+- Dragging an icon now snaps to the nearest icon or free place, so there are no dead zones where a drop is refused. Dropping on an icon swaps them, dropping on a free circle moves the icon to that ring, and dropping on the outer ring joins it.
+- Faint ring guides are drawn while editing, and a small legend in the corner shows how full each ring is (Ring 1 · 8 of 30).
+- Free places no longer crowd each other at tight spacing.
+
 ## 0.41.5
 
 - Fixed the thin square outline that appeared around some game icons such as Ascension. The outline is now removed even when it is smaller than the icon image Windows returns, so the artwork fills the icon like the others.

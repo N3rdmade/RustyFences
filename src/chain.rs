@@ -323,6 +323,14 @@ fn reorder_chain_then_reload() {
     }
 }
 
+/// What a dragged icon is over.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Target {
+    /// Another icon, which it swaps with.
+    Item(usize),
+    /// A free place on this ring (0 is the outer ring).
+    Ring(usize),
+}
 /// An extra ring inside the main one. Items continue in order after the outer ring.
 #[derive(Clone, Copy, Default)]
 pub struct Ring {
@@ -393,6 +401,44 @@ impl Route {
             }
         }
         out
+    }
+    /// Where a dragged icon lands: the nearest icon, empty place or outer-ring gap.
+    /// When rings are arranged by hand there are no dead zones near the chain.
+    pub fn target(self, x: i32, y: i32) -> Option<Target> {
+        if !self.manual {
+            return self.slot(x, y).map(|i| Target::Item(i));
+        }
+        let d2 = |u: i32, v: i32| (x - u).pow(2) + (y - v).pow(2);
+        let reach = (self.band * 1.5) as i32;
+        let mut best: Option<(i32, Target)> = None;
+        let mut offer = |d: i32, t: Target| {
+            if d <= reach * reach && best.is_none_or(|(b, _)| d < b) {
+                best = Some((d, t))
+            }
+        };
+        for i in 0..self.count {
+            let (u, v) = self.point(i as f32);
+            offer(d2(u, v), Target::Item(self.offset + i as usize));
+        }
+        for g in self.ghosts() {
+            offer(d2(g.0, g.1), Target::Ring(g.2));
+        }
+        if let Some((_, t)) = best {
+            return Some(t);
+        }
+        self.drop_ring(x, y).map(Target::Ring)
+    }
+    /// Where the size and spacing grips sit, just outside the outer ring.
+    pub fn grips(self) -> [(i32, i32); 2] {
+        let out = self.radius + self.band + 18.;
+        let at = |deg: f32| {
+            let t = deg.to_radians();
+            (
+                self.center.0 + (out * t.cos()).round() as i32,
+                self.center.1 + (out * t.sin()).round() as i32,
+            )
+        };
+        [at(-40.), at(40.)]
     }
     /// The ring a dropped icon would join when it is not on top of another icon.
     /// 0 is the outer ring. Only when rings are arranged by hand.
@@ -826,6 +872,45 @@ impl Route {
             }
         }
         best.map(|v| v.0)
+    }
+}
+#[test]
+fn nearest_place_wins() {
+    let a = Box2(0, 0, 1920, 1080);
+    let r = Box2(910, 490, 1010, 590);
+    let q = Route::manual(a, r, 12, false, 0, 0, 56, 3, [0, 0]).unwrap();
+    // Every spot, nudged by 20 px in any direction, still resolves to the same place.
+    for i in 0..12 {
+        let (x, y) = q.point(i as f32);
+        for (dx, dy) in [(20, 0), (-20, 0), (0, 20), (0, -20), (14, 14)] {
+            assert_eq!(q.target(x + dx, y + dy), Some(Target::Item(i)), "{i} {dx},{dy}");
+        }
+    }
+    for g in q.ghosts() {
+        for (dx, dy) in [(20, 0), (0, -20), (-14, 14)] {
+            assert_eq!(q.target(g.0 + dx, g.1 + dy), Some(Target::Ring(g.2)), "{g:?}");
+        }
+    }
+    // No two places overlap, and every place is at least an icon apart.
+    let mut all: Vec<(i32, i32)> = (0..12).map(|i| q.point(i as f32)).collect();
+    all.extend(q.ghosts().iter().map(|g| (g.0, g.1)));
+    for i in 0..all.len() {
+        for j in i + 1..all.len() {
+            let d = (((all[i].0 - all[j].0).pow(2) + (all[i].1 - all[j].1).pow(2)) as f32).sqrt();
+            assert!(d >= 56., "places {i} and {j} overlap: {d}");
+        }
+    }
+    // Far from the chain nothing is targeted, and auto layouts behave as before.
+    assert_eq!(q.target(40, 40), None);
+    let auto = Route::layered(a, r, 12, false, 0, 0, 56, 1).unwrap();
+    let (x, y) = auto.point(3.);
+    assert_eq!(auto.target(x, y), Some(Target::Item(3)));
+    // The grips are clear of the icons.
+    for g in q.grips() {
+        for i in 0..12 {
+            let p = q.point(i as f32);
+            assert!((((g.0 - p.0).pow(2) + (g.1 - p.1).pow(2)) as f32).sqrt() > 40.);
+        }
     }
 }
 #[test]
