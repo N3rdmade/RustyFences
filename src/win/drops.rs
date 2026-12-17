@@ -47,7 +47,8 @@ pub unsafe fn apply_drop(h: HWND, mut pt: POINT, files: Vec<PathBuf>, route: Opt
         return;
     }
     received();
-    let slot = route.and_then(|r| r.slot(pt.x, pt.y));
+    let landing = route.filter(|r| r.manual).and_then(|r| r.target(pt.x, pt.y));
+    let slot = route.filter(|r| !r.manual).and_then(|r| r.slot(pt.x, pt.y));
     ScreenToClient(h, &mut pt);
     let (x, y) = stack::coords(h, pt.x, pt.y);
     let taken = keep::take(h, &files);
@@ -87,6 +88,11 @@ pub unsafe fn apply_drop(h: HWND, mut pt: POINT, files: Vec<PathBuf>, route: Opt
         }
         s.p.drop_paths(&s.files, &files, pos);
         s.refresh();
+        if let (Some(chain::Target::Seat(ring, angle)), Some(path)) = (landing, files.first()) {
+            if s.files.contains(path) {
+                rings::put(&mut s.p.extra.ring_seats, path, ring, angle);
+            }
+        }
     });
     let saved = persist_except(&[]);
     // Public originals go last, once the layout already points at the copies.

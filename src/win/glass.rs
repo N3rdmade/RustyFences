@@ -242,7 +242,7 @@ unsafe fn slide(h: HWND, owner: HWND, id: i32, x: i32, step: i32) {
         } else if id == 8007 {
             s.p.extra.graph_size = value as u16
         } else if id == 8006 {
-            s.p.extra.radial_size = value as u16
+            s.p.extra.radial_size = launcher::limit_icon_size(s, &r, value) as u16
         } else if id == 8004 {
             s.p.extra.radial_gap = value as i16
         } else if id == 8005 {
