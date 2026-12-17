@@ -50,10 +50,23 @@ pub unsafe fn apply_drop(h: HWND, mut pt: POINT, files: Vec<PathBuf>, route: Opt
     let slot = route.and_then(|r| r.slot(pt.x, pt.y));
     ScreenToClient(h, &mut pt);
     let (x, y) = stack::coords(h, pt.x, pt.y);
-    let desktop = desk_items::for_drop(&files);
+    let taken = keep::take(h, &files);
     if !enabled(h) {
         return;
     }
+    let mut files = files;
+    for (from, to, _) in &taken {
+        for k in WINDOWS.with(|v| v.borrow().iter().map(|e| e.0).collect::<Vec<_>>()) {
+            state(k, |s| {
+                s.p.personal_shortcut(from, to);
+                s.refresh();
+            });
+        }
+        for f in files.iter_mut().filter(|f| *f == from) {
+            *f = to.clone();
+        }
+    }
+    let desktop = desk_items::for_drop(&files);
     state(h, |s| {
         let pos = slot.unwrap_or_else(|| {
             if s.p.extra.chain {
@@ -75,7 +88,21 @@ pub unsafe fn apply_drop(h: HWND, mut pt: POINT, files: Vec<PathBuf>, route: Opt
         s.p.drop_paths(&s.files, &files, pos);
         s.refresh();
     });
-    save();
+    let saved = persist_except(&[]);
+    // Public originals go last, once the layout already points at the copies.
+    for (from, to, public) in &taken {
+        if *public && (!saved || !keep::recycle(h, from)) {
+            for k in WINDOWS.with(|v| v.borrow().iter().map(|e| e.0).collect::<Vec<_>>()) {
+                state(k, |s| {
+                    s.p.personal_shortcut(to, from);
+                    s.p.extra.desktop_pins.retain(|p| p != from);
+                    s.refresh();
+                });
+            }
+            stash::discard(to);
+            save();
+        }
+    }
     InvalidateRect(h, null(), 0);
 }
 pub unsafe fn consume(h: HWND, target: HWND, msg: u32, w: usize, route: Option<chain::Route>) {

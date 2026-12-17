@@ -14,6 +14,8 @@ mod raster;
 mod release;
 mod settings_nav;
 mod shortcuts;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod stash;
 mod style;
 #[cfg(windows)]
 use motion::*;
@@ -278,7 +280,7 @@ mod tests {
     }
     #[test]
     fn portal() {
-        let d = std::env::temp_dir().join(format!("rf-test-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("rf-portal-{}", std::process::id()));
         fs::create_dir(&d).unwrap();
         let file = d.join("game.lnk");
         fs::write(&file, []).unwrap();

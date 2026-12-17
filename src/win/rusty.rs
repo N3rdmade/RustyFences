@@ -132,7 +132,25 @@ pub fn shortcut_dir(p: &Path) -> Option<PathBuf> {
     if !p.extension().is_some_and(|v| v.eq_ignore_ascii_case("lnk")) {
         return None;
     }
-    let out=widgets::powershell("[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); $p=(New-Object -ComObject WScript.Shell).CreateShortcut($env:RF_LINK).TargetPath; if([IO.Directory]::Exists($p)){[Console]::Write($p)}").env("RF_LINK",p).output().ok()?;
-    let path = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    // Native shell link read: no script host, and the link is never resolved or run.
+    use windows::{
+        core::{Interface, PCWSTR},
+        Win32::{
+            System::Com::{CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ},
+            UI::Shell::{IShellLinkW, ShellLink},
+        },
+    };
+    let mut buf = [0u16; 1024];
+    unsafe {
+    let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+    let name = wide(p);
+    link.cast::<IPersistFile>()
+        .ok()?
+        .Load(PCWSTR(name.as_ptr()), STGM_READ)
+        .ok()?;
+    link.GetPath(&mut buf, std::ptr::null_mut(), 0).ok()?;
+    }
+    let len = buf.iter().position(|c| *c == 0)?;
+    let path = PathBuf::from(String::from_utf16_lossy(&buf[..len]));
     path.is_dir().then_some(path)
 }

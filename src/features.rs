@@ -443,3 +443,26 @@ fn only_known_link_types_are_importable() {
         assert!(!shortcut_file(Path::new(name)))
     }
 }
+
+impl Panel {
+    /// Paths this panel and its tabs still open. Labels and ordering do not count.
+    pub fn in_use(&self, out: &mut Vec<PathBuf>) {
+        out.extend(self.pins.iter().cloned());
+        out.extend(self.extra.trigger.iter().cloned());
+        out.extend(self.extra.systems.iter().map(|v| v.1.clone()));
+        for page in &self.panel.pages {
+            page.in_use(out)
+        }
+    }
+}
+#[test]
+fn stacked_pins_stay_in_use() {
+    let mut tab = Panel::default();
+    tab.pins.push("Tab.lnk".into());
+    let mut p = Panel::default();
+    p.panel.pages.push(tab);
+    p.set_label(Path::new("Gone.lnk"), "Old");
+    let mut out = vec![];
+    p.in_use(&mut out);
+    assert_eq!(out, [PathBuf::from("Tab.lnk")]);
+}

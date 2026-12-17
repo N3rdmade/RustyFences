@@ -2,6 +2,7 @@ use super::appearance::*;
 use super::*;
 use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 mod desk_items;
+mod keep;
 mod desktop;
 mod drag;
 mod drop_surface;
@@ -175,6 +176,15 @@ unsafe fn save() {
 unsafe fn persist_except(excluded: &[HWND]) -> bool {
     let path = config();
     let tmp = path.with_extension("tmp");
+    let mut used = vec![];
+    WINDOWS.with(|v| {
+        for (k, s) in v.borrow().iter() {
+            if !excluded.contains(k) {
+                s.saved_style.as_ref().unwrap_or(&s.p).in_use(&mut used);
+                s.p.in_use(&mut used);
+            }
+        }
+    });
     let data = WINDOWS.with(|v| {
         serde_json::to_vec_pretty(
             &v.borrow()
@@ -199,6 +209,7 @@ unsafe fn persist_except(excluded: &[HWND]) -> bool {
         alert(nil(), "Could not save your layout in AppData.");
         return false;
     }
+    keep::release(&used);
     desk_items::reconcile(false);
     true
 }
@@ -1095,7 +1106,9 @@ unsafe fn menu_for(h: HWND, index: i32, file: Option<PathBuf>) {
             if desk_items::shared(path) && features::shortcut_file(path) {
                 m.add(85, "Manage shared shortcuts…", false);
             } else if desk_items::belongs(path) {
-                m.add(74, "Hide on desktop", p.extra.desktop_pins.contains(path));
+                if !stash::stored(path, &keep::store()) {
+                    m.add(74, "Hide on desktop", p.extra.desktop_pins.contains(path));
+                }
             }
             m.divider();
             m.add(11, "Unpin", false);
@@ -1205,7 +1218,7 @@ unsafe fn menu_for(h: HWND, index: i32, file: Option<PathBuf>) {
         9 => {
             if MessageBoxW(
                 h,
-                wide("Remove this panel and its pins? Your files will stay in place.").as_ptr(),
+                wide("Remove this panel and its pins? Desktop shortcuts it holds return to your desktop. Other files stay in place.").as_ptr(),
                 wide("RustyFences").as_ptr(),
                 MB_YESNO | MB_DEFBUTTON2,
             ) == IDYES
@@ -1232,6 +1245,11 @@ unsafe fn menu_for(h: HWND, index: i32, file: Option<PathBuf>) {
         _ => state(h, |s| match id {
             19 => {
                 if let Some((path, i)) = s.undo.take() {
+                    let back = desk_items::folder()
+                        .is_some_and(|d| stash::reclaim(&path, &keep::store(), &d));
+                    if !back {
+                        return;
+                    }
                     s.p.place_item(&s.files, &path, i);
                     s.refresh()
                 }
@@ -2062,7 +2080,12 @@ pub unsafe fn run() {
         return;
     }
     if cmd == "--restore-desktop" {
+        let com = windows_sys::Win32::System::Ole::OleInitialize(nil()) >= 0;
+        keep::restore_all();
         desk_items::reconcile(true);
+        if com {
+            windows_sys::Win32::System::Ole::OleUninitialize();
+        }
         CloseHandle(mutex);
         return;
     }
@@ -2080,7 +2103,7 @@ pub unsafe fn run() {
         alert(nil(), "Window registration failed.");
         return;
     }
-    let panels: Vec<Panel> = match fs::read(config()) {
+    let mut panels: Vec<Panel> = match fs::read(config()) {
         Ok(data) => match features::parse_layout(&data) {
             Ok(p) => p,
             Err(_) => match restore_damaged(&data) {
@@ -2114,6 +2137,7 @@ pub unsafe fn run() {
             return;
         }
     }
+    keep::migrate(&mut panels);
     if panels.iter().any(|p| p.opt.source != 0) {
         sync::poll(true)
     }
@@ -2126,7 +2150,7 @@ pub unsafe fn run() {
     if WINDOWS.with(|v| v.borrow().is_empty()) {
         return;
     }
-    desk_items::reconcile(false);
+    save();
     tools::init();
     if from_shell {
         desktop::dispatch(false);
