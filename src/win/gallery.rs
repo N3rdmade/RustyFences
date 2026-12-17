@@ -29,10 +29,37 @@ unsafe fn preview(path: &Path) -> HBITMAP {
 }
 
 pub unsafe fn choose(h: HWND) -> Option<PathBuf> {
+    let library = config().with_file_name("Icons");
+    if fs::create_dir_all(&library).is_err() {
+        alert(h, "Cannot create the RustyFences Icons folder.");
+        return None;
+    }
+    let source = pick(h, &library)?;
+    let result = import(&source, &library);
+    if result.is_none() {
+        alert(h, "Could not save this icon. Try a PNG or ICO file.")
+    }
+    result
+}
+unsafe fn import(source: &Path, library: &Path) -> Option<PathBuf> {
+    // Save pixels only. Never copy a shortcut or executable into a backup.
+    let pixels = if items::suffix(source, "png") {
+        if source.metadata().ok()?.len() > 16 * 1024 * 1024 {
+            return None;
+        }
+        artwork::decode(&fs::read(source).ok()?, 256)?
+    } else {
+        icons::Icon::load(source, 256).pixels()?.to_vec()
+    };
+    artwork::store(library, &artwork::encode(&pixels, 256)?)
+}
+unsafe fn pick(h: HWND, library: &Path) -> Option<PathBuf> {
     let remember = config().with_file_name("icon-folder.json");
     let mut dir: Option<PathBuf> = fs::read(&remember)
         .ok()
-        .and_then(|data| serde_json::from_slice(&data).ok());
+        .and_then(|data| serde_json::from_slice::<PathBuf>(&data).ok())
+        .filter(|p| p.is_dir())
+        .or_else(|| Some(library.to_owned()));
     let mut pt = zeroed();
     GetCursorPos(&mut pt);
     let mut page = 0;
@@ -43,7 +70,7 @@ pub unsafe fn choose(h: HWND) -> Option<PathBuf> {
             if let Ok(entries) = fs::read_dir(folder) {
                 for entry in entries.flatten() {
                     let path = entry.path();
-                    if ["ico", "exe", "lnk"]
+                    if ["png", "ico", "exe", "lnk"]
                         .iter()
                         .any(|ext| items::suffix(&path, ext))
                         && entry.file_type().is_ok_and(|t| t.is_file())
@@ -63,6 +90,8 @@ pub unsafe fn choose(h: HWND) -> Option<PathBuf> {
         if menu.is_null() {
             return None;
         }
+        AppendMenuW(menu, 0, 5, wide("My saved icons").as_ptr());
+        AppendMenuW(menu, 0, 6, wide("Open Icons folder in RustyFiles").as_ptr());
         AppendMenuW(menu, 0, 1, wide("Choose icon folder…").as_ptr());
         AppendMenuW(menu, 0, 2, wide("Browse for one icon…").as_ptr());
         let mut images = vec![];
@@ -76,7 +105,7 @@ pub unsafe fn choose(h: HWND) -> Option<PathBuf> {
                 .to_string_lossy()
                 .replace('&', "&&");
             let header = if files.is_empty() {
-                format!("{name}  ·  No ICO, EXE or LNK files found")
+                format!("{name}  ·  Choose a PNG, ICO, EXE or LNK above")
             } else {
                 format!("{name}  ·  Page {} of {pages}", page + 1)
             };
@@ -88,6 +117,15 @@ pub unsafe fn choose(h: HWND) -> Option<PathBuf> {
                 .unwrap_or_default()
                 .to_string_lossy()
                 .replace('&', "&&");
+            let name = if path.parent() == Some(library)
+                && name.len() == 68
+                && name.ends_with(".png")
+                && name.bytes().take(64).all(|v| v.is_ascii_hexdigit())
+            {
+                format!("Saved icon {}", page * PAGE + i + 1)
+            } else {
+                name
+            };
             AppendMenuW(menu, 0, 100 + i, wide(name).as_ptr());
             let bmp = preview(path);
             if !bmp.is_null() {
@@ -127,7 +165,15 @@ pub unsafe fn choose(h: HWND) -> Option<PathBuf> {
                 dir = Some(folder);
                 page = 0;
             }
-            2 => return rusty::pick(h, "Choose icon", "*.ico;*.exe;*.lnk"),
+            2 => return rusty::pick(h, "Choose icon", "*.png;*.ico;*.exe;*.lnk"),
+            5 => {
+                dir = Some(library.to_owned());
+                page = 0;
+            }
+            6 => {
+                rusty::folder(h, library);
+                return None;
+            }
             3 => page -= 1,
             4 => page += 1,
             100.. => return files.get(page * PAGE + id as usize - 100).cloned(),

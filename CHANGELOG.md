@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.41.12
+
+Online fonts preview as you browse. Select a family to save it privately for RustyFences.
+
+Change icon now supports local PNG files and a built-in My saved icons gallery. New selections are saved as images in %APPDATA%\RustyFences\Icons. Profiles and automatic backups include the saved images used by the layout, including tabs and emulator artwork. Existing external icon references can be imported by selecting them again.
+
 ## 0.41.11
 
 DaisyChain shows snap circles during drags. Hold Shift when dropping on the desktop to remove a shortcut. Move icons normally between fences. Use the right-click sliders to resize. Arrange by hand offers Outer radius and Ring spacing. Alt previews the guides.

@@ -269,6 +269,9 @@ impl Icon {
 // Use the local artwork specified by InternetShortcut, keeping the URL as the launch path.
 unsafe fn local_icon(path: &Path, size: i32) -> Option<Art> {
     use std::io::Read;
+    if items::suffix(path,"png") && path.metadata().ok()?.len()<=16*1024*1024 {
+        return artwork::decode(&fs::read(path).ok()?,size).map(Art::Pixels);
+    }
     let ico = if items::suffix(path, "url") {
         let mut bytes = vec![];
         fs::File::open(path)

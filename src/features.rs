@@ -110,7 +110,7 @@ pub fn parse_layout(data: &[u8]) -> serde_json::Result<Vec<Panel>> {
 pub fn recover(dir: &Path) -> Option<(u8, Vec<Panel>)> {
     (1..=10).find_map(|i| {
         let data = std::fs::read(dir.join(format!("backup-{i}.json"))).ok()?;
-        let panels = parse_layout(&data).ok()?;
+        let panels = artwork::unpack(&data, &dir.with_file_name("Icons"))?;
         (!panels.is_empty()).then_some((i, panels))
     })
 }
@@ -120,7 +120,7 @@ pub fn backup(dir: &Path, old: &[u8], new: &[u8]) -> std::io::Result<()> {
     }
     fs::create_dir_all(dir)?;
     let tmp = dir.join("pending.tmp");
-    write_synced(&tmp, old)?;
+    write_synced(&tmp, &artwork::pack(old, &dir.with_file_name("Icons")))?;
     for i in (1..10).rev() {
         let from = dir.join(format!("backup-{i}.json"));
         if from.exists() {

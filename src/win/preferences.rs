@@ -753,7 +753,7 @@ impl Ui {
                     let Some((family, _)) = self.fonts.entries.get(idx) else {
                         break;
                     };
-                    let local = !self.fonts.web || self.fonts.local.contains(family);
+                    let local = !self.fonts.web || self.fonts.ready(family);
                     let y = 210 + i as i32 * 39;
                     let id = 250 + i as i32;
                     let r = rect(230, y, 792, y + 36);
@@ -789,7 +789,7 @@ impl Ui {
                         } else if local {
                             "Apply"
                         } else {
-                            "↓  Download"
+                            if self.fonts.loading(family) { "Loading…" } else { "Load" }
                         },
                         rect(654, y, 785, y + 36),
                         BLUE,
@@ -817,7 +817,7 @@ impl Ui {
                 label(
                     dc,
                     if self.fonts.message.is_empty() {
-                        "Online fonts download privately for RustyFences when clicked."
+                        "Online fonts preview automatically. Select a font to keep it."
                     } else {
                         &self.fonts.message
                     },
@@ -1422,7 +1422,7 @@ unsafe fn change(win: HWND, h: HWND, id: i32, x: i32) {
                     f.web = id == 243;
                     f.filter()
                 }
-                244 => return Some((String::new(), f.icons)),
+                244 => {f.cancel();return Some((String::new(), f.icons))},
                 245 | 246 => f.step(if id == 245 { -1 } else { 1 }),
                 250..=254 => return f.choose((id - 250) as usize),
                 _ => {}
@@ -1775,13 +1775,17 @@ unsafe extern "system" fn dialog(win: HWND, msg: u32, w: usize, l: isize) -> isi
             InvalidateRect(win, null(), 0);
         }
         WM_TIMER if w == 9 => {
+            UI.with(|u| {
+                let mut u = u.borrow_mut();
+                if u.page == 5 { u.fonts.preload(); }
+            });
             let pending = UI.with(|u| u.borrow().fonts.pending());
             if pending {
                 let result = UI.with(|u| u.borrow_mut().fonts.poll());
                 if let Some((name, icons)) = result {
                     select_font(h, name, icons);
                     redraw(win, h);
-                } else if !UI.with(|u| u.borrow().fonts.pending()) {
+                } else {
                     InvalidateRect(win, null(), 0);
                 }
             }
@@ -2178,6 +2182,12 @@ impl Drop for Preview {
     }
 }
 unsafe fn preview(path: &PathBuf) -> Preview {
+    if items::suffix(path, "png") && path.metadata().is_ok_and(|m|m.len() <= 1024*1024) {
+        if let Ok(bytes) = fs::read(path) {
+            let icon = CreateIconFromResourceEx(bytes.as_ptr(), bytes.len() as u32, 1, 0x30000, 42, 42, LR_DEFAULTCOLOR);
+            if !icon.is_null() { return Preview(icon); }
+        }
+    }
     if path
         .extension()
         .is_some_and(|v| v.eq_ignore_ascii_case("ico"))

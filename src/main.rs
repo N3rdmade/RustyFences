@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 mod appearance;
+mod artwork;
 mod arrange;
 mod chain;
 mod dashboard;

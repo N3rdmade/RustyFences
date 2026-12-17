@@ -26,7 +26,7 @@ impl Drop for Handle {
         }
     }
 }
-fn fetch(path: &str, limit: u64) -> Result<Vec<u8>> {
+pub(super) fn fetch(path: &str, limit: u64) -> Result<Vec<u8>> {
     unsafe {
         let session = Handle::new(WinHttpOpen(
             wide(concat!("RustyFences/", env!("CARGO_PKG_VERSION"))).as_ptr(),

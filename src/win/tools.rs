@@ -266,6 +266,7 @@ pub unsafe fn profile(h: HWND, op: i32) {
             serde_json::to_vec_pretty(&v.borrow().iter().map(|(_, s)| &s.p).collect::<Vec<_>>())
                 .unwrap()
         });
+        let data = artwork::pack(&data, &config().with_file_name("Icons"));
         let tmp = path.with_extension("tmp");
         if fs::create_dir_all(dir)
             .and_then(|_| features::write_synced(&tmp, &data))
@@ -291,7 +292,7 @@ pub unsafe fn profile(h: HWND, op: i32) {
     ) {
         if let Some(panels) = fs::read(path)
             .ok()
-            .and_then(|b| serde_json::from_slice::<Vec<Panel>>(&b).ok())
+            .and_then(|b| artwork::unpack(&b, &config().with_file_name("Icons")))
             .filter(|v| !v.is_empty())
         {
             RESTORE.with(|v| *v.borrow_mut() = panels);
