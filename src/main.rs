@@ -168,6 +168,9 @@ impl Panel {
             self.rolled = true;
         }
         self.radius = self.radius.clamp(0, 22);
+        self.extra.chain_padding = self.extra.chain_padding.min(12);
+        self.extra.radial_gap = self.extra.radial_gap.clamp(-40, 100);
+        self.extra.radial_distance = self.extra.radial_distance.clamp(-96, 320);
         self.extra.edge_gap = self.extra.edge_gap.clamp(-64, 96);
         self.theme = self.theme.min(THEMES.len() - 1);
         self.transparency = self.transparency.min(95);

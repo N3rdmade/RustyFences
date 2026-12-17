@@ -1115,7 +1115,7 @@ unsafe fn menu_for(h: HWND, index: i32, file: Option<PathBuf>) {
     GetCursorPos(&mut pt);
     SetForegroundWindow(h);
     let id = match glass::show(h, pt, m) {
-        key @ (65 | 75..=78 | 57) => tools::popup(h, flyout::options(&p, key)),
+        key @ (65 | 75 | 78 | 57) => tools::popup(h, flyout::options(&p, key)),
         66 => {
             let mut m = flyout::Menu::default();
             m.add(

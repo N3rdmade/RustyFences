@@ -107,7 +107,7 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
     let mut pt = zeroed();
     GetCursorPos(&mut pt);
     let embedded = folder.is_some();
-    let (x, y, dx, dy, cap) = if embedded {
+    let (x, y, dx, dy, _) = if embedded {
         let a = work(&rect(pt.x, pt.y, pt.x + 1, pt.y + 1));
         let (dx, dy, cap) = chain::direction(a, pt.x, pt.y);
         (pt.x, pt.y, dx, dy, cap)
@@ -153,50 +153,54 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
             s.p.colors(sync::current()).fg,
         )
     });
-    let requested = state(h, |s| chain::radial_size(&s.p));
+    let (requested, base, g, d) = if embedded {
+        (56, 56, 0, 0)
+    } else {
+        state(h, |s| {
+            (
+                chain::radial_size(&s.p),
+                chain::artwork_size(&s.p),
+                s.p.extra.radial_gap,
+                s.p.extra.radial_distance,
+            )
+        })
+    };
     let ring = if daisy {
-        {
-            let (g, d) = state(h, |s| (s.p.extra.radial_gap, s.p.extra.radial_distance));
-            chain::Route::sized(work(&r), bx(r), files.len() as i32, names, g, d, requested)
-        }
+        chain::Route::sized(work(&r), bx(r), files.len() as i32, names, g, d, requested)
     } else {
         None
     };
-    let pitch = if names && dy != 0 { 108 } else { 76 };
-    let room = if dy > 0 { a.3 - y } else { y - a.1 };
-    let cap = if pitch == 108 {
-        ((room - 46) / pitch).max(1)
-    } else {
-        cap
-    };
+    let half = requested / 2 + 10;
+    let margin = half + 7;
+    let extra = if names { 22 } else { 0 };
     let x = if dy != 0 {
-        x.clamp(a.0 + 44, (a.2 - 44).max(a.0 + 44))
+        x.clamp(a.0 + margin, (a.2 - margin).max(a.0 + margin))
     } else {
         x
     };
     let y = if dx != 0 {
-        y.clamp(
-            a.1 + if names && above { 62 } else { 43 },
-            (a.3 - if names && !above { 62 } else { 43 }).max(a.1 + 62),
-        )
+        let lo = a.1 + margin + if above { extra } else { 0 };
+        let hi = a.3 - margin - if above { 0 } else { extra };
+        y.clamp(lo, hi.max(lo))
     } else {
         y
     };
-    let base = if ring.is_some() { requested } else { 56 };
-    let half = base / 2 + 10;
-    let route = ring.unwrap_or(chain::Route {
-        center: (x, y),
-        count: cap.min(files.len() as i32),
-        offset: 0,
-        line: (dx * pitch, dy * pitch),
-        hit: 44,
-        radius: 0.,
-        angle: 0.,
-        step: 0.,
+    let route = ring.unwrap_or_else(|| {
+        chain::Route::straight(
+            a,
+            (x, y),
+            (dx, dy),
+            files.len() as i32,
+            requested,
+            names,
+            g,
+            d,
+        )
     });
-    let (x, y) = route.center;
+    let (x, y) = if ring.is_some() { route.center } else { (x, y) };
     let count = route.count;
-    let len = pitch * count;
+    let last = route.point((count - 1) as f32);
+    let len = (last.0 - x) * dx + (last.1 - y) * dy;
     let (mut left, mut top, mut right, mut bottom) = (x, y, x, y);
     for i in 0..count {
         let (u, v) = route.point(i as f32);
@@ -448,7 +452,7 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                         (pt.x - x).pow(2) + (pt.y - y).pow(2)
                             > (route.radius as i32 + my + 4).pow(2)
                     } else {
-                        across > 70 || along < -49 || along > len + 68
+                        across > my.max(70) || along < -49 || along > len + my.max(68)
                     })
                 {
                     if outside == 0 {
@@ -485,8 +489,7 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                     if hot < 0 {
                         ShowWindow(tip, SW_HIDE);
                     } else {
-                        let cx = x + dx * 76 * (hot + 1);
-                        let cy = y + dy * 76 * (hot + 1);
+                        let (cx, cy) = route.point(hot as f32);
                         let tx = if dx != 0 {
                             cx - 87
                         } else if cx - a.0 > 228 {

@@ -366,6 +366,16 @@ pub unsafe fn command(h: HWND, id: i32, file: Option<PathBuf>) {
     }
     let mut m = Menu::default();
     if id == 24 {
+        if p.folder.is_some() {
+            m.add(5, "Open linked folder", false);
+            m.add(7, "Refresh folder", false);
+        }
+        if !p.hidden.is_empty() {
+            m.add(20, "Show hidden items", false);
+        }
+        if p.folder.is_some() || !p.hidden.is_empty() {
+            m.divider();
+        }
         m.add(120, "Add folder tab…", false);
         if !e.tabs.is_empty() {
             for (i, tab) in e.tabs.iter().enumerate() {
@@ -431,6 +441,16 @@ pub unsafe fn command(h: HWND, id: i32, file: Option<PathBuf>) {
         other => other,
     };
     match k {
+        5 => {
+            if let Some(path) = p.folder {
+                launch(h, path)
+            }
+        }
+        7 => state(h, |s| s.refresh()),
+        20 => state(h, |s| {
+            s.p.hidden.clear();
+            s.refresh()
+        }),
         113 => {
             if let Some(path) = rusty::pick(h, "Create ChainLink", "*.*") {
                 desk_items::chain(path)

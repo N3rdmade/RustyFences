@@ -1,4 +1,7 @@
-RustyFences 0.40 beta   /   Windows x64
+RustyFences 0.41 beta   /   Windows x64
+
+New in 0.41
+  Right-click a fence for quick sliders below Settings. Straight and circular ChainLinks share icon size, spacing, icon padding and folder distance. Use the mouse wheel for fine adjustments.
 
 New in 0.40
   Shared shortcuts pin silently. Use Settings > Layouts & backups > Shared shortcuts to move them to your Desktop for automatic hiding. Moving removes those icons from other accounts.

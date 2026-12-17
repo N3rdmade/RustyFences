@@ -1,5 +1,5 @@
 use super::*;
-use crate::flyout::{Menu, WIDTH as W};
+use crate::flyout::{slider, Menu, WIDTH as W};
 const END: u32 = WM_APP + 82;
 struct Popup {
     owner: HWND,
@@ -69,20 +69,28 @@ unsafe fn draw(h: HWND, p: &Popup) {
             fill(dc, rect(16, t + 4, W - 16, t + 5), 0x526070);
             continue;
         }
-        if matches!(e.id, 8001 | 8002 | 8004 | 8005 | 8006 | 8007) {
+        if slider(e.id) {
             let (value, max) = geometry(p.owner, e.id);
+            let px = if e.id == 8010 {
+                items::SIZES[value as usize]
+            } else {
+                value
+            };
+            if e.id == p.hot {
+                fill(dc, rect(7, t, W - 7, b), 0x23384c);
+            }
             label(
                 dc,
                 &e.name,
-                rect(17, t, 158, t + 23),
+                rect(17, t, W - 78, t + 23),
                 0xeaf4ff,
                 false,
                 false,
             );
             label(
                 dc,
-                &format!("{value} px"),
-                rect(183, t, 248, t + 23),
+                &format!("{px} px"),
+                rect(W - 77, t, W - 9, t + 23),
                 accent,
                 false,
                 true,
@@ -163,12 +171,25 @@ fn minimum(id: i32) -> i32 {
         8005 => -96,
         8006 => 32,
         8007 => 68,
+        8009 => -4,
         _ => 0,
     }
 }
 unsafe fn geometry(owner: HWND, id: i32) -> (i32, i32) {
     state(owner, |s| {
-        if id == 8007 {
+        if id == 8010 {
+            (
+                items::SIZES
+                    .iter()
+                    .position(|v| *v == s.p.size)
+                    .unwrap_or(2) as i32,
+                items::SIZES.len() as i32 - 1,
+            )
+        } else if id == 8009 {
+            (s.p.opt.spacing, 20)
+        } else if id == 8008 {
+            (s.p.extra.chain_padding as i32, 12)
+        } else if id == 8007 {
             (dashboard::size(&s.p), 200)
         } else if id == 8006 {
             (chain::radial_size(&s.p), 128)
@@ -198,7 +219,18 @@ unsafe fn slide(h: HWND, owner: HWND, id: i32, x: i32, step: i32) {
     GetWindowRect(owner, &mut r);
     let raw = work(&r);
     state(owner, |s| {
-        if id == 8007 {
+        if id == 8010 || id == 8009 {
+            if id == 8010 {
+                s.p.size = items::SIZES[value as usize]
+            } else {
+                s.p.opt.spacing = value;
+            }
+            s.scroll = s.scroll.min(s.p.max_scroll(s.files.len()));
+            s.glide = Default::default();
+            s.hot = -1;
+        } else if id == 8008 {
+            s.p.extra.chain_padding = value as u8
+        } else if id == 8007 {
             s.p.extra.graph_size = value as u16
         } else if id == 8006 {
             s.p.extra.radial_size = value as u16
@@ -228,9 +260,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
     match msg {
         WM_PAINT => draw(h, &*ptr),
         WM_ERASEBKGND => return 1,
-        WM_MOUSEMOVE if matches!((*ptr).pressed, 8001 | 8002 | 8004 | 8005 | 8006 | 8007) => {
-            slide(h, (*ptr).owner, (*ptr).pressed, x, 0)
-        }
+        WM_MOUSEMOVE if slider((*ptr).pressed) => slide(h, (*ptr).owner, (*ptr).pressed, x, 0),
         WM_MOUSEMOVE => {
             let id = (*ptr).menu.hit(x, y);
             if id != (*ptr).hot {
@@ -240,7 +270,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
         }
         WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
             (*ptr).pressed = (*ptr).menu.hit(x, y);
-            if matches!((*ptr).pressed, 8001 | 8002 | 8004 | 8005 | 8006 | 8007) {
+            if slider((*ptr).pressed) {
                 slide(h, (*ptr).owner, (*ptr).pressed, x, 0);
                 return 0;
             }
@@ -250,7 +280,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
         }
         WM_LBUTTONUP | WM_RBUTTONUP => {
             let id = (*ptr).menu.hit(x, y);
-            if matches!((*ptr).pressed, 8001 | 8002 | 8004 | 8005 | 8006 | 8007) {
+            if slider((*ptr).pressed) {
                 slide(h, (*ptr).owner, (*ptr).pressed, x, 0);
                 (*ptr).pressed = 0;
                 return 0;
@@ -260,23 +290,34 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             }
             (*ptr).pressed = 0;
         }
+        WM_MOUSEWHEEL => {
+            let mut pt = POINT { x, y };
+            ScreenToClient(h, &mut pt);
+            let id = (*ptr).menu.hit(pt.x, pt.y);
+            if slider(id) {
+                (*ptr).hot = id;
+                slide(
+                    h,
+                    (*ptr).owner,
+                    id,
+                    0,
+                    if (w >> 16) as i16 > 0 { 1 } else { -1 },
+                );
+            }
+        }
         WM_KEYDOWN => {
             let key = w as u16;
             let menu = &(*ptr).menu;
             match key {
-                VK_LEFT | VK_RIGHT
-                    if matches!((*ptr).hot, 8001 | 8002 | 8004 | 8005 | 8006 | 8007) =>
-                {
-                    slide(
-                        h,
-                        (*ptr).owner,
-                        (*ptr).hot,
-                        0,
-                        if key == VK_LEFT { -1 } else { 1 },
-                    )
-                }
+                VK_LEFT | VK_RIGHT if slider((*ptr).hot) => slide(
+                    h,
+                    (*ptr).owner,
+                    (*ptr).hot,
+                    0,
+                    if key == VK_LEFT { -1 } else { 1 },
+                ),
                 VK_ESCAPE => finish(0),
-                VK_RETURN | VK_SPACE => finish((*ptr).hot),
+                VK_RETURN | VK_SPACE if !slider((*ptr).hot) => finish((*ptr).hot),
                 VK_F2 => finish(3),
                 VK_UP | VK_DOWN | VK_HOME | VK_END => {
                     let start = if matches!(key, VK_HOME | VK_END) {
@@ -320,6 +361,37 @@ unsafe fn native(owner: HWND, pt: POINT, m: &Menu) -> i32 {
         null(),
     );
     DestroyMenu(popup);
+    if slider(id) {
+        let (current, max) = geometry(owner, id);
+        let min = minimum(id);
+        let name = &m.rows.iter().find(|e| e.id == id).unwrap().name;
+        let (hint, px) = if id == 8010 {
+            (
+                "32, 48, 64, 96, 128".to_string(),
+                items::SIZES[current as usize],
+            )
+        } else {
+            (format!("{min} to {max}"), current)
+        };
+        if let Some(n) = tools::input(owner, &format!("{name} ({hint} px)"), &px.to_string(), &[])
+            .and_then(|v| v.trim().parse::<i32>().ok())
+        {
+            let value = if id == 8010 {
+                items::SIZES
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(_, v)| v.abs_diff(n))
+                    .unwrap()
+                    .0 as i32
+            } else {
+                n.clamp(min, max)
+            };
+            if value != current {
+                slide(owner, owner, id, 0, value - current);
+            }
+        }
+        return 0;
+    }
     id
 }
 pub unsafe fn show(owner: HWND, pt: POINT, mut menu: Menu) -> i32 {

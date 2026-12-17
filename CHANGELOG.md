@@ -1,5 +1,10 @@
 # Release notes
 
+## 0.41.0
+
+- Put quick sliders directly under Settings, with mouse wheel and keyboard adjustment.
+- Add icon padding and adjustable straight ChainLinks. Toggle Daisy Chain from the main menu. Group folder commands under Folders and filters.
+
 ## 0.40.0
 
 - Pin shared shortcuts without asking to hide them for every Windows account.

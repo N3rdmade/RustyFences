@@ -342,7 +342,11 @@ impl Route {
             } else {
                 (v * self.line.1.signum(), u.abs(), self.line.1.abs())
             };
-            if pitch == 0 || cross > 46 || d < pitch / 2 || d >= pitch * self.count + pitch / 2 {
+            if pitch == 0
+                || cross > self.hit
+                || d < pitch / 2
+                || d >= pitch * self.count + pitch / 2
+            {
                 return None;
             }
             return Some(self.offset + ((d - pitch / 2) / pitch) as usize);
@@ -639,4 +643,81 @@ fn tighter_layout() {
         serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
     decoded.normalize();
     assert_eq!(decoded.extra, p.extra)
+}
+
+// Keep the hit cells stable when the artwork is inset.
+pub fn artwork_size(p: &crate::Panel) -> i32 {
+    radial_size(p) - 2 * i32::from(p.extra.chain_padding.min(12))
+}
+
+impl Route {
+    // The first center is measured from the launcher. Subsequent centers use
+    // the pitch, so changing spacing never shifts the first item.
+    pub fn straight(
+        area: Box2,
+        origin: (i32, i32),
+        dir: (i32, i32),
+        total: i32,
+        size: i32,
+        names: bool,
+        spacing: i16,
+        distance: i16,
+    ) -> Self {
+        let (x, y) = origin;
+        let (dx, dy) = dir;
+        let room = match (dx, dy) {
+            (1, _) => area.2 - x,
+            (-1, _) => x - area.0,
+            (_, 1) => area.3 - y,
+            _ => y - area.1,
+        };
+        let label = if names && dy != 0 { 32 } else { 0 };
+        let pitch = (size + 20 + label + i32::from(spacing.clamp(-40, 100))).max(if names {
+            (size + 24).max(76)
+        } else {
+            size * 3 / 4
+        });
+        let margin = size / 2 + 16 + if names && dy != 0 { 22 } else { 0 };
+        let first = (48 + size / 2 + label + i32::from(distance.clamp(-96, 320)))
+            .clamp(39, (room - margin).max(39));
+        let count = (1 + (room - margin - first).max(0) / pitch).min(total);
+        Self {
+            center: (x + dx * (first - pitch), y + dy * (first - pitch)),
+            count,
+            offset: 0,
+            line: (dx * pitch, dy * pitch),
+            hit: size / 2 + 18,
+            radius: 0.,
+            angle: 0.,
+            step: 0.,
+        }
+    }
+}
+#[test]
+fn straight_chain_adjustments() {
+    let a = Box2(-900, -900, 900, 900);
+    for (dx, dy) in [(1, 0), (-1, 0), (0, -1), (0, 1)] {
+        let make = |gap, dist| Route::straight(a, (0, 0), (dx, dy), 20, 56, false, gap, dist);
+        assert_eq!(make(0, 0).point(0.), (76 * dx, 76 * dy));
+        assert_eq!(make(25, 0).point(0.), (76 * dx, 76 * dy));
+        assert_eq!(make(25, 20).point(1.), (197 * dx, 197 * dy));
+        for r in [make(-40, -96), make(100, 320), make(0, 0)] {
+            for i in 0..r.count {
+                let (x, y) = r.point(i as f32);
+                assert_eq!(r.slot(x, y), Some(i as usize));
+                assert!(x.abs() <= 856 && y.abs() <= 856);
+            }
+        }
+    }
+}
+#[test]
+fn chain_padding_survives_reload() {
+    let mut p = crate::Panel::default();
+    p.extra.chain = true;
+    p.extra.chain_padding = 8;
+    p.extra.radial_size = 80;
+    let mut q: crate::Panel = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
+    q.normalize();
+    assert_eq!(artwork_size(&q), 64);
+    assert_eq!(radial_size(&q), 80);
 }

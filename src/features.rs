@@ -15,6 +15,7 @@ pub struct Extras {
     pub daisy: bool,
     pub radial_size: u16,
     pub radial_gap: i16,
+    pub chain_padding: u8,
     pub radial_distance: i16,
     pub systems: Vec<(String, PathBuf, PathBuf)>,
     pub chain_bar: bool,

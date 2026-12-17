@@ -1,4 +1,7 @@
-pub const WIDTH: i32 = 256;
+pub const WIDTH: i32 = 272;
+pub fn slider(id: i32) -> bool {
+    matches!(id, 8001 | 8002 | 8004..=8010)
+}
 pub struct Entry {
     pub id: i32,
     pub name: String,
@@ -31,16 +34,30 @@ impl Menu {
         self.add(0, "", false)
     }
     pub fn layout(&mut self, available: i32) {
-        let count = self.rows.iter().filter(|v| v.id != 0).count() as i32;
-        let divs = self.rows.len() as i32 - count;
-        let row = ((available - 22 - divs * 9) / count).clamp(22, 30);
+        let sliders = self.rows.iter().filter(|v| slider(v.id)).count() as i32;
+        let divs = self.rows.iter().filter(|v| v.id == 0).count() as i32;
+        let count = (self.rows.len() as i32 - divs - sliders).max(1);
+        let room = available
+            - 14
+            - divs * 9
+            - if self.rows.iter().any(|e| e.id == 13) {
+                8
+            } else {
+                0
+            };
+        let track = if room < sliders * 44 + count * 24 {
+            40
+        } else {
+            44
+        };
+        let row = ((room - sliders * track) / count).clamp(20, 30);
         let mut y = 7;
         for e in &mut self.rows {
             e.top = y;
             y += match e.id {
                 0 => 9,
                 13 => row + 8,
-                8001 | 8002 | 8004 | 8005 | 8006 | 8007 => 44,
+                id if slider(id) => track,
                 _ => row,
             };
             e.bottom = y;
@@ -168,22 +185,38 @@ fn slider_hit_areas() {
 
 pub fn panel_menu(p: &crate::Panel, undo: bool, removable: bool) -> Menu {
     let mut m = Menu::new();
+    if !p.extra.chain || p.extra.chain_bar {
+        m.add(8002, "Corner radius", false);
+    }
+    m.add(8001, "Edge offset", false);
+    if p.extra.chain {
+        m.add(8006, "Icon size", false);
+        m.add(8004, "Icon spacing", false);
+        m.add(8008, "Icon padding", false);
+        m.add(8005, "Distance from folder", false);
+    } else if p.extra.kind == 1 {
+        m.add(8007, "Gauge / graph size", false);
+    } else {
+        m.add(8010, "Icon size", false);
+        m.add(8009, "Icon spacing", false);
+    }
+    m.divider();
+    if p.extra.chain {
+        m.add(63, "Daisy Chain", p.extra.daisy);
+        m.add(66, "Launcher  ›", false);
+        m.add(65, "Icon names  ›", p.extra.chain_names);
+    } else {
+        if p.extra.kind == 1 {
+            m.add(57, "Monitor theme  ›", false);
+        }
+        m.add(1, if p.rolled { "Keep open" } else { "Roll up" }, false);
+        m.add(64, "Hide background", p.extra.clear_body);
+    }
     m.add(3, "Rename fence…", false);
     if !p.extra.chain || p.extra.chain_bar {
         m.add(75, "Title orientation  ›", false);
     }
-    if !p.extra.chain {
-        m.add(1, if p.rolled { "Keep open" } else { "Roll up" }, false);
-    }
-    m.add(76, "Layout  ›", false);
-    m.divider();
-    if p.extra.chain {
-        m.add(66, "Launcher  ›", false);
-        m.add(77, "Daisy Chain  ›", p.extra.daisy);
-        m.add(65, "Icon names  ›", p.extra.chain_names);
-    } else if p.extra.kind == 1 {
-        m.add(57, "Monitor  ›", false);
-    }
+    m.add(8003, "Lock layout", p.extra.locked);
     if p.tab_count() > 1 {
         m.add(78, "Tabs  ›", false);
     }
@@ -193,17 +226,11 @@ pub fn panel_menu(p: &crate::Panel, undo: bool, removable: bool) -> Menu {
         }
         m.add(24, "Folders and filters  ›", false);
     }
-    if p.folder.is_some() {
-        m.add(5, "Open linked folder", false);
-    }
-    if p.folder.is_some() || p.extra.kind != 0 {
+    if p.extra.kind != 0 {
         m.add(7, "Refresh", false);
     }
     if undo {
         m.add(19, "Undo last removal", false);
-    }
-    if !p.hidden.is_empty() {
-        m.add(20, "Show hidden items", false);
     }
     m.divider();
     m.add(21, "Tools and layouts  ›", false);
@@ -229,26 +256,6 @@ pub fn options(p: &crate::Panel, id: i32) -> Menu {
                 m.add(80 + i as i32, *name, p.orientation() == i);
             }
         }
-        76 => {
-            m.add(8001, "Edge gap", false);
-            if !p.extra.chain || p.extra.chain_bar {
-                m.add(8002, "Corners", false);
-            }
-            m.divider();
-            if !p.extra.chain {
-                m.add(64, "Hide background", p.extra.clear_body);
-            }
-            m.add(8003, "Lock layout", p.extra.locked);
-        }
-        77 => {
-            m.add(63, "Use Daisy Chain", p.extra.daisy);
-            if p.extra.daisy {
-                m.divider();
-                m.add(8006, "Icon size", false);
-                m.add(8004, "Icon spacing", false);
-                m.add(8005, "Folder distance", false);
-            }
-        }
         78 => {
             m.add(53, "Switch tab…", false);
             m.add(54, "Detach active tab", false);
@@ -267,8 +274,6 @@ pub fn options(p: &crate::Panel, id: i32) -> Menu {
             );
         }
         57 => {
-            m.add(8007, "Gauge / graph size", false);
-            m.divider();
             for (i, name) in [
                 "Trace",
                 "Meters",
@@ -294,21 +299,47 @@ pub fn options(p: &crate::Panel, id: i32) -> Menu {
     m
 }
 #[test]
-fn grouped_controls() {
+fn quick_controls() {
     let mut p = crate::Panel::default();
-    let has = |m: Menu, id| m.rows.iter().any(|e| e.id == id);
-    assert!(has(panel_menu(&p, false, true), 75));
-    assert!(has(options(&p, 76), 8002));
+    for (chain, bar, daisy, kind, expected) in [
+        (false, false, false, 0, vec![8002, 8001, 8010, 8009]),
+        (false, false, false, 1, vec![8002, 8001, 8007]),
+        (true, false, false, 0, vec![8001, 8006, 8004, 8008, 8005]),
+        (
+            true,
+            true,
+            true,
+            0,
+            vec![8002, 8001, 8006, 8004, 8008, 8005],
+        ),
+    ] {
+        p.extra.chain = chain;
+        p.extra.chain_bar = bar;
+        p.extra.daisy = daisy;
+        p.extra.kind = kind;
+        p.folder = Some("folder".into());
+        p.hidden = vec!["one".into()];
+        let mut menu = panel_menu(&p, true, true);
+        menu.layout(600);
+        assert_eq!(menu.rows[0].id, 13);
+        assert_eq!(
+            menu.rows[2..]
+                .iter()
+                .take_while(|r| slider(r.id))
+                .map(|r| r.id)
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(
+            menu.rows.iter().filter(|r| slider(r.id)).count(),
+            expected.len()
+        );
+        assert_eq!(menu.rows.iter().any(|r| r.id == 75), !chain || bar);
+        assert_eq!(menu.rows.iter().any(|r| r.id == 63), chain);
+        assert!(menu.height <= 600, "{}", menu.height);
+        for r in &menu.rows {
+            assert_eq!(menu.hit(21, r.bottom - 1), r.id);
+        }
+    }
     assert_eq!(options(&p, 75).rows.iter().filter(|e| e.checked).count(), 1);
-    p.extra.chain = true;
-    assert!(!has(panel_menu(&p, false, false), 75));
-    assert!(!has(options(&p, 77), 8006));
-    p.extra.daisy = true;
-    p.extra.chain_bar = true;
-    assert!(has(options(&p, 77), 8006));
-    assert!(has(panel_menu(&p, false, true), 75));
-    p.extra.chain = false;
-    p.extra.kind = 1;
-    assert!(has(options(&p, 57), 8007));
-    assert!(!has(panel_menu(&p, false, true), 24));
 }

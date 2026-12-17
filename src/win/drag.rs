@@ -187,8 +187,8 @@ pub unsafe fn update_at(h: HWND, pt: POINT) {
     let (n, index, path) = state(h, |s| {
         let d = s.press.as_ref().unwrap();
         (
-            if s.strip.is_some_and(|v| v.radius > 0.) {
-                chain::radial_size(&s.p)
+            if s.strip.is_some() {
+                chain::artwork_size(&s.p)
             } else {
                 s.p.size
             },

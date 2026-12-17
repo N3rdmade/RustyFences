@@ -2,7 +2,7 @@
 
 Organize a Windows desktop with panels that roll away, live folders and animated shortcut launchers.
 
-[**Download RustyFences 0.40.0 for Windows x64**](https://raw.githubusercontent.com/N3rdmade/RustyFences/main/downloads/RustyFences-0.40.0-Setup.exe) · [Release notes](CHANGELOG.md) · [SHA-256](SHA256SUMS.txt)
+[**Download RustyFences 0.41.0 for Windows x64**](https://raw.githubusercontent.com/N3rdmade/RustyFences/main/downloads/RustyFences-0.41.0-Setup.exe) · [Release notes](CHANGELOG.md) · [SHA-256](SHA256SUMS.txt)
 
 ## Get started
 
@@ -16,7 +16,7 @@ For folder browsing and file selection, install RustyFiles with the 1.2.2 picker
 
 Choose **Title orientation** on a title bar. **Auto** follows the snapped edge. **Horizontal** keeps the bar across the top. **Vertical · left** and **Vertical · right** dock to that side, stack letters upright and open toward the desktop center. For an icon-only ChainLink, choose **Launcher → Use collapsed bar** first.
 
-**Layout** groups edge gap, corners, background and locking where applicable. **Daisy Chain** and **Monitor** have their own sliders. Right-click an item to see just its own commands.
+Right-click a fence for **RustyFences settings** followed by quick sliders. Drag a slider or use the mouse wheel or arrow keys for fine adjustments. Corner radius appears on panels and collapsed bars. Edge offset supports negative values. **Folders and filters** contains folder actions. Right-click an item for its own commands.
 
 ## Desktop icons
  
@@ -36,7 +36,7 @@ Right-click an item for **Rename label** or **Change icon**. Press Enter to save
 
 - **RustyFence** groups shortcuts in a collapsible panel. Customize colors, fonts, transparency and corners.
 - **Gate** shows a live folder.
-- **ChainLink** expands shortcuts from a launcher. Enable Daisy Chain for a circular layout and adjust icon size, spacing and distance. Find emulator setup under **Settings → Experimental**.
+- **ChainLink** expands shortcuts from a launcher. Toggle **Daisy Chain** for a circular layout. Both layouts share the icon size, spacing, padding and distance sliders. Padding insets the artwork inside its slot. Find emulator setup under **Settings → Experimental**.
 - **System monitor** displays resource usage with graphs, tiles or gauges.
 
 ## Monitor controls
@@ -47,7 +47,7 @@ Right-click a system monitor and choose **Monitor → Compact gauges** or **Dash
 
 Starting with 0.30, the app checks this repository on launch and daily. It downloads newer installers over HTTPS and checks their size and SHA-256 before offering to restart. Choose **No** to install when you exit. Your layout and startup preference carry over.
 
-Use **Settings → About & updates** for manual checks or to turn automatic updates off. No GitHub account or command-line tools are required. Version 0.29 can update automatically. Install 0.40 manually if you use an earlier version.
+Use **Settings → About & updates** for manual checks or to turn automatic updates off. No GitHub account or command-line tools are required. Version 0.29 can update automatically. Install 0.41 manually if you use an earlier version.
 
 Thanks to Pooterman for the original console badges. Games and emulators are supplied separately.
 ## RustyFiles
