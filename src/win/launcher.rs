@@ -131,6 +131,17 @@ fn hand_settings(s: &State) -> (i32, i32, i32) {
     let gap = (s.p.extra.ring_gap as i32).max(hand::MIN_GAP);
     (radius, gap, chain::radial_size(&s.p))
 }
+pub(super) unsafe fn limit_icon_size(s: &State, r: &RECT, want: i32) -> i32 {
+    if !s.p.extra.ring_manual || !s.p.extra.daisy || s.p.extra.chain_bar {
+        return want;
+    }
+    let (radius, gap, size) = hand_settings(s);
+    let geo = geometry(r, s.p.extra.chain_names, chain::rings(&s.p) as usize, radius, gap, size);
+    let seats = hand::settle(&geo, &s.files, &s.p.extra.ring_seats);
+    hand::toward(size, want, |v| {
+        hand::fits(&hand::Geometry { size: v, ..geo }, &s.files, &seats)
+    })
+}
 /// Turning on hand arrangement: take over the positions the automatic layout shows now, so
 /// nothing moves when the switch is made.
 pub unsafe fn adopt_layout(h: HWND) {
@@ -427,14 +438,29 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
             }
             break;
         }
-        if msg.hwnd == pop && matches!(msg.message, WM_DROPFILES | drops::RECEIVED) {
+        if (msg.hwnd == pop || (route.manual && msg.hwnd == h))
+            && matches!(msg.message, WM_DROPFILES | drops::RECEIVED)
+        {
             drops::consume(
                 h,
-                pop,
+                msg.hwnd,
                 msg.message,
                 msg.wParam,
                 Some(chain::Route { offset, ..route }),
             );
+            if route.manual && IsWindow(h) != 0 && !dragging {
+                files = state(h, |s| s.files.clone());
+                if files.is_empty() {
+                    break;
+                }
+                relayout!(make_ring(h, &files, None));
+                cache.clear();
+                hot = -1;
+                prior = -2;
+                pressed = -1;
+                idle = false;
+                continue;
+            }
             break;
         }
         if dragging {
@@ -562,6 +588,7 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
         let now = GetTickCount64();
         let next = route.slot(pt.x, pt.y).map_or(-1, |i| i as i32);
         let next = if first
+            || (route.manual && (dragging || grip.is_some() || GetAsyncKeyState(VK_MENU as i32) < 0))
             || next < 0
             || (chain::travel(next, now - start) - 76. * (next + 1) as f32).abs() > 22.
         {
@@ -603,6 +630,10 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                         }
                         continue;
                     }
+                }
+                if route.manual && GetAsyncKeyState(VK_MENU as i32) < 0 {
+                    // Alt is exclusively for the resize handles.
+                    continue;
                 }
                 if hot < 0 {
                     break;
@@ -667,8 +698,13 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                     && grip.is_none()
                     && (embedded || PtInRect(&r, pt) == 0)
                     && (if ring.is_some() {
+                        let reach = if route.manual {
+                            my.max(route.band.ceil() as i32 + 36)
+                        } else {
+                            my
+                        };
                         (pt.x - x).pow(2) + (pt.y - y).pow(2)
-                            > (route.radius as i32 + my + 4).pow(2)
+                            > (route.radius as i32 + reach + 4).pow(2)
                     } else {
                         across > my.max(70) || along < -49 || along > len + my.max(68)
                     })
@@ -763,6 +799,8 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                 }
                 idle = hot < 0 && age > 450 + count as u64 * 38 && now - since > 120;
                 frame(pop, w, b, |dc, data| {
+                    // Keep the backing surface large, but hit-test only current icon cells.
+                    let half = requested.get() / 2 + 6;
                     for i in 0..count {
                         let (cx, cy) = route.point(i as f32);
                         for j in cy - top - half..cy - top + half {

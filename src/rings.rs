@@ -87,6 +87,16 @@ impl Geometry {
     fn apart(&self, a: (i32, i32), b: (i32, i32)) -> bool {
         (((a.0 - b.0).pow(2) + (a.1 - b.1).pow(2)) as f32).sqrt() >= self.size as f32 - 1.
     }
+    // Empty rings need a landing place too. Checking occupied seats alone
+    // allows the inner radius to cross zero and mirror saved angles.
+    fn reachable(&self) -> bool {
+        (0..self.rings).rev().all(|r| {
+            (0..self.slots(r)).any(|i| {
+                let (x, y) = self.point(r, self.slot_angle(r, i));
+                self.usable(x, y)
+            })
+        })
+    }
     /// Where the three grips sit, just outside the outer ring and kept on screen.
     /// In order: ring size, spacing, icon size.
     pub fn grips(&self) -> [(i32, i32); 3] {
@@ -99,7 +109,26 @@ impl Geometry {
                 (self.center.1 + (out * t.sin()).round() as i32).clamp(a.1 + 16, (a.3 - 16).max(a.1 + 16)),
             )
         };
-        [at(-40.), at(40.), at(0.)]
+        // At a screen edge, rotate the whole control group toward open space.
+        // Prefer the usual right-hand position on ties.
+        let mut best = [at(-40.), at(40.), at(0.)];
+        let mut score = -1.;
+        for axis in [0., 180., 90., -90., 45., -45., 135., -135.] {
+            let group = [at(axis - 40.), at(axis + 40.), at(axis)];
+            let mut clearance = out;
+            for (i, &(x, y)) in group.iter().enumerate() {
+                let distance = |(u, v): (i32, i32)| ((x - u) as f32).hypot((y - v) as f32);
+                clearance = clearance.min(distance(self.center));
+                for &other in &group[..i] {
+                    clearance = clearance.min(distance(other) * 1.5);
+                }
+            }
+            if clearance > score {
+                best = group;
+                score = clearance;
+            }
+        }
+        best
     }
 }
 fn seat_of<'a>(seats: &'a [Seat], path: &Path) -> Option<&'a Seat> {
@@ -113,7 +142,7 @@ pub fn settle(geo: &Geometry, files: &[PathBuf], seats: &[Seat]) -> Vec<Seat> {
     let mut taken: Vec<(i32, i32)> = vec![];
     for (i, path) in files.iter().enumerate() {
         let Some(seat) = seat_of(seats, path) else { continue };
-        if seat.ring as usize >= geo.rings {
+        if seat.ring as usize >= geo.rings || geo.slots(seat.ring as usize) == 0 {
             continue;
         }
         let p = geo.point(seat.ring as usize, seat.angle);
@@ -151,7 +180,7 @@ pub fn settle(geo: &Geometry, files: &[PathBuf], seats: &[Seat]) -> Vec<Seat> {
 pub fn room_for(geo: &Geometry, files: &[PathBuf], seats: &[Seat]) -> Option<i32> {
     let ok = |radius: i32| {
         let g = Geometry { radius, ..*geo };
-        fits(&g, files, &settle(&g, files, seats))
+        g.reachable() && fits(&g, files, &settle(&g, files, seats))
     };
     if ok(geo.radius) {
         return None;
@@ -187,6 +216,9 @@ pub fn spots(geo: &Geometry, files: &[PathBuf], seats: &[Seat], lifted: Option<u
 }
 /// Whether every icon is where it was put, on screen, clear of the middle and of each other.
 pub fn fits(geo: &Geometry, files: &[PathBuf], seats: &[Seat]) -> bool {
+    if !geo.reachable() {
+        return false;
+    }
     let mut placed: Vec<(i32, i32)> = vec![];
     for f in files {
         let Some(s) = seat_of(seats, f) else { return false };
@@ -213,7 +245,11 @@ pub fn toward(from: i32, want: i32, ok: impl Fn(i32) -> bool) -> i32 {
 }
 /// Puts `path` on a ring at an angle, replacing any seat it had.
 pub fn put(seats: &mut Vec<Seat>, path: &Path, ring: u8, angle: f32) {
-    seats.retain(|s| s.path != path);
+    if let Some(seat) = seats.iter_mut().find(|s| s.path == path) {
+        seat.ring = ring;
+        seat.angle = angle;
+        return;
+    }
     seats.push(Seat {
         path: path.to_owned(),
         ring,
@@ -263,6 +299,34 @@ mod tests {
     }
     fn names(n: usize) -> Vec<PathBuf> {
         (0..n).map(|i| PathBuf::from(format!("app{i}"))).collect()
+    }
+    #[test]
+    fn corner_handles_clear_the_ring_and_each_other() {
+        for center in [(50, 50), (1870, 50), (50, 1030), (1870, 1030)] {
+            let g = Geometry { center, ..geo() };
+            let handles = g.grips();
+            for (i, &(x, y)) in handles.iter().enumerate() {
+                assert!((x - center.0).pow(2) + (y - center.1).pow(2) > (g.radius + 32).pow(2));
+                for &(u, v) in &handles[..i] {
+                    assert!((x - u).pow(2) + (y - v).pow(2) > 32 * 32);
+                }
+            }
+        }
+    }
+    #[test]
+    fn empty_inner_ring_survives_resize_and_drop() {
+        let g = Geometry { radius: 135, ..geo() };
+        let files = names(2);
+        let mut seats = settle(&g, &files, &[]);
+        assert!(!fits(&g, &files, &seats));
+        let radius = room_for(&g, &files, &seats).unwrap();
+        let fixed = Geometry { radius, ..g };
+        let inner = spots(&fixed, &files, &seats, Some(0))
+            .into_iter().find(|p| p.ring == 2).unwrap();
+        put(&mut seats, &files[0], inner.ring, inner.angle);
+        assert_eq!(settle(&fixed, &files, &seats), seats);
+        assert!(fits(&fixed, &files, &seats));
+        assert!(!fits(&Geometry { gap: 100, ..fixed }, &files, &seats));
     }
     #[test]
     fn new_icons_fill_the_outer_ring_first() {

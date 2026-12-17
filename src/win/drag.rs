@@ -223,7 +223,7 @@ pub unsafe fn update_at(h: HWND, pt: POINT) {
         _ => None,
     };
     let by_hand = strip.is_some_and(|v| v.manual);
-    let dest = if over.is_some() {
+    let dest = if over.is_some() || strip.is_some_and(|r| r.inside_manual(pt.x, pt.y)) {
         h
     } else if WindowFromPoint(pt) == badge {
         // Some shells include click-through windows when hit-testing.
@@ -368,7 +368,7 @@ pub unsafe fn finish(h: HWND, commit: bool) {
     }
     if d.target == h {
         state(h, |s| {
-            if d.over.is_some() && s.p.extra.ring_manual {
+            if s.strip.is_some_and(|r| r.manual) {
                 // Arranged by hand: only the icon's place changes, never the order or anyone else.
                 let seats = &mut s.p.extra.ring_seats;
                 match d.over {
@@ -380,8 +380,8 @@ pub unsafe fn finish(h: HWND, commit: bool) {
                 }
             } else {
                 s.p.order = s.glide.order(&s.files);
+                s.files = s.p.order.clone();
             }
-            s.files = s.p.order.clone();
             s.glide.settle();
         });
         save();

@@ -470,6 +470,10 @@ impl Route {
                 .collect()
         })
     }
+    // Gaps inside the manual layout are safe cancellation zones.
+    pub fn inside_manual(self, x: i32, y: i32) -> bool {
+        self.manual && ((x - self.center.0) as f32).hypot((y - self.center.1) as f32) <= self.radius + self.hit as f32
+    }
     /// Where a dragged icon lands: the nearest icon or free place. When arranged by hand there
     /// are no dead zones near the chain.
     pub fn target(self, x: i32, y: i32) -> Option<Target> {
@@ -1102,6 +1106,14 @@ mod by_hand {
     }
     fn files(n: usize) -> Vec<PathBuf> {
         (0..n).map(|i| PathBuf::from(format!("app{i}"))).collect()
+    }
+    #[test]
+    fn center_miss_stays_in_chain_but_desktop_remains_reachable() {
+        let (g, f) = (geo(3), files(3));
+        let r = Route::arranged(&g, &f, &rings::settle(&g, &f, &[]), Some(0));
+        assert!(r.target(960, 540).is_none());
+        assert!(r.inside_manual(960, 540));
+        assert!(!r.inside_manual(1300, 540));
     }
     #[test]
     fn icons_sit_exactly_where_their_seats_say() {
