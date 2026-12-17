@@ -215,6 +215,7 @@ fn switched_side() {
 fn swaps_in_scrolled_chain() {
     for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
         let s = Route {
+            inner: Default::default(),
             center: (-400, 300),
             line: (dx * 76, dy * 76),
             hit: 44,
@@ -288,6 +289,7 @@ fn reorder_chain_then_reload() {
             .map(std::path::PathBuf::from)
             .to_vec();
         let strip = Route {
+            inner: Default::default(),
             center: (-300, 400),
             line: (dx * 76, dy * 76),
             hit: 44,
@@ -315,8 +317,17 @@ fn reorder_chain_then_reload() {
     }
 }
 
+/// An extra ring inside the main one. Items continue in order after the outer ring.
+#[derive(Clone, Copy, Default)]
+pub struct Ring {
+    pub radius: f32,
+    pub count: i32,
+    pub angle: f32,
+    pub step: f32,
+}
 #[derive(Clone, Copy)]
 pub struct Route {
+    pub inner: [Ring; 2],
     pub center: (i32, i32),
     pub count: i32,
     pub offset: usize,
@@ -327,7 +338,27 @@ pub struct Route {
     pub step: f32,
 }
 impl Route {
+    /// Items on the outer ring. `count` covers every ring.
+    pub fn first(self) -> i32 {
+        self.count - self.inner[0].count - self.inner[1].count
+    }
     pub fn point(self, i: f32) -> (i32, i32) {
+        let outer = self.first() as f32;
+        if i >= outer {
+            let second = outer + self.inner[0].count as f32;
+            let (ring, local) = if i >= second && self.inner[1].count > 0 {
+                (self.inner[1], i - second)
+            } else {
+                (self.inner[0], i - outer)
+            };
+            if ring.count > 0 {
+                let t = ring.angle + ring.step * local;
+                return (
+                    self.center.0 + (ring.radius * t.cos()).round() as i32,
+                    self.center.1 + (ring.radius * t.sin()).round() as i32,
+                );
+            }
+        }
         let t = self.angle + self.step * i;
         (
             self.center.0 + ((i + 1.) * self.line.0 as f32 + self.radius * t.cos()).round() as i32,
@@ -384,7 +415,6 @@ impl Route {
         distance: i16,
         size: i32,
     ) -> Option<Self> {
-        use std::f32::consts::{FRAC_PI_2, TAU};
         let center = ((r.0 + r.2) / 2, (r.1 + r.3) / 2);
         let spacing = spacing.clamp(-40, 100);
         let distance = distance.clamp(-96, 320);
@@ -401,6 +431,18 @@ impl Route {
             } else {
                 (size + 2) as f32
             });
+        let fit = Fit {
+            a,
+            r,
+            center,
+            size,
+            side,
+            clearance,
+            vertical,
+            pad,
+            pitch,
+            spacing,
+        };
         let mut best = None;
         let mut capacity = 0;
         let natural = if distance > 0 {
@@ -410,80 +452,15 @@ impl Route {
         };
         let start = (natural + distance as i32).max(size / 2 + 4);
         for radius in (start..=840).step_by(6) {
-            let mut q = Self {
-                center,
-                count: 1,
-                offset: 0,
-                line: (0, 0),
-                hit: size / 2 + 16,
-                radius: radius as f32,
-                angle: -FRAC_PI_2,
-                step: TAU / 360.,
+            let Some(q) = fit.candidate(radius, total) else {
+                continue;
             };
-            let mut run = 0;
-            let mut longest = 0;
-            let mut start = 0;
-            for k in 0..720 {
-                let (x, y) = q.point((k % 360) as f32);
-                if x >= a.0 + side
-                    && x <= a.2 - side
-                    && y >= a.1 + pad
-                    && y <= a.3 - pad
-                    && (x < r.0 - clearance
-                        || x > r.2 + clearance
-                        || y < r.1 - vertical
-                        || y > r.3 + vertical)
-                {
-                    run += 1;
-                    if run > longest {
-                        longest = run;
-                        start = k + 1 - run
-                    }
-                    if run == 360 {
-                        break;
-                    }
-                } else {
-                    run = 0
-                }
-            }
-            if longest == 0 {
+            if q.count <= capacity {
                 continue;
             }
-            let arc = (longest - 1) as f32 * q.step;
-            let gap = 2. * (pitch / (2. * q.radius)).min(1.).asin();
-            let full = longest == 360;
-            let n = if pitch > 2. * q.radius {
-                1
-            } else {
-                total.min(if full {
-                    (TAU / gap) as i32
-                } else {
-                    1 + (arc / gap) as i32
-                })
-            };
-            if n <= capacity {
-                continue;
-            }
-            q.count = n;
-            q.angle += start as f32 * q.step;
-            if n == 1 && !full {
-                q.angle += arc / 2.
-            }
-            if spacing != 0 && !full && n > 1 {
-                q.angle += (arc - gap * (n - 1) as f32) * 0.5;
-            }
-            q.step = if full {
-                TAU / n as f32
-            } else {
-                if spacing != 0 {
-                    gap
-                } else {
-                    arc / (n - 1).max(1) as f32
-                }
-            };
+            capacity = q.count;
             best = Some(q);
-            capacity = n;
-            if n == total {
+            if capacity == total {
                 break;
             }
         }
@@ -491,6 +468,232 @@ impl Route {
             return Self::sized(a, r, total, names, spacing, 0, size);
         }
         best
+    }
+}
+/// Everything needed to lay one ring of icons around the launcher.
+struct Fit {
+    a: Box2,
+    r: Box2,
+    center: (i32, i32),
+    size: i32,
+    side: i32,
+    clearance: i32,
+    vertical: i32,
+    pad: i32,
+    pitch: f32,
+    spacing: i16,
+}
+impl Fit {
+    /// The longest clear arc of a circle with this radius, filled with at most `total` items.
+    fn candidate(&self, radius: i32, total: i32) -> Option<Route> {
+        use std::f32::consts::{FRAC_PI_2, TAU};
+        let (a, r) = (self.a, self.r);
+        let mut q = Route {
+            inner: Default::default(),
+            center: self.center,
+            count: 1,
+            offset: 0,
+            line: (0, 0),
+            hit: self.size / 2 + 16,
+            radius: radius as f32,
+            angle: -FRAC_PI_2,
+            step: TAU / 360.,
+        };
+        let mut run = 0;
+        let mut longest = 0;
+        let mut start = 0;
+        for k in 0..720 {
+            let (x, y) = q.point((k % 360) as f32);
+            if x >= a.0 + self.side
+                && x <= a.2 - self.side
+                && y >= a.1 + self.pad
+                && y <= a.3 - self.pad
+                && (x < r.0 - self.clearance
+                    || x > r.2 + self.clearance
+                    || y < r.1 - self.vertical
+                    || y > r.3 + self.vertical)
+            {
+                run += 1;
+                if run > longest {
+                    longest = run;
+                    start = k + 1 - run
+                }
+                if run == 360 {
+                    break;
+                }
+            } else {
+                run = 0
+            }
+        }
+        if longest == 0 {
+            return None;
+        }
+        let arc = (longest - 1) as f32 * q.step;
+        let gap = 2. * (self.pitch / (2. * q.radius)).min(1.).asin();
+        let full = longest == 360;
+        let n = if self.pitch > 2. * q.radius {
+            1
+        } else {
+            total.min(if full {
+                (TAU / gap) as i32
+            } else {
+                1 + (arc / gap) as i32
+            })
+        };
+        q.count = n;
+        q.angle += start as f32 * q.step;
+        if n == 1 && !full {
+            q.angle += arc / 2.
+        }
+        if self.spacing != 0 && !full && n > 1 {
+            q.angle += (arc - gap * (n - 1) as f32) * 0.5;
+        }
+        q.step = if full {
+            TAU / n as f32
+        } else if self.spacing != 0 {
+            gap
+        } else {
+            arc / (n - 1).max(1) as f32
+        };
+        Some(q)
+    }
+}
+impl Route {
+    /// Like `sized`, but items that do not fit on the outer ring continue on up to two
+    /// rings inside it. Rings use the same icon size, spacing and distance, and sit one
+    /// icon pitch apart. A single ring keeps today's behavior.
+    pub fn layered(
+        a: Box2,
+        r: Box2,
+        total: i32,
+        names: bool,
+        spacing: i16,
+        distance: i16,
+        size: i32,
+        rings: u8,
+    ) -> Option<Self> {
+        let rings = rings.clamp(1, 3) as usize;
+        if rings == 1 {
+            return Self::sized(a, r, total, names, spacing, distance, size);
+        }
+        let (spacing, distance) = (spacing.clamp(-40, 100), distance.clamp(-96, 320));
+        let base = Self::sized(a, r, 1, names, spacing, distance, size)?;
+        // Reuse the geometry of a one-item layout for clearance, then search rings.
+        let center = base.center;
+        let side = (size / 2 + 18).max(if names { 39 } else { 0 });
+        let clearance = (side + distance.min(0) as i32).max(size / 2 + 2);
+        let fit = Fit {
+            a,
+            r,
+            center,
+            size,
+            side,
+            clearance,
+            vertical: clearance + if names { 18 } else { 0 },
+            pad: if names { side + 18 } else { side },
+            pitch: ((if names { 131.0 } else { 84.0 })
+                + (size - 56) as f32
+                + spacing as f32
+                + (distance.min(0) as f32 * 0.35))
+                .max(if names {
+                    (size + 24).max(76) as f32
+                } else {
+                    (size + 2) as f32
+                }),
+            spacing,
+        };
+        let step = fit.pitch.round() as i32;
+        let natural = if distance > 0 {
+            Self::layered(a, r, total, names, spacing, 0, size, rings as u8)?.radius as i32
+        } else {
+            108 + spacing.min(100) as i32 / 2
+        };
+        let start = (natural + distance as i32).max(size / 2 + 4);
+        let mut best: Option<(Self, i32)> = None;
+        for radius in (start..=840).step_by(6) {
+            let mut main: Option<Self> = None;
+            let mut inner = [Ring::default(); 2];
+            let mut used = 0;
+            for k in 0..rings {
+                let ring_radius = radius - k as i32 * step;
+                if ring_radius < size / 2 + 4 || used >= total {
+                    break;
+                }
+                let Some(q) = fit.candidate(ring_radius, total - used) else {
+                    continue;
+                };
+                match &mut main {
+                    None => main = Some(q),
+                    Some(_) => {
+                        inner[if inner[0].count == 0 { 0 } else { 1 }] = Ring {
+                            radius: q.radius,
+                            count: q.count,
+                            angle: q.angle,
+                            step: q.step,
+                        }
+                    }
+                }
+                used += q.count;
+            }
+            let Some(mut route) = main else { continue };
+            route.inner = inner;
+            route.count = used;
+            if best.as_ref().is_none_or(|(_, n)| used > *n) {
+                best = Some((route, used));
+            }
+            if used >= total {
+                break;
+            }
+        }
+        best.map(|v| v.0)
+    }
+}
+#[test]
+fn inner_rings_continue_the_chain() {
+    let a = Box2(0, 0, 1920, 1080);
+    let r = Box2(910, 490, 1010, 590);
+    let one = Route::layered(a, r, 40, false, 0, 0, 56, 1).unwrap();
+    let three = Route::layered(a, r, 40, false, 0, 0, 56, 3).unwrap();
+    assert_eq!(three.count, 40);
+    assert!(three.inner[0].count > 0 && three.first() < 40);
+    assert!(three.radius < one.radius, "inner rings avoid growing the outer ring");
+    // One shared pitch between rings, and never overlapping icons.
+    let pts: Vec<_> = (0..three.count).map(|i| three.point(i as f32)).collect();
+    for i in 0..pts.len() {
+        for j in i + 1..pts.len() {
+            let d = (((pts[i].0 - pts[j].0).pow(2) + (pts[i].1 - pts[j].1).pow(2)) as f32).sqrt();
+            assert!(d >= 54., "{i} and {j} overlap: {d}");
+        }
+        assert_eq!(three.slot(pts[i].0, pts[i].1), Some(i));
+        assert!(pts[i].0 > 28 && pts[i].0 < 1892 && pts[i].1 > 28 && pts[i].1 < 1052);
+    }
+    assert!((three.radius - three.inner[0].radius - 84.).abs() < 6.5);
+}
+#[test]
+fn rings_only_when_needed() {
+    let a = Box2(0, 0, 1920, 1080);
+    let r = Box2(910, 490, 1010, 590);
+    for count in [3, 8, 12] {
+        let plain = Route::sized(a, r, count, false, 0, 0, 56).unwrap();
+        let rings = Route::layered(a, r, count, false, 0, 0, 56, 3).unwrap();
+        assert_eq!((rings.count, rings.radius), (plain.count, plain.radius));
+        assert_eq!(rings.inner[0].count, 0);
+    }
+    let same = Route::layered(a, r, 40, false, 20, 30, 56, 1).unwrap();
+    let old = Route::sized(a, r, 40, false, 20, 30, 56).unwrap();
+    assert_eq!((same.count, same.radius), (old.count, old.radius));
+}
+#[test]
+fn rings_share_spacing_and_distance() {
+    let a = Box2(0, 0, 1920, 1080);
+    let r = Box2(910, 490, 1010, 590);
+    let near = Route::layered(a, r, 40, false, 0, 0, 56, 3).unwrap();
+    let wide = Route::layered(a, r, 40, false, 40, 0, 56, 3).unwrap();
+    let far = Route::layered(a, r, 40, false, 0, 60, 56, 3).unwrap();
+    assert!(wide.radius - wide.inner[0].radius > near.radius - near.inner[0].radius);
+    assert!(far.radius > near.radius);
+    for q in [near, wide, far] {
+        assert_eq!(q.count, 40);
     }
 }
 #[test]
@@ -570,6 +773,7 @@ fn settings_survive() {
     let mut p = crate::Panel::default();
     p.extra.radial_gap = 22;
     p.extra.radial_distance = 78;
+    p.extra.radial_rings = 3;
     for name in ["Wii", "GameCube"] {
         p.extra.systems.push((
             name.into(),
@@ -579,6 +783,10 @@ fn settings_survive() {
     }
     let back: crate::Panel = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
     assert_eq!(back, p);
+}
+/// How many rings the Daisy Chain may use. Zero (older layouts) means one.
+pub fn rings(p: &crate::Panel) -> u8 {
+    p.extra.radial_rings.clamp(1, 3)
 }
 pub fn radial_size(p: &crate::Panel) -> i32 {
     match p.extra.radial_size {
@@ -682,6 +890,7 @@ impl Route {
             .clamp(39, (room - margin).max(39));
         let count = (1 + (room - margin - first).max(0) / pitch).min(total);
         Self {
+            inner: Default::default(),
             center: (x + dx * (first - pitch), y + dy * (first - pitch)),
             count,
             offset: 0,

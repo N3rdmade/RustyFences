@@ -89,7 +89,11 @@ unsafe fn draw(h: HWND, p: &Popup) {
             );
             label(
                 dc,
-                &format!("{px} px"),
+                &if e.id == 8011 {
+                    px.to_string()
+                } else {
+                    format!("{px} px")
+                },
                 rect(W - 77, t, W - 9, t + 23),
                 accent,
                 false,
@@ -172,6 +176,7 @@ fn minimum(id: i32) -> i32 {
         8006 => 32,
         8007 => 68,
         8009 => -4,
+        8011 => 1,
         _ => 0,
     }
 }
@@ -187,6 +192,8 @@ unsafe fn geometry(owner: HWND, id: i32) -> (i32, i32) {
             )
         } else if id == 8009 {
             (s.p.opt.spacing, 20)
+        } else if id == 8011 {
+            (chain::rings(&s.p) as i32, 3)
         } else if id == 8008 {
             (s.p.extra.chain_padding as i32, 12)
         } else if id == 8007 {
@@ -228,6 +235,8 @@ unsafe fn slide(h: HWND, owner: HWND, id: i32, x: i32, step: i32) {
             s.scroll = s.scroll.min(s.p.max_scroll(s.files.len()));
             s.glide = Default::default();
             s.hot = -1;
+        } else if id == 8011 {
+            s.p.extra.radial_rings = value as u8
         } else if id == 8008 {
             s.p.extra.chain_padding = value as u8
         } else if id == 8007 {
@@ -373,7 +382,8 @@ unsafe fn native(owner: HWND, pt: POINT, m: &Menu) -> i32 {
         } else {
             (format!("{min} to {max}"), current)
         };
-        if let Some(n) = tools::input(owner, &format!("{name} ({hint} px)"), &px.to_string(), &[])
+        let unit = if id == 8011 { "" } else { " px" };
+        if let Some(n) = tools::input(owner, &format!("{name} ({hint}{unit})"), &px.to_string(), &[])
             .and_then(|v| v.trim().parse::<i32>().ok())
         {
             let value = if id == 8010 {

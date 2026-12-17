@@ -1,6 +1,6 @@
 pub const WIDTH: i32 = 272;
 pub fn slider(id: i32) -> bool {
-    matches!(id, 8001 | 8002 | 8004..=8010)
+    matches!(id, 8001 | 8002 | 8004..=8011)
 }
 pub struct Entry {
     pub id: i32,
@@ -194,6 +194,9 @@ pub fn panel_menu(p: &crate::Panel, undo: bool, removable: bool) -> Menu {
         m.add(8004, "Icon spacing", false);
         m.add(8008, "Icon padding", false);
         m.add(8005, "Distance from folder", false);
+        if p.extra.daisy && !p.extra.chain_bar {
+            m.add(8011, "Rings", false);
+        }
     } else if p.extra.kind == 1 {
         m.add(8007, "Gauge / graph size", false);
     } else {
@@ -305,6 +308,7 @@ fn quick_controls() {
         (false, false, false, 0, vec![8002, 8001, 8010, 8009]),
         (false, false, false, 1, vec![8002, 8001, 8007]),
         (true, false, false, 0, vec![8001, 8006, 8004, 8008, 8005]),
+        (true, false, true, 0, vec![8001, 8006, 8004, 8008, 8005, 8011]),
         (
             true,
             true,

@@ -153,8 +153,8 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
             s.p.colors(sync::current()).fg,
         )
     });
-    let (requested, base, g, d) = if embedded {
-        (56, 56, 0, 0)
+    let (requested, base, g, d, rings) = if embedded {
+        (56, 56, 0, 0, 1)
     } else {
         state(h, |s| {
             (
@@ -162,11 +162,21 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                 chain::artwork_size(&s.p),
                 s.p.extra.radial_gap,
                 s.p.extra.radial_distance,
+                chain::rings(&s.p),
             )
         })
     };
     let ring = if daisy {
-        chain::Route::sized(work(&r), bx(r), files.len() as i32, names, g, d, requested)
+        chain::Route::layered(
+            work(&r),
+            bx(r),
+            files.len() as i32,
+            names,
+            g,
+            d,
+            requested,
+            rings,
+        )
     } else {
         None
     };

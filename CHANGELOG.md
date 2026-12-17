@@ -1,5 +1,9 @@
 # Release notes
 
+## 0.41.3
+
+- Daisy Chain can use up to three rings. Open a ChainLink's right-click menu and drag the new Rings slider. Items that do not fit on the outer ring continue on rings inside it, using the same icon size, icon spacing, padding and distance from folder. With one ring (the default) nothing changes.
+
 ## 0.41.2
 
 - Icons with a thin outline around a small logo, like Ascension, now scale to the logo instead of staying tiny inside the outline.

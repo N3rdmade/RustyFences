@@ -17,6 +17,7 @@ pub struct Extras {
     pub radial_gap: i16,
     pub chain_padding: u8,
     pub radial_distance: i16,
+    pub radial_rings: u8,
     pub systems: Vec<(String, PathBuf, PathBuf)>,
     pub chain_bar: bool,
     /// Icon mode size in pixels. Zero means the default.
