@@ -1,5 +1,9 @@
 # Release notes
 
+## 0.37.0
+
+- Recover personal and shared shortcut drops under layered fences. Confirm grid-only matches and offer the desktop picker when the shell supplies no path.
+
 ## 0.36.0
 
 - Load local ICO artwork from Internet shortcuts at native resolution.

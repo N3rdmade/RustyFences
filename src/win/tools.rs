@@ -850,7 +850,7 @@ unsafe fn poll() {
     if !down {
         LAST.with(|v| v.set((false, t, x, y)));
         if let Some((start, a, b)) = ORIGIN.with(Cell::take) {
-            if win == start {
+            if win == start && drops::destination(pt).is_none() {
                 if let Some(bounds) =
                     motion::desktop_box((a, b), (pt.x, pt.y), work(&rect(a, b, a + 1, b + 1)))
                 {
@@ -869,13 +869,10 @@ unsafe fn poll() {
     }
     let now = GetTickCount64();
     let blank = !win.is_null() && !skip && blank_origin(win);
-    if !blank {
-        drops::begin(
-            pt,
-            !skip
-                && !win.is_null()
-                && !GetPropW(win, wide("rustyfiles.DesktopCover").as_ptr()).is_null(),
-        );
+    let desktop = !skip && !win.is_null();
+    let rusty = desktop && !GetPropW(win, wide("rustyfiles.DesktopCover").as_ptr()).is_null();
+    if !blank || rusty {
+        drops::begin(pt, rusty, desktop && !blank);
     }
     if blank
         && PEEK.with(Cell::get)

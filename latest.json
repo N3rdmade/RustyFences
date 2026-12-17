@@ -1,1 +1,1 @@
-{"version": "0.36.0", "bytes": 4623393, "sha256": "0020ee470feecef04c67ce019eb9ae814d58151a3d0f287591d52723770d6c7f", "notes": "Direct Steam shortcut artwork, improved transparent fence drops and a desktop shortcut picker for shared links."}
+{"version": "0.37.0", "bytes": 4623886, "sha256": "47b6f495d2664717a4feddaa6224afb94fd22391a58a1da7dd27f32e649a0a6f", "notes": "Recover desktop shortcut drops under fences. Confirm grid matches or choose a shortcut when the desktop omits the path."}

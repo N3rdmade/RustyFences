@@ -1,4 +1,7 @@
-RustyFences 0.36 beta   /   Windows x64
+RustyFences 0.37 beta   /   Windows x64
+
+New in 0.37
+  Recover desktop shortcut drops by fence bounds and offer a picker if the shell omits the shortcut.
 
 New in 0.36
   Load local Steam shortcut icons directly. Drop onto transparent fences or choose Pin desktop shortcut to include shared desktop links.

@@ -307,11 +307,12 @@ pub unsafe fn pick(h: HWND) {
 struct Watch {
     start: POINT,
     layout: Option<shortcuts::Positions>,
-    shared: Option<String>,
+    origin: Option<String>,
+    icon: bool,
 }
 thread_local! {
  static WATCH:RefCell<Option<Watch>>=const{RefCell::new(None)};
- static PENDING:RefCell<Option<(u64,HWND,POINT,shortcuts::Positions,Option<String>)>>=const{RefCell::new(None)};
+ static PENDING:RefCell<Option<(u64,HWND,POINT,Watch)>>=const{RefCell::new(None)};
  static ACTIVE:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};
 }
 pub fn active() -> bool {
@@ -337,9 +338,9 @@ pub unsafe fn received() {
     PENDING.with(|w| w.borrow_mut().take());
     arm(false)
 }
-pub unsafe fn begin(pt: POINT, desktop_icon: bool) {
+pub unsafe fn begin(pt: POINT, desktop: bool, icon: bool) {
     received();
-    let shared = if desktop_icon {
+    let origin = if desktop {
         let mut mi: MONITORINFO = zeroed();
         mi.cbSize = size_of::<MONITORINFO>() as u32;
         if GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), &mut mi) != 0 {
@@ -351,7 +352,7 @@ pub unsafe fn begin(pt: POINT, desktop_icon: bool) {
                 .filter(|m| m.len() < 4 * 1024 * 1024)
                 .and_then(|_| fs::read(file).ok())
                 .and_then(|bytes| {
-                    shortcuts::shared_at(
+                    shortcuts::shortcut_at(
                         &bytes,
                         (a.right - a.left, a.bottom - a.top),
                         w.right - w.left,
@@ -367,11 +368,35 @@ pub unsafe fn begin(pt: POINT, desktop_icon: bool) {
     };
     WATCH.with(|w| {
         *w.borrow_mut() = Some(Watch {
-            shared,
+            origin,
+            icon,
             start: pt,
-            layout: if desktop_icon { layout() } else { None },
+            layout: if desktop { layout() } else { None },
         })
     });
+}
+// The shell can keep capture or place a drag visual above a layered fence.
+pub unsafe fn destination(pt: POINT) -> Option<HWND> {
+    let hit = WindowFromPoint(pt);
+    let root = GetAncestor(hit, GA_ROOT);
+    if enabled(root) {
+        return Some(root);
+    }
+    let candidates = WINDOWS.with(|w| w.borrow().iter().map(|e| e.0).collect::<Vec<_>>());
+    let mut h = GetTopWindow(nil());
+    while !h.is_null() {
+        if candidates.contains(&h) && enabled(h) && IsWindowVisible(h) != 0 && IsIconic(h) == 0 {
+            let mut r = zeroed();
+            if GetWindowRect(h, &mut r) != 0
+                && (r.left..r.right).contains(&pt.x)
+                && (r.top..r.bottom).contains(&pt.y)
+            {
+                return Some(h);
+            }
+        }
+        h = GetWindow(h, GW_HWNDNEXT);
+    }
+    None
 }
 pub unsafe fn poll(down: bool) {
     if GetAsyncKeyState(VK_ESCAPE as i32) < 0 {
@@ -394,17 +419,16 @@ pub unsafe fn poll(down: bool) {
     }
     if let Some(watch) = WATCH.with(|w| w.borrow_mut().take()) {
         arm(false);
-        let Some(old) = watch.layout else { return };
+        if !watch.icon && watch.layout.is_none() {
+            return;
+        }
         let mut pt = zeroed();
         GetCursorPos(&mut pt);
         if (pt.x - watch.start.x).abs() < 5 && (pt.y - watch.start.y).abs() < 5 {
             return;
         }
-        let h = WindowFromPoint(pt);
-        if enabled(h) {
-            PENDING.with(|w| {
-                *w.borrow_mut() = Some((GetTickCount64() + 800, h, pt, old, watch.shared))
-            });
+        if let Some(h) = destination(pt) {
+            PENDING.with(|w| *w.borrow_mut() = Some((GetTickCount64() + 800, h, pt, watch)));
         }
     }
     let now = GetTickCount64();
@@ -416,27 +440,40 @@ pub unsafe fn poll(down: bool) {
             None
         }
     });
-    if let Some((_, h, pt, old, shared)) = wait {
-        if !enabled(h) {
+    if let Some((_, h, pt, watch)) = wait {
+        if !enabled(h) || IsWindowVisible(h) == 0 || destination(pt) != Some(h) {
             return;
         }
-        let Some(new) = layout() else { return };
-        let moved = shortcuts::moved(&old, &new);
-        if let Some(id) = moved.or_else(|| if old == new { shared.as_deref() } else { None }) {
-            if let Some((_, path)) = desktop_files().into_iter().find(|(key, _)| key == id) {
-                if moved.is_none()
-                    && !tools::confirm(
-                        h,
-                        &format!(
-                            "Pin {} from the shared desktop?",
-                            path.file_name().unwrap_or_default().to_string_lossy()
-                        ),
-                    )
-                {
-                    return;
-                }
-                apply_drop(h, pt, vec![path], None);
+        let new = layout();
+        let moved = watch
+            .layout
+            .as_ref()
+            .zip(new.as_ref())
+            .and_then(|(a, b)| shortcuts::moved(a, b));
+        let id = match (watch.origin.as_deref(), moved) {
+            (Some(a), Some(b)) if a != b => None,
+            (_, Some(b)) => Some(b),
+            (a, None) if watch.icon => a,
+            _ => None,
+        };
+        if let Some((_, path)) =
+            id.and_then(|id| desktop_files().into_iter().find(|(key, _)| key == id))
+        {
+            // A saved grid can be stale. Never silently hide a shortcut based on coordinates alone.
+            if moved.is_none()
+                && !tools::confirm(
+                    h,
+                    &format!(
+                        "Pin {} to this fence?",
+                        path.file_name().unwrap_or_default().to_string_lossy()
+                    ),
+                )
+            {
+                return;
             }
+            apply_drop(h, pt, vec![path], None);
+        } else if watch.icon {
+            pick(h);
         }
     }
 }

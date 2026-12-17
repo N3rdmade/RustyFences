@@ -81,7 +81,7 @@ pub fn positions(data: &[u8]) -> Option<Positions> {
 pub fn moved<'a>(before: &Positions, after: &'a Positions) -> Option<&'a str> {
     let mut it = after
         .iter()
-        .filter(|(k, v)| before.get(*k).is_some_and(|old| old < *v));
+        .filter(|(k, v)| before.get(*k).copied().unwrap_or(0) < **v);
     let id = it.next()?.0;
     (it.next().is_none()
         && ["lnk", "url", "ink"]
@@ -115,9 +115,9 @@ fn layout_moves() {
     assert!(moved(&old, &new).is_none());
 }
 
-// Resolve only unambiguous shared shortcuts on a matching RustyFiles grid.
+// Resolve only unambiguous desktop shortcuts on a matching RustyFiles grid.
 // Shared icons may never enter OLE or change position on a single display.
-pub fn shared_at(
+pub fn shortcut_at(
     data: &[u8],
     resolution: (i32, i32),
     work_width: i32,
@@ -171,14 +171,32 @@ pub fn shared_at(
     if hits.len() != 1 {
         return None;
     }
-    hits.pop_first().filter(|k| k.starts_with("p:"))
+    hits.pop_first().filter(|k| {
+        (k.starts_with("p:") || k.starts_with("u:"))
+            && ["lnk", "url", "ink"]
+                .iter()
+                .any(|ext| crate::items::suffix(std::path::Path::new(k), ext))
+    })
 }
 #[test]
 fn shared_grid() {
     let src=br#"{"version":1,"layouts":{"display":{"1920x1080@100":{"items":{"p:notepad++.lnk":{"col":1,"row":2}}}}}}"#;
     assert_eq!(
-        shared_at(src, (1920, 1080), 1920, 110, 165).as_deref(),
+        shortcut_at(src, (1920, 1080), 1920, 110, 165).as_deref(),
         Some("p:notepad++.lnk")
     );
-    assert!(shared_at(src, (1920, 1080), 1920, 25, 165).is_none());
+    assert!(shortcut_at(src, (1920, 1080), 1920, 25, 165).is_none());
+}
+
+#[test]
+fn personal_shortcut_without_prior_move() {
+    let data=br#"{"version":1,"layouts":{"A":{"1920x1080@100":{"items":{"u:notepad++.lnk":{"col":0,"row":1,"at":2}}}}}}"#;
+    assert_eq!(
+        shortcut_at(data, (1920, 1080), 1920, 30, 110).as_deref(),
+        Some("u:notepad++.lnk")
+    );
+    assert_eq!(
+        moved(&Positions::new(), &positions(data).unwrap()),
+        Some("u:notepad++.lnk")
+    );
 }
