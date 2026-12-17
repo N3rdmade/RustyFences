@@ -10,6 +10,7 @@ mod items;
 mod layout;
 mod motion;
 mod raster;
+#[cfg(test)]
 mod release;
 mod settings_nav;
 mod shortcuts;

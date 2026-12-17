@@ -1090,7 +1090,6 @@ unsafe fn menu_for(h: HWND, index: i32, file: Option<PathBuf>) {
             m.add(26, "Restore icon", false);
         }
         m.divider();
-        m.add(73, "Create ChainLink copy", false);
         if p.pins.contains(path) {
             m.add(17, "Relink pin…", false);
             if desk_items::shared(path) && features::shortcut_file(path) {
@@ -1218,7 +1217,6 @@ unsafe fn menu_for(h: HWND, index: i32, file: Option<PathBuf>) {
         }
         71 => edit_name(h, file),
         72 => state(h, |s| s.p.set_label(&file.unwrap(), "")),
-        73 => desk_items::chain(file.unwrap()),
         74 => {
             let k = file.unwrap();
             if state(h, |s| s.p.extra.desktop_pins.contains(&k)) {
@@ -1408,9 +1406,6 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             .is_ok_and(|list| list.iter().any(|(k, _)| *k == h))
     }) {
         return DefWindowProcW(h, m, w, l);
-    }
-    if m == WM_COPYDATA {
-        return desk_items::receive(l);
     }
     if m == WM_TIMER && w == 41 {
         KillTimer(h, 41);
@@ -1653,10 +1648,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             InvalidateRect(h, null(), 0);
         }
         WM_TIMER if w == 2 => hover(h),
-        WM_TIMER => {
-            updates::poll();
-            tick(h)
-        }
+        WM_TIMER => tick(h),
         WM_MOVING | WM_SIZING => {
             magnet(h, &mut *(l as *mut RECT), m == WM_SIZING);
             return 1;
@@ -2040,28 +2032,23 @@ pub unsafe fn run() {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
     let mut args = std::env::args_os().skip(1);
     let cmd = args.next().unwrap_or_default();
-    let chain_path = if cmd == "--chainlink" {
-        args.next().map(PathBuf::from)
-    } else {
-        None
-    };
+    // Fail closed for desktop verbs from older installs.
+    if cmd == "--chainlink" {
+        return;
+    }
     let from_shell = cmd == "--create";
     let mutex = CreateMutexW(null(), 0, wide("Local\\RustyFences_01").as_ptr());
     if GetLastError() == ERROR_ALREADY_EXISTS {
         if cmd == "--restore-desktop" {
             return;
         }
-        if from_shell || chain_path.is_some() {
+        if from_shell {
             let first = FindWindowW(wide("RustyFencesPanel").as_ptr(), null());
             if !first.is_null() {
                 let mut pid = 0;
                 GetWindowThreadProcessId(first, &mut pid);
                 AllowSetForegroundWindow(pid);
-                if let Some(path) = chain_path {
-                    desk_items::send(first, &path)
-                } else {
-                    PostMessageW(first, desktop::CREATE, 0, 0);
-                }
+                PostMessageW(first, desktop::CREATE, 0, 0);
             }
             return;
         }
@@ -2140,11 +2127,7 @@ pub unsafe fn run() {
         return;
     }
     desk_items::reconcile(false);
-    if let Some(path) = chain_path {
-        desk_items::chain(path)
-    }
     tools::init();
-    updates::init();
     if from_shell {
         desktop::dispatch(false);
     }
@@ -2176,7 +2159,6 @@ pub unsafe fn run() {
         .with(|v| v.borrow().iter().map(|e| e.0).collect::<Vec<_>>())
         .into_iter()
         .for_each(|h| drops::revoke(h));
-    updates::on_exit();
     if ole {
         windows_sys::Win32::System::Ole::OleUninitialize();
     }

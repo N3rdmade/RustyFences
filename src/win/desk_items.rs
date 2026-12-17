@@ -222,22 +222,17 @@ pub unsafe fn reconcile(exit: bool) {
         }
     }
 }
+// During review only explicitly selected directories can become ChainLinks here.
 pub unsafe fn chain(path: PathBuf) {
-    if !path.exists() || !path.is_absolute() {
+    if !path.is_absolute() || !path.is_dir() {
         return;
     }
     let mut p = Panel::default();
     p.extra.chain = true;
     p.extra.trigger = Some(path.clone());
     p.size = 64;
-    p.title = items::label_for(&path, path.is_dir(), true);
-    if path.is_dir() {
-        p.folder = Some(path)
-    } else if let Some(dir) = rusty::shortcut_dir(&path) {
-        p.folder = Some(dir)
-    } else {
-        p.pins.push(path)
-    }
+    p.title = items::label_for(&path, true, true);
+    p.folder = Some(path);
     let mut pt = zeroed();
     GetCursorPos(&mut pt);
     let a = work(&rect(pt.x, pt.y, pt.x + 1, pt.y + 1));
@@ -253,55 +248,3 @@ pub unsafe fn chain(path: PathBuf) {
     create(p);
     save()
 }
-pub unsafe fn send(h: HWND, path: &Path) {
-    use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
-    let data = wide(path);
-    let msg = COPYDATASTRUCT {
-        dwData: 0x5246434c,
-        cbData: (data.len() * 2) as u32,
-        lpData: data.as_ptr() as _,
-    };
-    let mut result = 0;
-    if SendMessageTimeoutW(
-        h,
-        WM_COPYDATA,
-        0,
-        &msg as *const _ as isize,
-        SMTO_ABORTIFHUNG,
-        4000,
-        &mut result,
-    ) == 0
-        || result == 0
-    {
-        alert(nil(), "Could not create the ChainLink. Please try again.")
-    }
-}
-pub unsafe fn receive(l: isize) -> isize {
-    if l == 0 {
-        return 0;
-    }
-    let msg = &*(l as *const windows_sys::Win32::System::DataExchange::COPYDATASTRUCT);
-    if msg.dwData != 0x5246434c
-        || msg.lpData.is_null()
-        || msg.cbData % 2 != 0
-        || !(4..=65536).contains(&msg.cbData)
-    {
-        return 0;
-    }
-    let v = std::slice::from_raw_parts(msg.lpData.cast::<u16>(), msg.cbData as usize / 2);
-    if v.last() != Some(&0) || v[..v.len() - 1].contains(&0) {
-        return 0;
-    }
-    let Ok(name) = String::from_utf16(&v[..v.len() - 1]) else {
-        return 0;
-    };
-    let path = PathBuf::from(name);
-    if !path.is_absolute() {
-        return 0;
-    }
-    REQUESTS.with(|q| q.borrow_mut().push(path));
-    PostThreadMessageW(GetCurrentThreadId(), REQUEST, 0, 0);
-    1
-}
-pub const REQUEST: u32 = WM_APP + 145;
-thread_local! {pub static REQUESTS:RefCell<Vec<PathBuf>>=const{RefCell::new(Vec::new())};}

@@ -81,3 +81,16 @@ mod tests {
         );
     }
 }
+
+#[test]
+fn distribution_hold() {
+    let feed = include_bytes!("../latest.json");
+    let doc: serde_json::Value = serde_json::from_slice(feed).unwrap();
+    assert_eq!(doc["paused"], true);
+    assert!(Release::parse(feed).is_err());
+    assert!(include_str!("../setup.nsi").starts_with("!error "));
+    let win = include_str!("win.rs");
+    assert!(!win.contains("WM_COPYDATA"));
+    assert!(!win.contains("updates::on_exit"));
+    assert!(!include_str!("win/updates.rs").contains("Command::new"));
+}

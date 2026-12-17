@@ -407,7 +407,7 @@ pub unsafe fn command(h: HWND, id: i32, file: Option<PathBuf>) {
         }
     } else {
         m.add(107, "Search fences…", false);
-        m.add(150, "Create ChainLink  ›", false);
+        m.add(114, "Create folder ChainLink…", false);
         m.add(151, "Desktop behavior  ›", false);
         m.divider();
         m.add(152, "Appearance  ›", false);
@@ -417,16 +417,12 @@ pub unsafe fn command(h: HWND, id: i32, file: Option<PathBuf>) {
         m.add(111, "Load profile…", false);
         m.add(112, "Restore backup…", false);
         m.divider();
-        m.add(109, "Check for updates…", false);
+        m.add(109, "Security notice…", false);
     }
     let k = match popup(h, m) {
-        id @ 150..=152 => {
+        id @ 151..=152 => {
             let mut sub = Menu::default();
             match id {
-                150 => {
-                    sub.add(113, "From file…", false);
-                    sub.add(114, "From folder…", false);
-                }
                 151 => {
                     sub.add(105, "Desktop Peek", PEEK.with(Cell::get));
                     sub.add(106, "Draw fences on desktop", DRAW.with(Cell::get));
@@ -451,20 +447,12 @@ pub unsafe fn command(h: HWND, id: i32, file: Option<PathBuf>) {
             s.p.hidden.clear();
             s.refresh()
         }),
-        113 => {
-            if let Some(path) = rusty::pick(h, "Create ChainLink", "*.*") {
-                desk_items::chain(path)
-            }
-        }
         114 => {
             if let Some(path) = choose(h) {
                 desk_items::chain(path)
             }
         }
-        109 => {
-            updates::start("check");
-            preferences::show_page(h, 11)
-        }
+        109 => preferences::show_page(h, 11),
         108 => theme_all(&p),
         107 => search(h),
         103 => state(h, |s| s.p.extra.acrylic = !e.acrylic),
@@ -952,13 +940,6 @@ pub unsafe fn init() {
     RegisterHotKey(nil(), 62, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'P' as u32);
 }
 pub unsafe fn global(m: &MSG) -> bool {
-    if m.hwnd.is_null() && m.message == desk_items::REQUEST {
-        let path = desk_items::REQUESTS.with(|q| q.borrow_mut().pop());
-        if let Some(path) = path {
-            desk_items::chain(path)
-        }
-        return true;
-    }
     if m.hwnd.is_null() && m.message == WM_TIMER && m.wParam == TIMER.with(Cell::get) {
         poll();
         return true;

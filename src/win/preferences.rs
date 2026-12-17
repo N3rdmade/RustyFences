@@ -404,38 +404,25 @@ impl Ui {
                     true,
                     false,
                 );
-                let status = updates::status();
-                label(dc, &status, rect(238, 133, 791, 166), BLUE, false, false);
-                self.chip(
+                label(
                     dc,
-                    rect(238, 180, 468, 218),
-                    700,
-                    if updates::ready() {
-                        "Restart & install"
-                    } else {
-                        "Check for updates"
-                    },
-                    true,
-                );
-                self.chip(
-                    dc,
-                    rect(478, 180, 781, 218),
-                    701,
-                    "Release notes on GitHub",
+                    "Distribution paused pending security review.",
+                    rect(238, 133, 791, 166),
+                    BLUE,
+                    false,
                     false,
                 );
-                self.row(
+                self.chip(
                     dc,
-                    265,
-                    "Automatic updates",
-                    702,
-                    &["Off", "On"],
-                    updates::enabled() as usize,
+                    rect(238, 180, 550, 218),
+                    701,
+                    "Security notice on GitHub",
+                    true,
                 );
                 label(
                     dc,
-                    &updates::notes(),
-                    rect(230, 310, 792, 348),
+                    "Automatic downloads and installation are disabled.",
+                    rect(230, 260, 792, 302),
                     DIM,
                     false,
                     false,
@@ -1366,20 +1353,11 @@ unsafe fn change(win: HWND, h: HWND, id: i32, x: i32) {
         InvalidateRect(win, null(), 0);
         return;
     }
-    if (700..=704).contains(&id) {
-        match id {
-            700 => {
-                if updates::ready() {
-                    updates::restart()
-                } else {
-                    updates::start("check")
-                }
-            }
-            701 => updates::website(win),
-            702 | 703 => updates::toggle(),
-            _ => {
-                rusty::configure(win);
-            }
+    if id == 701 || id == 704 {
+        if id == 701 {
+            updates::website(win)
+        } else {
+            rusty::configure(win);
         }
         InvalidateRect(win, null(), 0);
         return;
@@ -1769,10 +1747,6 @@ unsafe extern "system" fn dialog(win: HWND, msg: u32, w: usize, l: isize) -> isi
             if done {
                 KillTimer(win, 7);
             }
-        }
-        WM_TIMER if w == 9 && UI.with(|u| u.borrow().page == 11) => {
-            updates::poll();
-            InvalidateRect(win, null(), 0);
         }
         WM_TIMER if w == 9 => {
             let pending = UI.with(|u| u.borrow().fonts.pending());

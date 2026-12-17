@@ -16,3 +16,9 @@ The archived 0.41.0 build has these SHA-256 values for incident comparison only.
 - Installer `2520da4548f704a944d449fba26e7a7461485196ebc1cb7c6cfaf29606c9285e`
 
 Matching a checksum identifies a build. It does not establish safety. No Microsoft review outcome has been received.
+
+## Source review
+
+The source on main now ignores desktop ChainLink requests, removes the updater's download and install paths, and blocks installer packaging during review. These changes do not modify installed copies. The archived executable is unsigned. The 36 downloaded registry packages matched the checksums in Cargo.lock. This check cannot establish which inputs produced the quarantined executable or explain the detection.
+
+Before resuming distribution, correlate the detected file with the archived build, seek Microsoft analysis, review the build environment and test on an isolated Windows system. We recommend signing the application and installer.
