@@ -1,5 +1,9 @@
 # Release notes
 
+## 0.41.5
+
+- Fixed the thin square outline that appeared around some game icons such as Ascension. The outline is now removed even when it is smaller than the icon image Windows returns, so the artwork fills the icon like the others.
+
 ## 0.41.4
 
 - Daisy Chain rings can now be placed by hand. In a ChainLink's right-click menu, turn on Place rings by hand (it appears when Rings is 2 or 3). While you drag an icon, grey circles show every free place on the inner rings, and the outer ring lights up as a drop zone. Drop an icon on a free circle to move it to that ring. Drop it on another icon to swap them. Icons stay on the ring you put them on, even when the outer ring has room.

@@ -318,14 +318,29 @@ fn without_thin_lines(
             }
         }
     }
-    (x1 > x0 && y1 > y0).then(|| {
-        (
-            x0.saturating_sub(r_).max(l),
-            y0.saturating_sub(r_).max(t),
-            (x1 + r_).min(r),
-            (y1 + r_).min(b),
-        )
-    })
+    if x1 <= x0 || y1 <= y0 {
+        return None;
+    }
+    let (a, c, d, e) = (
+        x0.saturating_sub(r_).max(l),
+        y0.saturating_sub(r_).max(t),
+        (x1 + r_).min(r),
+        (y1 + r_).min(b),
+    );
+    // Only an outline surrounds the artwork on every side, within a thin band of the edge.
+    let gap = ((r - l).max(b - t) / 16).max(2);
+    if a - l < gap || c - t < gap || r - d < gap || b - e < gap {
+        return None;
+    }
+    let band = (w / 32).max(3);
+    let stray = (t..b)
+        .flat_map(|y| (l..r).map(move |x| (x, y)))
+        .filter(|&(x, y)| on(x, y) && !(a..d).contains(&x) | !(c..e).contains(&y))
+        .filter(|&(x, y)| {
+            x >= l + band && x + band < r && y >= t + band && y + band < b
+        })
+        .count();
+    (stray * 50 <= (r - l + b - t) * band).then_some((a, c, d, e))
 }
 pub fn icon_frame(data: Vec<u32>, w: usize) -> Option<IconFrame> {
     if w == 0 || data.len() != w.checked_mul(w)? {
@@ -352,23 +367,15 @@ pub fn icon_frame(data: Vec<u32>, w: usize) -> Option<IconFrame> {
     if detail < 3 {
         return None;
     }
-    // A hairline frame spanning the whole bitmap is not the artwork. Measure inside it.
-    if detail * 4 >= w * 3 {
-        if let Some((a, c, d, e)) = inside_frame(&data, w, threshold, (l, t, r, b)) {
-            if (d - a).max(e - c) * 4 < w * 3 {
-                (l, t, r, b) = (a, c, d, e);
-                detail = (r - l).max(b - t);
-            }
-        }
-    }
-    // Dashed, rounded or soft outlines fail the check above. Thin lines cannot survive
-    // erosion, so measure what is left of the artwork once they are gone.
-    if detail * 4 >= w * 3 {
-        if let Some((a, c, d, e)) = without_thin_lines(&data, w, threshold, (l, t, r, b)) {
-            if (d - a).max(e - c) * 4 < w * 3 {
-                (l, t, r, b) = (a, c, d, e);
-                detail = (r - l).max(b - t);
-            }
+    // An outline around the artwork is not the artwork, wherever it sits in the bitmap.
+    // Artwork that merely has a border and fills it stays whole.
+    let outline = inside_frame(&data, w, threshold, (l, t, r, b))
+        .or_else(|| without_thin_lines(&data, w, threshold, (l, t, r, b)));
+    if let Some((a, c, d, e)) = outline {
+        let inner = (d - a).max(e - c);
+        if inner * 20 < detail * 17 {
+            (l, t, r, b) = (a, c, d, e);
+            detail = inner;
         }
     }
     if detail * 4 >= w * 3 {
@@ -468,6 +475,52 @@ mod icon_tests {
             assert!(f.padded, "w={w}");
             assert!(f.detail >= 2 * o && f.detail <= 2 * o + 2 * (w / 64).max(1));
         }
+    }
+    #[test]
+    fn frame_smaller_than_the_bitmap() {
+        // A thin square drawn inside a larger transparent canvas, with a small orb in it.
+        for w in [64usize, 256] {
+            let mut data = vec![0u32; w * w];
+            let (lo, hi) = (w * 18 / 100, w * 82 / 100);
+            let t = w / 128 + 1;
+            for y in lo..hi {
+                for x in lo..hi {
+                    if x < lo + t || y < lo + t || x >= hi - t || y >= hi - t {
+                        data[y * w + x] = 0xa0707070;
+                    }
+                }
+            }
+            let o = (hi - lo) * 35 / 100;
+            for y in w / 2 - o..w / 2 + o {
+                for x in w / 2 - o..w / 2 + o {
+                    if (x as i32 - w as i32 / 2).pow(2) + (y as i32 - w as i32 / 2).pow(2) < (o * o) as i32 {
+                        data[y * w + x] = 0xffe08020;
+                    }
+                }
+            }
+            let f = icon_frame(data, w).unwrap();
+            assert!(f.padded, "w={w}");
+            assert!(f.detail <= 2 * o + 1 && f.detail + 2 >= 2 * o, "w={w} detail={}", f.detail);
+            assert!(f.side <= f.detail + 2 * f.detail.div_ceil(24));
+        }
+    }
+    #[test]
+    fn rays_on_every_side_are_kept() {
+        let w = 64;
+        let mut data = vec![0u32; w * w];
+        for y in 24..40 {
+            for x in 24..40 {
+                data[y * w + x] = 0xffe0c020;
+            }
+        }
+        for i in 4..60 {
+            for k in 31..33 {
+                data[i * w + k] = 0xffe0c020;
+                data[k * w + i] = 0xffe0c020;
+            }
+        }
+        let f = icon_frame(data.clone(), w).unwrap();
+        assert_eq!(f.detail, 56);
     }
     #[test]
     fn bordered_artwork_stays_intact() {
