@@ -785,7 +785,7 @@ unsafe fn selected(win: HWND) -> bool {
         || n > 0
 }
 type Stamp = (Option<std::time::SystemTime>, Option<std::time::SystemTime>);
-unsafe fn desktop_stamp() -> Stamp {
+pub fn layout_file() -> PathBuf {
     let dir = std::env::var_os("RUSTYFILES_CONFIG_DIR")
         .filter(|d| !d.is_empty())
         .map(PathBuf::from)
@@ -797,15 +797,19 @@ unsafe fn desktop_stamp() -> Stamp {
                 .unwrap()
                 .join("rustyfiles")
         });
+    dir.join("desktop-layout.json")
+}
+unsafe fn desktop_stamp() -> Stamp {
     let modified = |path: PathBuf| fs::metadata(path).ok()?.modified().ok();
     (
-        modified(dir.join("desktop-layout.json")),
+        modified(layout_file()),
         desk_items::folder().and_then(modified),
     )
 }
 unsafe fn poll() {
     let down = GetAsyncKeyState(VK_LBUTTON as i32) < 0;
     let (was, t, x, y) = LAST.with(Cell::get);
+    drops::poll(down);
     // RustyFiles writes icon positions 500 ms after a drop. Wait off the UI thread's
     // critical path, and discard a pending rectangle if an icon moved or input resumed.
     if let Some((due, bounds)) = PENDING.with(Cell::get) {
@@ -865,6 +869,14 @@ unsafe fn poll() {
     }
     let now = GetTickCount64();
     let blank = !win.is_null() && !skip && blank_origin(win);
+    if !blank {
+        drops::begin(
+            pt,
+            !skip
+                && !win.is_null()
+                && !GetPropW(win, wide("rustyfiles.DesktopCover").as_ptr()).is_null(),
+        );
+    }
     if blank
         && PEEK.with(Cell::get)
         && t > 0
@@ -892,9 +904,7 @@ unsafe fn peek_timer() {
         }
         ORIGIN.with(|o| o.set(None));
         LAST.with(|o| o.set((false, 0, 0, 0)));
-        if PEEK.with(Cell::get) || DRAW.with(Cell::get) {
-            v.set(SetTimer(nil(), 0, 16, None))
-        }
+        v.set(SetTimer(nil(), 0, 16, None))
     });
 }
 pub unsafe fn reveal() {

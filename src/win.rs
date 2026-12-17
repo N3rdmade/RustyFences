@@ -782,7 +782,9 @@ unsafe fn paint(h: HWND) {
                     }
                     // A layered window passes fully transparent pixels to the desktop.
                     // Keep the insertion gap hittable while the preview moves icons away.
-                    if p.extra.kind == 0 && s.press.as_ref().is_some_and(|d| d.moving) {
+                    if p.extra.kind == 0
+                        && (drops::active() || s.press.as_ref().is_some_and(|d| d.moving))
+                    {
                         for pixel in &mut pixels[(HEADER * w) as usize..] {
                             if *pixel == 0 {
                                 *pixel = 0x01000000;
@@ -1133,6 +1135,7 @@ unsafe fn menu_for(h: HWND, index: i32, file: Option<PathBuf>) {
     };
     match id {
         8001 | 8002 => preferences::show_page(h, if id == 8001 { 7 } else { 1 }),
+        84 => drops::pick(h),
         8003 => state(h, |s| s.p.extra.locked = !p.extra.locked),
         80..=83 => {
             let mut r = zeroed();

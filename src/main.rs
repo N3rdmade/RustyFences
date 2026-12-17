@@ -12,6 +12,7 @@ mod motion;
 mod raster;
 mod release;
 mod settings_nav;
+mod shortcuts;
 mod style;
 #[cfg(windows)]
 use motion::*;

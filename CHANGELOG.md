@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.36.0
+
+- Load local ICO artwork from Internet shortcuts at native resolution.
+- Accept external drops over transparent panels and detect single RustyFiles shortcut moves.
+- Pin desktop shortcut lists both personal and shared shortcuts. Shared originals stay visible.
+
 ## 0.35.0
 
 - Accept native shell file drops on fences and ChainLinks. Dragging an existing shortcut back in moves it to the drop position.

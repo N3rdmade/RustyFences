@@ -117,17 +117,19 @@ impl Icon {
     pub unsafe fn load(path: &Path, size: i32) -> Self {
         let folder = path.is_dir();
         let p = wide(path);
-        let art = shell_bitmap(p.as_ptr(), size).unwrap_or_else(|| {
-            let mut info: SHFILEINFOW = zeroed();
-            SHGetFileInfoW(
-                p.as_ptr(),
-                0,
-                &mut info,
-                size_of::<SHFILEINFOW>() as u32,
-                SHGFI_ICON | SHGFI_LARGEICON,
-            );
-            Art::Legacy(info.hIcon)
-        });
+        let art = local_icon(path, size)
+            .or_else(|| shell_bitmap(p.as_ptr(), size))
+            .unwrap_or_else(|| {
+                let mut info: SHFILEINFOW = zeroed();
+                SHGetFileInfoW(
+                    p.as_ptr(),
+                    0,
+                    &mut info,
+                    size_of::<SHFILEINFOW>() as u32,
+                    SHGFI_ICON | SHGFI_LARGEICON,
+                );
+                Art::Legacy(info.hIcon)
+            });
         Self {
             folder,
             art,
@@ -201,4 +203,59 @@ impl Icon {
             GdiFlush();
         }
     }
+}
+
+// Use the local artwork specified by InternetShortcut, keeping the URL as the launch path.
+unsafe fn local_icon(path: &Path, size: i32) -> Option<Art> {
+    use std::io::Read;
+    let ico = if items::suffix(path, "url") {
+        let mut bytes = vec![];
+        fs::File::open(path)
+            .ok()?
+            .take(65536)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        PathBuf::from(shortcuts::icon_path(&bytes)?)
+    } else if items::suffix(path, "ico") {
+        path.to_owned()
+    } else {
+        return None;
+    };
+    let mut header = vec![];
+    fs::File::open(&ico)
+        .ok()?
+        .take(4096)
+        .read_to_end(&mut header)
+        .ok()?;
+    let native = shortcuts::ico_size(&header)?;
+    let icon = LoadImageW(
+        nil(),
+        wide(&ico).as_ptr(),
+        IMAGE_ICON,
+        native,
+        native,
+        LR_LOADFROMFILE,
+    );
+    if icon.is_null() {
+        return None;
+    }
+    let mut info: ICONINFO = zeroed();
+    if GetIconInfo(icon, &mut info) != 0 {
+        let frame = if info.hbmColor.is_null() {
+            None
+        } else {
+            read_pixels(info.hbmColor)
+        };
+        for bmp in [info.hbmMask, info.hbmColor] {
+            if !bmp.is_null() {
+                DeleteObject(bmp);
+            }
+        }
+        if let Some(f) = frame {
+            DestroyIcon(icon);
+            let n = if size == 0 { f.side } else { size as usize };
+            return Some(Art::Pixels(raster::resize(f.pixels, f.side, f.side, n)));
+        }
+    }
+    Some(Art::Legacy(icon))
 }

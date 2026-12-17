@@ -46,6 +46,7 @@ pub unsafe fn apply_drop(h: HWND, mut pt: POINT, files: Vec<PathBuf>, route: Opt
     if files.is_empty() || !enabled(h) {
         return;
     }
+    received();
     let slot = route.and_then(|r| r.slot(pt.x, pt.y));
     ScreenToClient(h, &mut pt);
     let (x, y) = stack::coords(h, pt.x, pt.y);
@@ -231,4 +232,211 @@ pub unsafe fn register(h: HWND, owner: HWND) {
 pub unsafe fn revoke(h: HWND) {
     RevokeDragDrop(h);
     QUEUE.with(|q| q.borrow_mut().retain(|v| v.0 != h));
+}
+
+fn layout() -> Option<shortcuts::Positions> {
+    let path = tools::layout_file();
+    if fs::metadata(&path).ok()?.len() > 4 * 1024 * 1024 {
+        return None;
+    }
+    shortcuts::positions(&fs::read(path).ok()?)
+}
+unsafe fn desktop_files() -> Vec<(String, PathBuf)> {
+    let mut public = [0u16; 260];
+    let shared = if SHGetFolderPathW(
+        nil(),
+        CSIDL_COMMON_DESKTOPDIRECTORY as i32,
+        nil(),
+        0,
+        public.as_mut_ptr(),
+    ) == 0
+    {
+        Some(PathBuf::from(String::from_utf16_lossy(
+            &public[..public.iter().position(|v| *v == 0).unwrap_or(260)],
+        )))
+    } else {
+        None
+    };
+    let mut out = vec![];
+    for (prefix, dir) in [("u:", desk_items::folder()), ("p:", shared)] {
+        let Some(dir) = dir else { continue };
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        for item in entries.flatten() {
+            let p = item.path();
+            if ["lnk", "url", "ink"]
+                .iter()
+                .any(|ext| items::suffix(&p, ext))
+                && p.is_file()
+            {
+                out.push((
+                    format!(
+                        "{}{}",
+                        prefix,
+                        item.file_name().to_string_lossy().to_lowercase()
+                    ),
+                    p,
+                ));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+pub unsafe fn pick(h: HWND) {
+    let files: Vec<_> = desktop_files().into_iter().map(|v| v.1).collect();
+    if files.is_empty() {
+        alert(h, "No shortcuts found on the personal or shared desktop.");
+        return;
+    }
+    if let Some(k) = tools::input(h, "Pin desktop shortcut — Enter to pin", "", &files) {
+        let mut r = zeroed();
+        GetWindowRect(h, &mut r);
+        apply_drop(
+            h,
+            POINT {
+                x: r.left,
+                y: r.top,
+            },
+            vec![k.into()],
+            None,
+        );
+    }
+}
+struct Watch {
+    start: POINT,
+    layout: Option<shortcuts::Positions>,
+    shared: Option<String>,
+}
+thread_local! {
+ static WATCH:RefCell<Option<Watch>>=const{RefCell::new(None)};
+ static PENDING:RefCell<Option<(u64,HWND,POINT,shortcuts::Positions,Option<String>)>>=const{RefCell::new(None)};
+ static ACTIVE:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};
+}
+pub fn active() -> bool {
+    ACTIVE.with(|a| a.get())
+}
+unsafe fn arm(on: bool) {
+    if ACTIVE.with(|a| a.replace(on)) == on {
+        return;
+    }
+    let handles = WINDOWS.with(|w| {
+        w.borrow()
+            .iter()
+            .filter(|(_, s)| s.p.extra.kind == 0 && !s.p.extra.locked)
+            .map(|e| e.0)
+            .collect::<Vec<_>>()
+    });
+    for h in handles {
+        InvalidateRect(h, null(), 0);
+    }
+}
+pub unsafe fn received() {
+    WATCH.with(|w| w.borrow_mut().take());
+    PENDING.with(|w| w.borrow_mut().take());
+    arm(false)
+}
+pub unsafe fn begin(pt: POINT, desktop_icon: bool) {
+    received();
+    let shared = if desktop_icon {
+        let mut mi: MONITORINFO = zeroed();
+        mi.cbSize = size_of::<MONITORINFO>() as u32;
+        if GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), &mut mi) != 0 {
+            let a = mi.rcMonitor;
+            let w = mi.rcWork;
+            let file = tools::layout_file();
+            fs::metadata(&file)
+                .ok()
+                .filter(|m| m.len() < 4 * 1024 * 1024)
+                .and_then(|_| fs::read(file).ok())
+                .and_then(|bytes| {
+                    shortcuts::shared_at(
+                        &bytes,
+                        (a.right - a.left, a.bottom - a.top),
+                        w.right - w.left,
+                        pt.x - w.left,
+                        pt.y - w.top,
+                    )
+                })
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    WATCH.with(|w| {
+        *w.borrow_mut() = Some(Watch {
+            shared,
+            start: pt,
+            layout: if desktop_icon { layout() } else { None },
+        })
+    });
+}
+pub unsafe fn poll(down: bool) {
+    if GetAsyncKeyState(VK_ESCAPE as i32) < 0 {
+        received();
+        return;
+    }
+    if down {
+        if !active()
+            && WATCH.with(|w| {
+                w.borrow().as_ref().is_some_and(|v| {
+                    let mut pt = zeroed();
+                    GetCursorPos(&mut pt) != 0
+                        && ((pt.x - v.start.x).abs() >= 5 || (pt.y - v.start.y).abs() >= 5)
+                })
+            })
+        {
+            arm(true)
+        }
+        return;
+    }
+    if let Some(watch) = WATCH.with(|w| w.borrow_mut().take()) {
+        arm(false);
+        let Some(old) = watch.layout else { return };
+        let mut pt = zeroed();
+        GetCursorPos(&mut pt);
+        if (pt.x - watch.start.x).abs() < 5 && (pt.y - watch.start.y).abs() < 5 {
+            return;
+        }
+        let h = WindowFromPoint(pt);
+        if enabled(h) {
+            PENDING.with(|w| {
+                *w.borrow_mut() = Some((GetTickCount64() + 800, h, pt, old, watch.shared))
+            });
+        }
+    }
+    let now = GetTickCount64();
+    let wait = PENDING.with(|w| {
+        let mut w = w.borrow_mut();
+        if w.as_ref().is_some_and(|v| now >= v.0) {
+            w.take()
+        } else {
+            None
+        }
+    });
+    if let Some((_, h, pt, old, shared)) = wait {
+        if !enabled(h) {
+            return;
+        }
+        let Some(new) = layout() else { return };
+        let moved = shortcuts::moved(&old, &new);
+        if let Some(id) = moved.or_else(|| if old == new { shared.as_deref() } else { None }) {
+            if let Some((_, path)) = desktop_files().into_iter().find(|(key, _)| key == id) {
+                if moved.is_none()
+                    && !tools::confirm(
+                        h,
+                        &format!(
+                            "Pin {} from the shared desktop?",
+                            path.file_name().unwrap_or_default().to_string_lossy()
+                        ),
+                    )
+                {
+                    return;
+                }
+                apply_drop(h, pt, vec![path], None);
+            }
+        }
+    }
 }

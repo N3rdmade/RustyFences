@@ -1,1 +1,1 @@
-{"version": "0.35.0", "bytes": 4605811, "sha256": "09d7feb32574280e08093ba160bc136aaed4e03f4d303549aab1943ad3b6d21d", "notes": "Improved shortcut drops and reordering across fences and ChainLinks, including transparent layouts."}
+{"version": "0.36.0", "bytes": 4623393, "sha256": "0020ee470feecef04c67ce019eb9ae814d58151a3d0f287591d52723770d6c7f", "notes": "Direct Steam shortcut artwork, improved transparent fence drops and a desktop shortcut picker for shared links."}

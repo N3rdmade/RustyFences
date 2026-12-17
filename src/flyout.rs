@@ -188,6 +188,9 @@ pub fn panel_menu(p: &crate::Panel, undo: bool, removable: bool) -> Menu {
         m.add(78, "Tabs  ›", false);
     }
     if p.extra.kind == 0 {
+        if !p.extra.locked {
+            m.add(84, "Pin desktop shortcut…", false);
+        }
         m.add(24, "Folders and filters  ›", false);
     }
     if p.folder.is_some() {
