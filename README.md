@@ -2,15 +2,9 @@
 
 Organize a Windows desktop with panels that roll away, live folders and animated shortcut launchers.
 
-[**Download RustyFences 0.41.0 for Windows x64**](https://raw.githubusercontent.com/N3rdmade/RustyFences/main/downloads/RustyFences-0.41.0-Setup.exe) · [Release notes](CHANGELOG.md) · [SHA-256](SHA256SUMS.txt)
+**Testing and downloads paused following a Microsoft Defender quarantine report.** Please do not install, run or share this software while the report is under investigation. [Read the security notice](SECURITY.md).
 
-## Get started
-
-1. Exit any older version from its right-click menu. Run the unsigned installer for your Windows account. You can choose to start with Windows.
-2. Open RustyFences from Start. Drag a rectangle on the desktop to choose a panel type, or right-click the desktop and select **Create RustyFence**.
-3. Drop shortcuts onto a fence. Drag its title to dock it, hover to expand it and right-click to customize it.
-
-For folder browsing and file selection, install RustyFiles with the 1.2.2 picker protocol. If detection fails, choose its executable under **Settings → About & updates**.
+The following reference describes prior versions.
 
 ## Right-click controls
 
@@ -45,26 +39,4 @@ Right-click a system monitor and choose **Monitor → Compact gauges** or **Dash
 
 ## Updates
 
-Starting with 0.30, the app checks this repository on launch and daily. It downloads newer installers over HTTPS and checks their size and SHA-256 before offering to restart. Choose **No** to install when you exit. Your layout and startup preference carry over.
-
-Use **Settings → About & updates** for manual checks or to turn automatic updates off. No GitHub account or command-line tools are required. Version 0.29 can update automatically. Install 0.41 manually if you use an earlier version.
-
-Thanks to Pooterman for the original console badges. Games and emulators are supplied separately.
-## RustyFiles
-
-Folder navigation and file selection use RustyFiles directly. If needed, set the full path to rustyfiles.exe in About & updates. The picker uses the RustyFiles 1.2.2 named-pipe protocol. There is no fallback to Explorer.
-
-## Build
-
-Use Rust stable on Windows x64 and NSIS 3. Run these commands from the repository root in PowerShell with makensis on PATH.
-
-```powershell
-cargo test --locked
-cargo build --locked --release
-Copy-Item target/release/RustyFences.exe .
-makensis setup.nsi
-```
-
-For a new version update Cargo.toml, Cargo.lock, the displayed version, setup.nsi and the documentation. Publish downloads/RustyFences-VERSION-Setup.exe, downloads/RustyFences-Setup.exe and latest.json together in one commit. Use Get-FileHash with SHA256 on the installer. The updater checks the version against the compiled Cargo version and validates the downloaded file against the manifest. Keep write access restricted.
-
-See [usage notes](README.txt) for controls and [test checklist](CHECKLIST.md) for desktop checks.
+Distribution is suspended. Older clients may report an update error. Do not reinstall from a previous commit.
