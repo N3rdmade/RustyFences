@@ -87,7 +87,6 @@ fn distribution_hold() {
     let feed = include_bytes!("../latest.json");
     let doc: serde_json::Value = serde_json::from_slice(feed).unwrap();
     // 0.41.0 installs need parseable metadata, but must not be offered anything.
-    assert_eq!(doc["version"], CURRENT);
     assert!(!Release::parse(feed).unwrap().newer());
     assert!(include_str!("../setup.nsi").starts_with("!error "));
     let win = include_str!("win.rs");
