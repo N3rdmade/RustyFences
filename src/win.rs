@@ -1176,14 +1176,10 @@ unsafe fn menu_for(h: HWND, index: i32, file: Option<PathBuf>) {
         63 => state(h, |s| s.p.extra.daisy = !p.extra.daisy),
         88 => {
             // Start from the arrangement on screen so nothing moves.
-            let split = launcher::current_split(h);
-            state(h, |s| {
-                s.p.extra.ring_manual = !p.extra.ring_manual;
-                if s.p.extra.ring_manual {
-                    s.p.extra.ring_split = split;
-                    s.p.extra.ring_radius = 0
-                }
-            })
+            if !p.extra.ring_manual {
+                launcher::adopt_layout(h);
+            }
+            state(h, |s| s.p.extra.ring_manual = !p.extra.ring_manual)
         }
         64 => state(h, |s| {
             s.p.extra.clear_body = !p.extra.clear_body;

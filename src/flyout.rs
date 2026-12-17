@@ -191,9 +191,14 @@ pub fn panel_menu(p: &crate::Panel, undo: bool, removable: bool) -> Menu {
     m.add(8001, "Edge offset", false);
     if p.extra.chain {
         m.add(8006, "Icon size", false);
-        m.add(8004, "Icon spacing", false);
+        // Arranged by hand, spacing and distance are set on the rings (hold Alt), not here.
+        if !(p.extra.daisy && !p.extra.chain_bar && p.extra.ring_manual) {
+            m.add(8004, "Icon spacing", false);
+        }
         m.add(8008, "Icon padding", false);
-        m.add(8005, "Distance from folder", false);
+        if !(p.extra.daisy && !p.extra.chain_bar && p.extra.ring_manual) {
+            m.add(8005, "Distance from folder", false);
+        }
         if p.extra.daisy && !p.extra.chain_bar {
             m.add(8011, "Rings", false);
         }
@@ -207,8 +212,8 @@ pub fn panel_menu(p: &crate::Panel, undo: bool, removable: bool) -> Menu {
     m.divider();
     if p.extra.chain {
         m.add(63, "Daisy Chain", p.extra.daisy);
-        if p.extra.daisy && !p.extra.chain_bar && p.extra.radial_rings > 1 {
-            m.add(88, "Edit rings by hand", p.extra.ring_manual);
+        if p.extra.daisy && !p.extra.chain_bar {
+            m.add(88, "Arrange by hand", p.extra.ring_manual);
         }
         m.add(66, "Launcher  ›", false);
         m.add(65, "Icon names  ›", p.extra.chain_names);
@@ -350,4 +355,22 @@ fn quick_controls() {
         }
     }
     assert_eq!(options(&p, 75).rows.iter().filter(|e| e.checked).count(), 1);
+}
+#[test]
+fn arranging_by_hand_hides_the_automatic_sliders() {
+    let mut p = crate::Panel::default();
+    p.extra.chain = true;
+    p.extra.daisy = true;
+    for manual in [false, true] {
+        p.extra.ring_manual = manual;
+        let menu = panel_menu(&p, false, false);
+        let has = |id: i32| menu.rows.iter().any(|r| r.id == id);
+        // The switch is always there, and the sliders that the automatic layout uses are not.
+        assert!(has(88));
+        assert_eq!(has(8004), !manual);
+        assert_eq!(has(8005), !manual);
+        assert!(has(8006) && has(8011));
+    }
+    p.extra.chain_bar = true;
+    assert!(!panel_menu(&p, false, false).rows.iter().any(|r| r.id == 88));
 }

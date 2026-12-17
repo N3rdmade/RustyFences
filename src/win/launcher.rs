@@ -101,23 +101,74 @@ unsafe extern "system" fn strip_proc(h: HWND, msg: u32, w: usize, l: isize) -> i
         _ => DefWindowProcW(h, msg, w, l),
     }
 }
-/// How many icons Daisy Chain currently puts on its second and third rings.
-pub unsafe fn current_split(h: HWND) -> [u16; 2] {
+use crate::rings as hand;
+/// The layout geometry for icons arranged by hand around the launcher at `r`.
+unsafe fn geometry(
+    r: &RECT,
+    names: bool,
+    rings: usize,
+    radius: i32,
+    gap: i32,
+    size: i32,
+) -> hand::Geometry {
+    hand::Geometry {
+        center: ((r.left + r.right) / 2, (r.top + r.bottom) / 2),
+        hub: bx(*r),
+        area: work(r),
+        names,
+        size,
+        gap,
+        radius,
+        rings,
+    }
+}
+/// What is set for hand arrangement: outer radius, gap between icons and icon size.
+fn hand_settings(s: &State) -> (i32, i32, i32) {
+    let radius = match s.p.extra.ring_radius {
+        0 => hand::DEFAULT_RADIUS,
+        v => v as i32,
+    };
+    let gap = (s.p.extra.ring_gap as i32).max(hand::MIN_GAP);
+    (radius, gap, chain::radial_size(&s.p))
+}
+/// Turning on hand arrangement: take over the positions the automatic layout shows now, so
+/// nothing moves when the switch is made.
+pub unsafe fn adopt_layout(h: HWND) {
     let mut r = zeroed();
     GetWindowRect(h, &mut r);
     state(h, |s| {
-        let (names, rings) = (s.p.extra.chain_names, chain::rings(&s.p));
-        chain::Route::layered(
+        let (names, rings, size) = (s.p.extra.chain_names, chain::rings(&s.p), chain::radial_size(&s.p));
+        let (gap, distance) = (s.p.extra.radial_gap, s.p.extra.radial_distance);
+        let files = s.files.clone();
+        let Some(q) = chain::Route::layered(
             work(&r),
             bx(r),
-            s.files.len() as i32,
+            files.len() as i32,
             names,
-            s.p.extra.radial_gap,
-            s.p.extra.radial_distance,
-            chain::radial_size(&s.p),
+            gap,
+            distance,
+            size,
             rings,
-        )
-        .map_or([0, 0], |q| [q.inner[0].count as u16, q.inner[1].count as u16])
+        ) else {
+            return;
+        };
+        let points: Vec<_> = (0..q.count).map(|i| q.point(i as f32)).collect();
+        let first = q.first();
+        let ring_of: Vec<u8> = (0..q.count)
+            .map(|i| {
+                if i < first {
+                    0
+                } else if i < first + q.inner[0].count {
+                    1
+                } else {
+                    2
+                }
+            })
+            .collect();
+        let pitch = chain::auto_pitch(names, size, gap, distance);
+        s.p.extra.ring_radius = q.radius.round() as u16;
+        s.p.extra.ring_gap = (pitch.round() as i32 - size).max(hand::MIN_GAP) as u16;
+        s.p.extra.ring_seats = hand::adopt(q.center, &files, &points, &ring_of);
     })
 }
 pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
@@ -188,40 +239,54 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
     // The icon size can change while the chain is open (its grip), so keep it in cells.
     let requested = std::cell::Cell::new(requested);
     let base = std::cell::Cell::new(base);
-    // Rebuilt when icons move between rings.
-    let make_ring = |h: HWND, total: i32| {
+    // Rebuilt when icons move, or when the size or spacing is dragged.
+    let seats_changed = std::cell::Cell::new(false);
+    let make_ring = |h: HWND, files: &[PathBuf], lifted: Option<usize>| {
         if !daisy {
             return None;
         }
-        let (manual, split, g, d, want) = state(h, |s| {
+        let (manual, g, d, hands) = state(h, |s| {
             (
                 s.p.extra.ring_manual,
-                s.p.extra.ring_split,
                 s.p.extra.radial_gap,
                 s.p.extra.radial_distance,
-                s.p.extra.ring_radius,
+                hand_settings(s),
             )
         });
-        if manual && rings > 1 {
-            chain::Route::manual(
-                work(&r),
-                bx(r),
-                total,
-                names,
-                g,
-                d,
-                requested.get(),
-                rings,
-                split,
-                want,
-            )
-        } else {
-            chain::Route::layered(work(&r), bx(r), total, names, g, d, requested.get(), rings)
+        if manual {
+            // Arranged by hand: nothing is fitted. Only icons that have no place yet get one.
+            let mut geo = geometry(&r, names, rings as usize, hands.0, hands.1, hands.2);
+            let seats = state(h, |s| s.p.extra.ring_seats.clone());
+            // An icon was added and every place is taken: make the rings big enough for it.
+            if let Some(radius) = hand::room_for(&geo, files, &seats) {
+                geo.radius = radius;
+                seats_changed.set(true);
+                state(h, |s| s.p.extra.ring_radius = radius as u16);
+            }
+            let settled = hand::settle(&geo, files, &seats);
+            if settled != seats {
+                seats_changed.set(true);
+                state(h, |s| s.p.extra.ring_seats = settled.clone());
+            }
+            return Some(chain::Route::arranged(&geo, files, &settled, lifted));
         }
+        chain::Route::layered(
+            work(&r),
+            bx(r),
+            files.len() as i32,
+            names,
+            g,
+            d,
+            requested.get(),
+            rings,
+        )
     };
-    let ring = make_ring(h, files.len() as i32);
+    let ring = make_ring(h, &files, None);
+    if seats_changed.replace(false) {
+        save();
+    }
     // Rings that can be edited leave room for the largest icons.
-    let editable = daisy && state(h, |s| s.p.extra.ring_manual) && rings > 1;
+    let editable = daisy && state(h, |s| s.p.extra.ring_manual);
     let half = if editable { 128 } else { requested.get() } / 2 + 10;
     let margin = half + 7;
     let extra = if names { 22 } else { 0 };
@@ -261,7 +326,16 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
         let spots = (0..route.count)
             .map(|i| route.point(i as f32))
             .chain(route.ghosts().into_iter().map(|g| (g.0, g.1)))
-            .chain(route.manual.then(|| route.grips()).into_iter().flatten());
+            .chain(route.manual.then(|| route.grips()).into_iter().flatten())
+            .chain(route.manual.then(|| {
+                let r = route.radius as i32;
+                [(0, -r), (0, r), (-r, 0), (r, 0)].map(|d| {
+                    (
+                        (route.center.0 + d.0).clamp(a.0, a.2),
+                        (route.center.1 + d.1).clamp(a.1, a.3),
+                    )
+                })
+            }).into_iter().flatten());
         for (u, v) in spots {
             left = left.min(u);
             top = top.min(v);
@@ -389,10 +463,8 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                             s.busy = true;
                             s.files.clone()
                         });
-                        if ring.is_some() {
-                            // An icon may have joined another ring, which changes the layout.
-                            relayout!(make_ring(h, files.len() as i32));
-                        }
+                        // Rebuild the layout: the dragged icon has been put down.
+                        relayout!(make_ring(h, &files, None));
                         dragging = false;
                         pressed = -1;
                         hot = -1;
@@ -416,16 +488,32 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
         if let Some((kind, start, from)) = grip {
             if msg.hwnd == pop && matches!(msg.message, WM_MOUSEMOVE | WM_LBUTTONUP) {
                 let delta = (from_center(msg.pt) - from).round() as i32;
+                let (now_radius, now_gap, now_size, seats) = state(h, |s| {
+                    let (radius, gap, size) = hand_settings(s);
+                    (radius, gap, size, s.p.extra.ring_seats.clone())
+                });
+                // Each setting moves only while every icon still fits where it is.
+                let fits = |radius: i32, gap: i32, size: i32| {
+                    hand::fits(
+                        &geometry(&r, names, rings as usize, radius, gap, size),
+                        &files,
+                        &seats,
+                    )
+                };
+                let (mut radius, mut gap, mut size) = (now_radius, now_gap, now_size);
+                match kind {
+                    0 => radius = hand::toward(radius, (start + delta).clamp(24, 840), |v| fits(v, gap, size)),
+                    1 => gap = hand::toward(gap, (start + delta).clamp(hand::MIN_GAP, 160), |v| fits(radius, v, size)),
+                    _ => size = hand::toward(size, (start + delta / 2).clamp(32, 128), |v| fits(radius, gap, v)),
+                }
                 state(h, |s| {
-                    match kind {
-                        0 => s.p.extra.ring_radius = (start + delta).clamp(24, 840) as u16,
-                        1 => s.p.extra.radial_gap = (start + delta).clamp(-40, 100) as i16,
-                        _ => s.p.extra.radial_size = (start + delta / 2).clamp(32, 128) as u16,
-                    }
+                    s.p.extra.ring_radius = radius as u16;
+                    s.p.extra.ring_gap = gap as u16;
+                    s.p.extra.radial_size = size as u16;
                     requested.set(chain::radial_size(&s.p));
                     base.set(chain::artwork_size(&s.p));
                 });
-                relayout!(make_ring(h, files.len() as i32));
+                relayout!(make_ring(h, &files, None));
                 idle = false;
                 if msg.message == WM_LBUTTONUP {
                     grip = None;
@@ -505,11 +593,10 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                         (pt.x - spots[k].0).pow(2) + (pt.y - spots[k].1).pow(2) <= 16 * 16
                     });
                     if let Some(kind) = near {
-                        let start = match kind {
-                            0 => route.radius as i32,
-                            1 => state(h, |s| s.p.extra.radial_gap as i32),
-                            _ => state(h, |s| chain::radial_size(&s.p)),
-                        };
+                        let start = state(h, |s| {
+                            let (radius, gap, size) = hand_settings(s);
+                            [radius, gap, size][kind]
+                        });
                         SetCapture(pop);
                         if GetCapture() == pop {
                             grip = Some((kind, start, from_center(pt)));
@@ -541,6 +628,10 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                         break;
                     }
                     let icon = icons::Icon::load(&art, n);
+                    if route.manual {
+                        // Free the places around the icon being carried.
+                        relayout!(make_ring(h, &files, Some(index)));
+                    }
                     state(h, |s| {
                         s.strip = Some(chain::Route { offset, ..route });
                         s.icons.insert(path.clone(), icon);
@@ -685,50 +776,45 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                     if route.manual && editing {
                         let at = |p: (i32, i32)| (p.0 - left, p.1 - top);
                         let over = route.target(pt.x, pt.y);
-                        let hovered = match over {
-                            Some(chain::Target::Ring(k)) if k > 0 => route
-                                .ghosts()
-                                .into_iter()
-                                .filter(|g| g.2 == k)
-                                .min_by_key(|g| (pt.x - g.0).pow(2) + (pt.y - g.1).pow(2)),
-                            _ => None,
-                        };
-                        // Ring guides, so every ring can be seen while arranging.
-                        let mut rings_drawn = vec![(route.radius, 0)];
-                        rings_drawn.extend(
-                            route
-                                .inner
-                                .iter()
-                                .filter(|v| v.cap > 0)
-                                .map(|v| (v.radius, 1)),
-                        );
-                        for (k, (radius, _)) in rings_drawn.iter().enumerate() {
-                            let lit = dragging && over == Some(chain::Target::Ring(k));
+                        // Ring guides: every ring, outer one included.
+                        for k in 0..route.rings as usize {
+                            let lit = dragging
+                                && matches!(over, Some(chain::Target::Seat(r, _)) if r as usize == k);
                             shade(
                                 data,
                                 w,
                                 at(route.center),
-                                (*radius, 1.2),
+                                (route.radius - k as f32 * route.step, 1.2),
                                 if lit { 200 } else { 60 },
                                 0,
                             );
                         }
+                        let ghost = (base.get() as f32 + 4.).min(route.step - 2.) / 2.;
                         if dragging {
-                            // Show where the held icon can land.
-                            let size = (route.band * 2. - 6.).min(base.get() as f32 * route.scale + 4.) / 2.;
+                            // Every free place on every ring, the one under the icon lit.
+                            let target = over.and_then(|t| match t {
+                                chain::Target::Seat(r, a) => Some((r, a)),
+                                _ => None,
+                            });
+                            let near = target.and_then(|_| {
+                                route
+                                    .ghosts()
+                                    .into_iter()
+                                    .min_by_key(|g| (pt.x - g.0).pow(2) + (pt.y - g.1).pow(2))
+                            });
                             for g in route.ghosts() {
-                                let lit = hovered.is_some_and(|v| (v.0, v.1) == (g.0, g.1));
+                                let lit = near.is_some_and(|v| (v.0, v.1) == (g.0, g.1));
                                 shade(
                                     data,
                                     w,
                                     at((g.0, g.1)),
-                                    (size, 0.),
+                                    (ghost, 0.),
                                     if lit { 235 } else { 140 },
                                     if lit { 100 } else { 40 },
                                 );
                             }
                         } else if !state(h, |s| s.p.extra.locked) {
-                            // Grips: drag the first to resize the rings, the second to space them.
+                            // Grips: ring size, spacing and icon size.
                             let names = ["Ring size", "Spacing", "Icon size"];
                             for (k, spot) in route.grips().into_iter().enumerate() {
                                 let lit = grip.is_some_and(|v| v.0 == k)
@@ -757,18 +843,9 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                             }
                         }
                         // How full each ring is.
-                        let sizes = chain::ring_sizes(files.len(), state(h, |s| s.p.extra.ring_split));
-                        let rows: Vec<String> = std::iter::once(format!(
-                            "Ring 1 · {} of {}",
-                            sizes[0],
-                            sizes[0] as i32 + route.room
-                        ))
-                        .chain(route.inner.iter().enumerate().filter(|(_, v)| v.cap > 0).map(
-                            |(k, v)| format!("Ring {} · {} of {}", k + 2, v.count, v.cap),
-                        ))
-                        .collect();
-                        for (k, text) in rows.iter().enumerate() {
-                            tag(dc, data, w, 92, 8 + 22 * k as i32, text, &face, fg, 84);
+                        for (k, (on, all)) in route.ring_fill().into_iter().enumerate() {
+                            let text = format!("Ring {} · {} of {}", k + 1, on, all);
+                            tag(dc, data, w, 92, 8 + 22 * k as i32, &text, &face, fg, 84);
                         }
                     }
                     for i in (0..count)
@@ -801,7 +878,7 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                             )
                         };
                         let t = (now - since) as f32 / 1000.;
-                        let base = (base.get() as f32 * route.scale).round() as i32;
+                        let base = base.get();
                         let n = if i == hot {
                             (base as f32 + 20. - 20. * (-10. * t).exp() * (21. * t).cos()
                                 + 2. * (t * 5.).sin()) as i32

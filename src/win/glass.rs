@@ -246,8 +246,7 @@ unsafe fn slide(h: HWND, owner: HWND, id: i32, x: i32, step: i32) {
         } else if id == 8004 {
             s.p.extra.radial_gap = value as i16
         } else if id == 8005 {
-            s.p.extra.radial_distance = value as i16;
-            s.p.extra.ring_radius = 0
+            s.p.extra.radial_distance = value as i16
         } else if id == 8001 {
             adjust_gap(&mut s.p, raw, value as i16)
         } else {

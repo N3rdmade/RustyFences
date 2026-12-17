@@ -9,8 +9,8 @@ pub struct Press {
     badge: HWND,
     target: HWND,
     slot: usize,
-    /// Ring of an empty place the item is held over, when rings are arranged by hand.
-    pub ring: Option<usize>,
+    /// What the item is held over, when rings are arranged by hand.
+    pub over: Option<chain::Target>,
     last_scroll: u64,
 }
 pub unsafe fn begin(h: HWND, path: PathBuf, index: usize) {
@@ -36,7 +36,7 @@ pub unsafe fn begin_at(h: HWND, capture: HWND, path: PathBuf, index: usize, orig
             badge: nil(),
             target: nil(),
             slot: 0,
-            ring: None,
+            over: None,
             last_scroll: 0,
         });
     });
@@ -199,9 +199,9 @@ pub unsafe fn update_at(h: HWND, pt: POINT) {
     let (n, index, path) = state(h, |s| {
         let d = s.press.as_ref().unwrap();
         (
-            if let Some(strip) = s.strip {
-                // Match the icons in the chain, which may have shrunk to fit.
-                ((chain::artwork_size(&s.p) as f32 * strip.scale).round() as i32).max(12)
+            if s.strip.is_some() {
+                // Match the icons in the chain.
+                chain::artwork_size(&s.p).max(12)
             } else {
                 s.p.size
             },
@@ -222,11 +222,8 @@ pub unsafe fn update_at(h: HWND, pt: POINT) {
         Some(chain::Target::Item(i)) => Some(i),
         _ => None,
     };
-    let ring = match over {
-        Some(chain::Target::Ring(k)) => Some(k),
-        _ => None,
-    };
-    let dest = if on_strip.is_some() || ring.is_some() {
+    let by_hand = strip.is_some_and(|v| v.manual);
+    let dest = if over.is_some() {
         h
     } else if WindowFromPoint(pt) == badge {
         // Some shells include click-through windows when hit-testing.
@@ -245,7 +242,8 @@ pub unsafe fn update_at(h: HWND, pt: POINT) {
     let mut scrolled = false;
     let mut slot = 0;
     if dest != h {
-        preview(h, Mode::Away(index))
+        // Arranged by hand, the other icons stay where they are while one is carried away.
+        preview(h, if by_hand { Mode::Lift(index) } else { Mode::Away(index) })
     }
     if !dest.is_null() {
         let mut q = pt;
@@ -278,7 +276,7 @@ pub unsafe fn update_at(h: HWND, pt: POINT) {
             } else {
                 s.p.slot(q.x, q.y, s.scroll, len)
             };
-            if dest == h && ring.is_some() {
+            if dest == h && by_hand {
                 Mode::Lift(index)
             } else if dest == h {
                 let to = cell.min(len.saturating_sub(1));
@@ -300,7 +298,7 @@ pub unsafe fn update_at(h: HWND, pt: POINT) {
             d.moving = true;
             d.target = dest;
             d.slot = slot;
-            d.ring = ring;
+            d.over = if by_hand { over } else { None };
             if scrolled {
                 d.last_scroll = t
             }
@@ -370,12 +368,18 @@ pub unsafe fn finish(h: HWND, commit: bool) {
     }
     if d.target == h {
         state(h, |s| {
-            match (d.ring, s.glide.mode) {
-                (Some(k), Mode::Lift(from)) if s.p.extra.ring_manual => {
-                    let files = s.files.clone();
-                    s.p.move_to_ring(&files, from, k);
+            if d.over.is_some() && s.p.extra.ring_manual {
+                // Arranged by hand: only the icon's place changes, never the order or anyone else.
+                let seats = &mut s.p.extra.ring_seats;
+                match d.over {
+                    Some(chain::Target::Item(j)) if j < s.files.len() => {
+                        rings::swap(seats, &d.path, &s.files[j])
+                    }
+                    Some(chain::Target::Seat(ring, angle)) => rings::put(seats, &d.path, ring, angle),
+                    _ => {}
                 }
-                _ => s.p.order = s.glide.order(&s.files),
+            } else {
+                s.p.order = s.glide.order(&s.files);
             }
             s.files = s.p.order.clone();
             s.glide.settle();

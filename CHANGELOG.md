@@ -1,5 +1,16 @@
 # Release notes
 
+## 0.41.9
+
+Arranging by hand is now its own layout, completely separate from the automatic Daisy Chain layout. Before, it shared the automatic fitting, which is why icons re-arranged, rings shrank on their own and rings sometimes overlapped.
+
+- **Nothing re-arranges in manual mode.** Every icon keeps its own place (a ring and an angle) and stays there. Adding, removing or opening icons never moves the others, and nothing is shrunk or re-fitted behind your back.
+- **Snap points on every ring, including the outer one.** While you drag an icon, every free place on every ring shows as a grey circle, and the one you are over lights up. Places are evenly spaced on each ring.
+- **Rings never overlap.** Ring size, Spacing and Icon size only change while every icon still fits where it is. If you drag past the limit, it holds at the tightest layout that works instead of overlapping or moving icons.
+- **Turning on Arrange by hand keeps what you see now.** Icons start exactly where the automatic layout had them. The switch is now always in the ChainLink menu for a Daisy Chain, not only with 2 or 3 rings.
+- Hold **Alt** to see the ring guides and the Ring size, Spacing and Icon size grips. While you arrange by hand, the Icon spacing and Distance from folder sliders are hidden, because those belong to the automatic layout.
+- If you add an icon to a hand-arranged chain that has no free place left, the rings grow just enough for it. They do not stack icons on top of each other.
+
 ## 0.41.8
 
 - Icons now stay as large as they can. When you drag the rings in, the gaps close up first until the icon edges touch, and the icons only shrink after that. Before, the gaps and the icons shrank together, so icons got small too early.

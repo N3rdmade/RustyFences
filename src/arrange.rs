@@ -18,18 +18,6 @@ impl Panel {
             self.hidden.push(path.to_owned())
         }
     }
-    /// Puts the item at `from` at the end of Daisy Chain ring `ring` (0 is the outer ring).
-    pub fn move_to_ring(&mut self, files: &[PathBuf], from: usize, ring: usize) {
-        if from >= files.len() {
-            return;
-        }
-        let (to, split) = crate::chain::move_to_ring(files.len(), self.extra.ring_split, from, ring);
-        let mut order = files.to_vec();
-        let item = order.remove(from);
-        order.insert(to.min(order.len()), item);
-        self.order = order;
-        self.extra.ring_split = split;
-    }
     pub fn place_item(&mut self, files: &[PathBuf], path: &Path, before: usize) {
         let mut order = files.to_vec();
         let mut index = before.min(order.len());
@@ -190,20 +178,3 @@ fn shortcut_drops() {
     }
 }
 
-#[test]
-fn item_joins_another_ring() {
-    let mut p = Panel::default();
-    let files: Vec<PathBuf> = ["a", "b", "c", "d", "e"].iter().map(PathBuf::from).collect();
-    p.move_to_ring(&files, 0, 1);
-    assert_eq!(p.order, ["b", "c", "d", "e", "a"].map(PathBuf::from));
-    assert_eq!(p.extra.ring_split, [1, 0]);
-    let files = p.order.clone();
-    p.move_to_ring(&files, 1, 2);
-    assert_eq!(p.order, ["b", "d", "e", "a", "c"].map(PathBuf::from));
-    assert_eq!(p.extra.ring_split, [1, 1]);
-    // Back to the outer ring.
-    let files = p.order.clone();
-    p.move_to_ring(&files, 4, 0);
-    assert_eq!(p.order, ["b", "d", "e", "c", "a"].map(PathBuf::from));
-    assert_eq!(p.extra.ring_split, [1, 0]);
-}

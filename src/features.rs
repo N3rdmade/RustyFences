@@ -18,12 +18,15 @@ pub struct Extras {
     pub chain_padding: u8,
     pub radial_distance: i16,
     pub radial_rings: u8,
-    /// Rings keep the icons placed on them instead of filling outermost first.
+    /// Rings are arranged by hand: every icon stays where it was put and nothing is fitted or
+    /// resized automatically.
     pub ring_manual: bool,
-    /// Icons on the second and third rings when `ring_manual` is on.
-    pub ring_split: [u16; 2],
-    /// Outer ring radius set by dragging its grip, or zero for automatic.
+    /// Where each icon sits when arranged by hand.
+    pub ring_seats: Vec<crate::rings::Seat>,
+    /// Radius of the outer ring when arranged by hand. Zero until first set.
     pub ring_radius: u16,
+    /// Space between icon edges when arranged by hand.
+    pub ring_gap: u16,
     pub systems: Vec<(String, PathBuf, PathBuf)>,
     pub chain_bar: bool,
     /// Icon mode size in pixels. Zero means the default.
