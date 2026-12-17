@@ -1,6 +1,6 @@
 {
-  "version": "0.41.0",
-  "sha256": "2520da4548f704a944d449fba26e7a7461485196ebc1cb7c6cfaf29606c9285e",
-  "bytes": 4681338,
-  "notes": "Installer withdrawn pending security review. See SECURITY.md."
+  "version": "0.41.1",
+  "sha256": "dee8a5be36e2dc399c65b6488de925a1549a85ccfc4411fdc38d1a4d3ce071b8",
+  "bytes": 4322839,
+  "notes": "RustyFences 0.41.1. See CHANGELOG.md for what changed."
 }
