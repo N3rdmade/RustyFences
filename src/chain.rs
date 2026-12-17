@@ -219,6 +219,7 @@ fn swaps_in_scrolled_chain() {
             manual: false,
             band: 0.,
             room: 0,
+            scale: 1.,
             center: (-400, 300),
             line: (dx * 76, dy * 76),
             hit: 44,
@@ -296,6 +297,7 @@ fn reorder_chain_then_reload() {
             manual: false,
             band: 0.,
             room: 0,
+            scale: 1.,
             center: (-300, 400),
             line: (dx * 76, dy * 76),
             hit: 44,
@@ -350,6 +352,8 @@ pub struct Route {
     pub band: f32,
     /// Free places left on the outer ring when arranged by hand.
     pub room: i32,
+    /// How much smaller than set the icons are drawn so the rings fit. 1 is full size.
+    pub scale: f32,
     pub center: (i32, i32),
     pub count: i32,
     pub offset: usize,
@@ -591,6 +595,7 @@ impl Fit {
             manual: false,
             band: 0.,
             room: 0,
+            scale: 1.,
             center: self.center,
             count: 1,
             offset: 0,
@@ -685,6 +690,9 @@ pub fn move_to_ring(total: usize, split: [u16; 2], from: usize, ring: usize) -> 
 impl Route {
     /// Like `layered`, but each item stays on the ring it was put on. Inner rings have fixed
     /// places, filled in order, so an empty place can be shown and dropped onto.
+    ///
+    /// `want` is the outer ring's radius when it was set by dragging, or 0. If the rings do not
+    /// fit at that radius, icons and spacing shrink (see `scale`) until they do.
     pub fn manual(
         a: Box2,
         r: Box2,
@@ -695,6 +703,7 @@ impl Route {
         size: i32,
         rings: u8,
         split: [u16; 2],
+        want: u16,
     ) -> Option<Self> {
         let rings = rings.clamp(1, 3) as usize;
         let auto = || Self::layered(a, r, total, names, spacing, distance, size, rings as u8);
@@ -702,82 +711,124 @@ impl Route {
             return auto();
         }
         let (spacing, distance) = (spacing.clamp(-40, 100), distance.clamp(-96, 320));
-        let base = Self::sized(a, r, total, names, spacing, distance, size)?;
-        let side = (size / 2 + 18).max(if names { 39 } else { 0 });
-        let clearance = (side + distance.min(0) as i32).max(size / 2 + 2);
-        let fit = Fit {
-            a,
-            r,
-            center: base.center,
-            size,
-            side,
-            clearance,
-            vertical: clearance + if names { 18 } else { 0 },
-            pad: if names { side + 18 } else { side },
-            pitch: ((if names { 131.0 } else { 84.0 })
-                + (size - 56) as f32
+        let center = ((r.0 + r.2) / 2, (r.1 + r.3) / 2);
+        let sizes = ring_sizes(total as usize, split);
+        // `percent` shrinks the icons and the gaps between them together.
+        let make = |full: i32, percent: i32| {
+            let size = (full * percent / 100).max(16);
+            let side = (size / 2 + 18 * percent / 100).max(if names { 39 * percent / 100 } else { 0 });
+            let clearance = (side + distance.min(0) as i32).max(size / 2 + 2);
+            let roomy = ((if names { 131.0 } else { 84.0 })
+                + (full - 56) as f32
                 + spacing as f32
                 + (distance.min(0) as f32 * 0.35))
-                .max(if names {
-                    (size + 24).max(76) as f32
+                * percent as f32
+                / 100.;
+            Fit {
+                a,
+                r,
+                center,
+                size,
+                side,
+                clearance,
+                vertical: clearance + if names { 18 } else { 0 },
+                pad: if names { side + 18 } else { side },
+                pitch: roomy.max(if names {
+                    (size + 24).max(76 * percent / 100) as f32
                 } else {
                     (size + 2) as f32
                 }),
-            spacing,
+                spacing,
+            }
         };
-        let step = fit.pitch.round() as i32;
-        let sizes = ring_sizes(total as usize, split);
-        let place = |radius: i32, strict: bool, k: usize| -> Option<Route> {
-            if radius < size / 2 + 4 {
+        // All rings at one outer radius, or None if they do not fit.
+        let at = |fit: &Fit, radius: i32, strict: bool, keep: bool| -> Option<Route> {
+            let step = fit.pitch.round() as i32;
+            let outer = fit.candidate(radius, (sizes[0] as i32).max(1))?;
+            if outer.count < sizes[0] as i32 {
                 return None;
             }
-            let q = fit.candidate(radius, 1000)?;
-            // A tidy layout has every ring all the way round, not a short arc.
-            let need = (sizes[k] as i32).max(if strict { fit.around(radius) } else { 0 });
-            (q.count >= need && q.count > 0).then_some(q)
-        };
-        for strict in [true, false] {
-            for radius in (base.radius as i32..=840).step_by(6) {
-                let Some(outer) = fit.candidate(radius, (sizes[0] as i32).max(1)) else {
-                    continue;
+            let mut inner = [Ring::default(); 2];
+            for k in 1..rings {
+                let ring = radius - k as i32 * step;
+                let q = (ring >= fit.size / 2 + 4)
+                    .then(|| fit.candidate(ring, 1000))
+                    .flatten()
+                    // A tidy layout has every ring all the way round, not a short arc.
+                    .filter(|q| {
+                        let floor = if strict {
+                            fit.around(ring)
+                        } else if keep {
+                            3
+                        } else {
+                            0
+                        };
+                        q.count >= (sizes[k] as i32).max(floor) && q.count > 0
+                    });
+                let q = if q.is_none() && keep {
+                    // Dragged layouts keep every ring, even as a short arc.
+                    (ring >= fit.size / 2 + 4)
+                        .then(|| fit.candidate(ring, 1000))
+                        .flatten()
+                        .filter(|q| q.count >= (sizes[k] as i32).max(3))
+                } else {
+                    q
                 };
-                if outer.count < sizes[0] as i32 {
-                    continue;
-                }
-                let mut inner = [Ring::default(); 2];
-                let mut ok = true;
-                for k in 1..rings {
-                    match place(radius - k as i32 * step, strict, k) {
-                        Some(q) => {
-                            inner[k - 1] = Ring {
-                                radius: q.radius,
-                                count: sizes[k] as i32,
-                                cap: q.count,
-                                angle: q.angle,
-                                step: q.step,
-                            }
+                match q {
+                    Some(q) => {
+                        inner[k - 1] = Ring {
+                            radius: q.radius,
+                            count: sizes[k] as i32,
+                            cap: q.count,
+                            angle: q.angle,
+                            step: q.step,
                         }
-                        None if sizes[k] == 0 && !strict => {}
-                        None => {
-                            ok = false;
-                            break;
+                    }
+                    None if sizes[k] == 0 && !strict && !keep => {}
+                    None => return None,
+                }
+            }
+            let room = fit.candidate(radius, 1000).map_or(sizes[0] as i32, |q| q.count);
+            let mut route = outer;
+            route.inner = inner;
+            route.count = total;
+            route.manual = true;
+            route.band = fit.pitch / 2.;
+            route.room = (room - sizes[0] as i32).max(0);
+            Some(route)
+        };
+        if want > 0 {
+            // Shrink the icons and spacing, a step at a time, until the rings fit. If even the
+            // smallest do not fit at this radius, use the tightest radius that does.
+            let shrink = |radius: i32| {
+                for percent in (30..=100).rev().step_by(5) {
+                    let fit = make(size, percent);
+                    for strict in [true, false] {
+                        if let Some(mut q) = at(&fit, radius, strict, true) {
+                            q.scale = fit.size as f32 / size as f32;
+                            return Some(q);
                         }
                     }
                 }
-                if !ok {
-                    continue;
+                None
+            };
+            if let Some(q) = shrink(want as i32) {
+                return Some(q);
+            }
+            let tiny = make(size, 30);
+            let tightest = (want as i32 + 1..=840)
+                .find(|&radius| [true, false].iter().any(|&k| at(&tiny, radius, k, true).is_some()));
+            if let Some(q) = tightest.and_then(shrink) {
+                return Some(q);
+            }
+        }
+        let fit = make(size, 100);
+        let base = Self::sized(a, r, total, names, spacing, distance, size)?;
+        for strict in [true, false] {
+            for radius in (base.radius as i32..=840).step_by(6) {
+                if let Some(route) = at(&fit, radius, strict, false) {
+                    return Some(route);
                 }
-                let room = fit
-                    .candidate(radius, 1000)
-                    .map_or(sizes[0] as i32, |q| q.count)
-                    - sizes[0] as i32;
-                let mut route = outer;
-                route.inner = inner;
-                route.count = total;
-                route.manual = true;
-                route.band = fit.pitch / 2.;
-                route.room = room.max(0);
-                return Some(route);
             }
         }
         auto()
@@ -878,7 +929,7 @@ impl Route {
 fn nearest_place_wins() {
     let a = Box2(0, 0, 1920, 1080);
     let r = Box2(910, 490, 1010, 590);
-    let q = Route::manual(a, r, 12, false, 0, 0, 56, 3, [0, 0]).unwrap();
+    let q = Route::manual(a, r, 12, false, 0, 0, 56, 3, [0, 0], 0).unwrap();
     // Every spot, nudged by 20 px in any direction, still resolves to the same place.
     for i in 0..12 {
         let (x, y) = q.point(i as f32);
@@ -914,6 +965,35 @@ fn nearest_place_wins() {
     }
 }
 #[test]
+fn rings_can_be_dragged_small() {
+    let a = Box2(0, 0, 1920, 1080);
+    let r = Box2(910, 490, 1010, 590);
+    let normal = Route::manual(a, r, 12, false, 0, 0, 56, 3, [0, 0], 0).unwrap();
+    assert_eq!(normal.scale, 1.);
+    let mut last = normal.radius;
+    for want in [260u16, 220, 180, 150, 130] {
+        let q = Route::manual(a, r, 12, false, 0, 0, 56, 3, [0, 0], want).unwrap();
+        assert!(q.manual);
+        assert_eq!(q.radius as u16, want, "the outer ring is where it was dragged");
+        assert!(q.radius < last);
+        last = q.radius;
+        // Smaller rings use smaller icons, which still never overlap.
+        assert!(q.scale <= 1.);
+        let size = 56. * q.scale;
+        let mut all: Vec<(i32, i32)> = (0..12).map(|i| q.point(i as f32)).collect();
+        all.extend(q.ghosts().iter().map(|g| (g.0, g.1)));
+        for i in 0..all.len() {
+            for j in i + 1..all.len() {
+                let d = (((all[i].0 - all[j].0).pow(2) + (all[i].1 - all[j].1).pow(2)) as f32).sqrt();
+                assert!(d >= size, "want {want}: places {i} and {j} overlap: {d} < {size}");
+            }
+        }
+    }
+    let tight = Route::manual(a, r, 12, false, 0, 0, 56, 3, [0, 0], 130).unwrap();
+    assert!(tight.scale < 0.8, "tight rings need smaller icons: {}", tight.scale);
+    assert!(tight.radius < normal.radius / 2.);
+}
+#[test]
 fn moving_between_rings() {
     // 10 items: 6 outer, 3 second, 1 third.
     assert_eq!(ring_sizes(10, [3, 1]), [6, 3, 1]);
@@ -934,7 +1014,7 @@ fn hand_placed_rings() {
     let auto = Route::layered(a, r, 12, false, 0, 0, 56, 3).unwrap();
     assert_eq!(auto.inner[0].count, 0, "everything fits on the outer ring");
     // By hand, items can sit on the inner rings while the outer ring has room.
-    let by_hand = Route::manual(a, r, 12, false, 0, 0, 56, 3, [3, 1]).unwrap();
+    let by_hand = Route::manual(a, r, 12, false, 0, 0, 56, 3, [3, 1], 0).unwrap();
     assert!(by_hand.manual);
     assert_eq!(by_hand.first(), 8);
     assert_eq!((by_hand.inner[0].count, by_hand.inner[1].count), (3, 1));
@@ -970,7 +1050,7 @@ fn hand_placed_rings() {
     assert_eq!(auto.drop_ring(auto.center.0, auto.center.1 - 140), None);
     assert!(auto.ghosts().is_empty());
     // Items that do not fit anywhere sensible still produce a layout.
-    assert!(Route::manual(a, r, 12, false, 0, 0, 56, 1, [3, 1]).is_some());
+    assert!(Route::manual(a, r, 12, false, 0, 0, 56, 1, [3, 1], 0).is_some());
 }
 #[test]
 fn inner_rings_continue_the_chain() {
@@ -1218,6 +1298,7 @@ impl Route {
             manual: false,
             band: 0.,
             room: 0,
+            scale: 1.,
             center: (x + dx * (first - pitch), y + dy * (first - pitch)),
             count,
             offset: 0,

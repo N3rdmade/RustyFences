@@ -190,16 +190,28 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
         if !daisy {
             return None;
         }
-        let (manual, split, g, d) = state(h, |s| {
+        let (manual, split, g, d, want) = state(h, |s| {
             (
                 s.p.extra.ring_manual,
                 s.p.extra.ring_split,
                 s.p.extra.radial_gap,
                 s.p.extra.radial_distance,
+                s.p.extra.ring_radius,
             )
         });
         if manual && rings > 1 {
-            chain::Route::manual(work(&r), bx(r), total, names, g, d, requested, rings, split)
+            chain::Route::manual(
+                work(&r),
+                bx(r),
+                total,
+                names,
+                g,
+                d,
+                requested,
+                rings,
+                split,
+                want,
+            )
         } else {
             chain::Route::layered(work(&r), bx(r), total, names, g, d, requested, rings)
         }
@@ -401,7 +413,7 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                 let delta = (from_center(msg.pt) - from).round() as i32;
                 state(h, |s| {
                     if kind == 0 {
-                        s.p.extra.radial_distance = (start + delta).clamp(-96, 320) as i16
+                        s.p.extra.ring_radius = (start + delta).clamp(24, 840) as u16
                     } else {
                         s.p.extra.radial_gap = (start + delta).clamp(-40, 100) as i16
                     }
@@ -476,19 +488,21 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                 break;
             }
             WM_LBUTTONDOWN => {
-                if route.manual && !embedded && !state(h, |s| s.p.extra.locked) {
+                if route.manual
+                    && !embedded
+                    && GetAsyncKeyState(VK_MENU as i32) < 0
+                    && !state(h, |s| s.p.extra.locked)
+                {
                     let spots = route.grips();
                     let near = (0..2).find(|&k| {
                         (pt.x - spots[k].0).pow(2) + (pt.y - spots[k].1).pow(2) <= 16 * 16
                     });
                     if let Some(kind) = near {
-                        let start = state(h, |s| {
-                            if kind == 0 {
-                                s.p.extra.radial_distance as i32
-                            } else {
-                                s.p.extra.radial_gap as i32
-                            }
-                        });
+                        let start = if kind == 0 {
+                            route.radius as i32
+                        } else {
+                            state(h, |s| s.p.extra.radial_gap as i32)
+                        };
                         SetCapture(pop);
                         if GetCapture() == pop {
                             grip = Some((kind, start, from_center(pt)));
@@ -658,7 +672,10 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                             data[k..k + (2 * half) as usize].fill(0x01000000);
                         }
                     }
-                    if route.manual {
+                    // Guides and grips only show while rearranging, or with Alt held.
+                    let alt = GetAsyncKeyState(VK_MENU as i32) < 0;
+                    let editing = dragging || grip.is_some() || alt;
+                    if route.manual && editing {
                         let at = |p: (i32, i32)| (p.0 - left, p.1 - top);
                         let over = route.target(pt.x, pt.y);
                         let hovered = match over {
@@ -691,7 +708,7 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                         }
                         if dragging {
                             // Show where the held icon can land.
-                            let size = (route.band * 2. - 6.).min(base as f32 + 4.) / 2.;
+                            let size = (route.band * 2. - 6.).min(base as f32 * route.scale + 4.) / 2.;
                             for g in route.ghosts() {
                                 let lit = hovered.is_some_and(|v| (v.0, v.1) == (g.0, g.1));
                                 shade(
@@ -777,6 +794,7 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                             )
                         };
                         let t = (now - since) as f32 / 1000.;
+                        let base = (base as f32 * route.scale).round() as i32;
                         let n = if i == hot {
                             (base as f32 + 20. - 20. * (-10. * t).exp() * (21. * t).cos()
                                 + 2. * (t * 5.).sin()) as i32

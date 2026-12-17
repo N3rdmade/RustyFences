@@ -22,6 +22,8 @@ pub struct Extras {
     pub ring_manual: bool,
     /// Icons on the second and third rings when `ring_manual` is on.
     pub ring_split: [u16; 2],
+    /// Outer ring radius set by dragging its grip, or zero for automatic.
+    pub ring_radius: u16,
     pub systems: Vec<(String, PathBuf, PathBuf)>,
     pub chain_bar: bool,
     /// Icon mode size in pixels. Zero means the default.

@@ -1180,7 +1180,8 @@ unsafe fn menu_for(h: HWND, index: i32, file: Option<PathBuf>) {
             state(h, |s| {
                 s.p.extra.ring_manual = !p.extra.ring_manual;
                 if s.p.extra.ring_manual {
-                    s.p.extra.ring_split = split
+                    s.p.extra.ring_split = split;
+                    s.p.extra.ring_radius = 0
                 }
             })
         }

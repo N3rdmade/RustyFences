@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.41.7
+
+- The ring guides, grips and ring counts now only appear while you drag an icon, or while you hold **Alt** over the chain. They stay hidden the rest of the time. Hold Alt and drag the **Ring size** grip to resize, or **Spacing** to change the gaps.
+- Rings can now be dragged much smaller. When the rings would not fit, the icons and the gaps between them shrink together (down to about a third of their size) so every ring still fits, instead of the ring refusing to move. If you drag below the tightest layout that fits, it holds at that layout instead of jumping.
+- Dragging Ring size now sets the outer ring directly. Moving the Distance from folder slider, or turning Edit rings by hand on again, goes back to automatic sizing.
+
 ## 0.41.6
 
 - Edit rings by hand (ChainLink menu, with Rings set to 2 or 3) is now a proper layout editor. Two round grips sit just outside the outer ring: drag **Ring size** in or out to resize all the rings, and drag **Spacing** to change how far apart icons and rings are. The layout updates as you drag, and rings shrink to fit rather than overlapping the center icon or running off screen.
