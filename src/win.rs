@@ -10,6 +10,7 @@ mod fonts;
 mod glass;
 mod icons;
 mod launcher;
+mod personal;
 mod pipette;
 mod preferences;
 mod rusty;
@@ -1092,7 +1093,9 @@ unsafe fn menu_for(h: HWND, index: i32, file: Option<PathBuf>) {
         m.add(73, "Create ChainLink copy", false);
         if p.pins.contains(path) {
             m.add(17, "Relink pin…", false);
-            if desk_items::belongs(path) {
+            if desk_items::shared(path) && features::shortcut_file(path) {
+                m.add(85, "Manage shared shortcuts…", false);
+            } else if desk_items::belongs(path) {
                 m.add(74, "Hide on desktop", p.extra.desktop_pins.contains(path));
             }
             m.divider();
@@ -1138,6 +1141,7 @@ unsafe fn menu_for(h: HWND, index: i32, file: Option<PathBuf>) {
     match id {
         8001 | 8002 => preferences::show_page(h, if id == 8001 { 7 } else { 1 }),
         84 => drops::pick(h),
+        85 => preferences::shared_shortcuts(h),
         8003 => state(h, |s| s.p.extra.locked = !p.extra.locked),
         80..=83 => {
             let mut r = zeroed();

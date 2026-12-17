@@ -18,7 +18,7 @@ pub unsafe fn shared_folder() -> Option<PathBuf> {
 fn same(a: &Path, b: &Path) -> bool {
     a.as_os_str().eq_ignore_ascii_case(b.as_os_str())
 }
-unsafe fn shared(p: &Path) -> bool {
+pub(super) unsafe fn shared(p: &Path) -> bool {
     shared_folder().is_some_and(|d| p.parent().is_some_and(|v| same(v, &d)))
 }
 pub unsafe fn belongs(path: &Path) -> bool {
@@ -41,14 +41,9 @@ pub unsafe fn approve(h: HWND, path: &Path) -> bool {
     }
     tools::confirm(h,&format!("Hide {} on the Public Desktop while pinned?\n\nThis affects every Windows account on this PC. Windows may ask for administrator approval to hide and restore it. Choose No to keep the desktop icon visible.",path.file_name().unwrap_or_default().to_string_lossy()))
 }
-pub unsafe fn for_drop<'a>(h: HWND, files: &'a [PathBuf]) -> Vec<&'a PathBuf> {
-    let mut out = Vec::new();
-    for p in files {
-        if !out.contains(&p) && approve(h, p) {
-            out.push(p);
-        }
-    }
-    out
+// A drag never grants permission to change another account's desktop.
+pub unsafe fn for_drop(files: &[PathBuf]) -> Vec<&PathBuf> {
+    files.iter().filter(|p| belongs(p) && !shared(p)).collect()
 }
 // Only allow the system attribute utility to operate on one exact, existing
 // Public Desktop entry. No shell command interpreter or recursive operation.
@@ -155,6 +150,9 @@ pub unsafe fn reconcile(exit: bool) {
             }
         });
     }
+    // Retire 0.39 shared shortcut hides. Keep the journal restoration path
+    // for interrupted upgrades without asking to hide them again at startup.
+    wanted.retain(|p| !shared(p) || !features::shortcut_file(p));
     FAILED.with(|v| {
         v.borrow_mut()
             .retain(|(p, mode)| *mode == wanted.iter().any(|k| same(k, p)))

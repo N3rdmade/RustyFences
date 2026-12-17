@@ -22,7 +22,7 @@ pub fn matching(query: &str) -> Vec<i32> {
         "font online download typeface text",
         "separator divider line",
         "edge gap padding margin vertical side left right edge tabs dock auto fade group spacing",
-        "save restore backup profile load recover layout gaming work general",
+        "save restore backup profile load recover layout gaming work general shared shortcuts public desktop import personal move",
         "lock locked unlock pin position move drag drop resize",
         "emulator emulators console daisy chain games",
         "version github check for updates rustyfiles location",
@@ -48,6 +48,7 @@ fn pages_and_queries() {
     for key in ["save", "restore", "backup", "load profile"] {
         assert_eq!(matching(key), vec![8]);
     }
+    assert_eq!(matching("shared shortcuts"), vec![8]);
     assert_eq!(matching("check for updates"), vec![11]);
     assert_eq!(matching("vertical"), vec![7]);
     assert_eq!(matching("lock"), vec![9]);

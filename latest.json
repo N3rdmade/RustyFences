@@ -1,1 +1,1 @@
-{"version": "0.39.0", "bytes": 4669906, "sha256": "c03f7405d7870abab0bd80c638bd0f84cde46f7de1e241509480b362cec5626f", "notes": "Drag directly into fences without the overlay. Icons slide aside. Hide and restore shared desktop items with confirmation."}
+{"version": "0.40.0", "bytes": 4679791, "sha256": "73d67ffeef744687694d71219d801089f04b836706d40e1deb81be422aced0c0", "notes": "Pin shared shortcuts silently. For automatic hiding, move selected links to your personal Desktop under Settings > Layouts & backups > Shared shortcuts."}

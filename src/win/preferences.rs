@@ -16,6 +16,11 @@ thread_local! {static FILTER:Cell<HWND>=const{Cell::new(nil())};static SEARCH:Ce
 #[derive(Default)]
 struct Ui {
     query: String,
+    link_start: usize,
+    link_status: String,
+    links: Vec<personal::Entry>,
+    reviewing: bool,
+    importing: bool,
     wizard: Wizard,
     fonts: fonts::Browser,
     bar: usize,
@@ -37,6 +42,135 @@ unsafe fn round(dc: HDC, r: RECT, c: u32, radius: i32) {
     DeleteObject(brush);
 }
 impl Ui {
+    unsafe fn personal_page(&mut self, dc: HDC) {
+        let total = self.links.len();
+        let count = self.links.iter().filter(|r| r.selected).count();
+        label(
+            dc,
+            "Make shortcuts personal",
+            rect(230, 69, 635, 101),
+            TEXT,
+            true,
+            false,
+        );
+        self.chip(dc, rect(682, 70, 795, 101), 721, "Back", false);
+        label(
+            dc,
+            "Move selected shortcuts from the Public Desktop to your Desktop.",
+            rect(230, 105, 795, 129),
+            TEXT,
+            false,
+            false,
+        );
+        label(
+            dc,
+            "Other accounts lose these icons. Installed apps stay in place.",
+            rect(230, 130, 795, 154),
+            TEXT,
+            false,
+            false,
+        );
+        label(
+            dc,
+            "Moves happen immediately. Windows may request approval.",
+            rect(230, 155, 795, 179),
+            DIM,
+            false,
+            false,
+        );
+        if total == 0 {
+            label(
+                dc,
+                "No visible shared shortcuts to move.",
+                rect(230, 226, 790, 295),
+                DIM,
+                false,
+                true,
+            );
+        }
+        for i in 0..6 {
+            let Some(row) = self.links.get(self.link_start + i) else {
+                break;
+            };
+            let y = 188 + 36 * i as i32;
+            let selected = row.selected;
+            let conflict = row.conflict;
+            let name = row
+                .source
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            let id = 730 + i as i32;
+            let r = rect(223, y, 795, y + 33);
+            round(dc, r, if self.hot == id { PANEL } else { CARD }, 5);
+            label(
+                dc,
+                &name,
+                rect(264, y, 655, y + 33),
+                if conflict { DIM } else { TEXT },
+                false,
+                false,
+            );
+            if conflict {
+                label(
+                    dc,
+                    "Name in use",
+                    rect(653, y, 787, y + 33),
+                    DIM,
+                    false,
+                    true,
+                );
+            } else {
+                label(
+                    dc,
+                    if selected { "☑" } else { "☐" },
+                    rect(225, y, 264, y + 33),
+                    BLUE,
+                    true,
+                    true,
+                );
+                self.buttons.push((r, id));
+            }
+        }
+        if total > 0 {
+            self.chip(dc, rect(223, 410, 332, 441), 724, "Select all", false);
+            self.chip(dc, rect(340, 410, 420, 441), 725, "Clear", false);
+            label(
+                dc,
+                &format!("{count} selected"),
+                rect(427, 410, 566, 441),
+                DIM,
+                false,
+                true,
+            );
+            if self.link_start > 0 {
+                self.chip(dc, rect(580, 410, 690, 441), 722, "Previous", false);
+            }
+            if self.link_start + 6 < total {
+                self.chip(dc, rect(700, 410, 795, 441), 723, "Next", false);
+            }
+        }
+        label(
+            dc,
+            &self.link_status,
+            rect(227, 447, 790, 481),
+            BLUE,
+            false,
+            false,
+        );
+        if count > 0 && !self.importing {
+            self.chip(
+                dc,
+                rect(590, 501, 796, 539),
+                726,
+                &format!("Move selected ({count})"),
+                true,
+            );
+        }
+        self.chip(dc, rect(224, 501, 369, 539), 721, "Back to layouts", false);
+    }
+
     unsafe fn chip(&mut self, dc: HDC, r: RECT, id: i32, s: &str, on: bool) {
         let (bg, fg) = if on {
             (BLUE, RAIL)
@@ -232,7 +366,7 @@ impl Ui {
         fill(dc, rect(15, 489, 221, 490), PANEL);
         label(
             dc,
-            "RustyFences    0.39",
+            "RustyFences    0.40",
             rect(22, 501, 224, 540),
             DIM,
             false,
@@ -354,6 +488,7 @@ impl Ui {
                     label(dc, text, rect(230, y, 796, y + 30), color, i == 0, false);
                 }
             }
+            8 if self.reviewing => self.personal_page(dc),
             8 => {
                 label(
                     dc,
@@ -377,6 +512,12 @@ impl Ui {
                         "Load…",
                     ),
                     (
+                        "\u{E8B7}",
+                        "Shared shortcuts",
+                        "Move shortcuts to your personal Desktop.",
+                        "Review…",
+                    ),
+                    (
                         "\u{E81C}",
                         "Restore backup",
                         "Recover one of the last ten automatic backups.",
@@ -386,7 +527,7 @@ impl Ui {
                 .into_iter()
                 .enumerate()
                 {
-                    let y = 120 + i as i32 * 86;
+                    let y = 110 + i as i32 * 80;
                     round(dc, rect(222, y, 800, y + 78), CARD, 8);
                     font_label(
                         dc,
@@ -402,7 +543,7 @@ impl Ui {
                     self.chip(
                         dc,
                         rect(662, y + 21, 786, y + 57),
-                        260 + i as i32,
+                        [260, 261, 720, 262][i],
                         button,
                         false,
                     );
@@ -410,7 +551,7 @@ impl Ui {
                 label(
                     dc,
                     "Profiles save immediately, including the current fence preview.",
-                    rect(230, 393, 794, 419),
+                    rect(230, 430, 794, 455),
                     DIM,
                     false,
                     false,
@@ -418,7 +559,7 @@ impl Ui {
                 label(
                     dc,
                     "Restoring replaces the desktop layout and closes Settings.",
-                    rect(230, 420, 794, 450),
+                    rect(230, 455, 794, 481),
                     DIM,
                     false,
                     false,
@@ -1098,7 +1239,9 @@ impl Ui {
             }
         }
         fill(dc, rect(200, 489, W, 490), 0x39393b);
-        if self.page == 11 {
+        if self.page == 8 && self.reviewing {
+            // The review page has an explicit move action.
+        } else if self.page == 11 {
             self.chip(dc, rect(690, 503, 795, 539), 93, "Done", true);
         } else if self.page == 10 {
             label(
@@ -1168,7 +1311,59 @@ unsafe fn select_font(h: HWND, name: String, icons: bool) {
     });
 }
 unsafe fn change(win: HWND, h: HWND, id: i32, x: i32) {
-    if id == 0 {
+    if id == 0 || UI.with(|u| u.borrow().importing) {
+        return;
+    }
+    if (720..=735).contains(&id) {
+        if id == 726 {
+            let chosen = UI.with(|u| {
+                let mut u = u.borrow_mut();
+                u.importing = true;
+                u.links.clone()
+            });
+            let status = personal::import(win, &chosen);
+            let links = personal::entries();
+            UI.with(|u| {
+                let mut u = u.borrow_mut();
+                u.links = links;
+                u.link_status = status;
+                u.link_start = 0;
+                u.importing = false;
+                for v in &mut u.links {
+                    v.selected = false;
+                }
+            });
+        } else {
+            UI.with(|u| {
+                let mut u = u.borrow_mut();
+                match id {
+                    720 => {
+                        u.reviewing = true;
+                        u.links = personal::entries();
+                        u.link_status.clear();
+                        u.link_start = 0;
+                    }
+                    721 => u.reviewing = false,
+                    722 => u.link_start = u.link_start.saturating_sub(6),
+                    723 if u.link_start + 6 < u.links.len() => u.link_start += 6,
+                    724 | 725 => {
+                        for row in &mut u.links {
+                            row.selected = id == 724 && !row.conflict;
+                        }
+                    }
+                    730..=735 => {
+                        let index = u.link_start + (id - 730) as usize;
+                        if let Some(row) = u.links.get_mut(index) {
+                            if !row.conflict {
+                                row.selected = !row.selected;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            });
+        }
+        InvalidateRect(win, null(), 0);
         return;
     }
     if (700..=704).contains(&id) {
@@ -1591,6 +1786,14 @@ unsafe extern "system" fn dialog(win: HWND, msg: u32, w: usize, l: isize) -> isi
                 }
             }
         }
+        WM_MOUSEWHEEL
+            if UI.with(|c| {
+                let u = c.borrow();
+                u.page == 8 && u.reviewing
+            }) =>
+        {
+            change(win, h, if (w >> 16) as i16 > 0 { 722 } else { 723 }, 0);
+        }
         WM_MOUSEWHEEL if UI.with(|c| c.borrow().page == 10) => {
             wizard_action(win, h, if (w >> 16) as i16 > 0 { 500 } else { 501 });
             InvalidateRect(win, null(), 0);
@@ -1658,6 +1861,9 @@ pub unsafe fn show(h: HWND) {
 pub unsafe fn show_page(h: HWND, page: i32) {
     show_at(h, page, 0)
 }
+pub unsafe fn shared_shortcuts(h: HWND) {
+    show_at(h, 8, 1)
+}
 pub unsafe fn show_missing(h: HWND, name: &str) {
     let index = CONSOLES.iter().position(|v| v.0 == name).unwrap_or(0);
     show_at(h, 10, index / 5);
@@ -1675,6 +1881,14 @@ unsafe fn show_at(h: HWND, page: i32, first: usize) {
         }
     });
 
+    if page == 8 && first == 1 {
+        let links = personal::entries();
+        UI.with(|v| {
+            let mut u = v.borrow_mut();
+            u.reviewing = true;
+            u.links = links;
+        });
+    }
     if page == 10 {
         let rows = UI.with(|u| u.borrow().wizard.rows.clone());
         let previews = rows.iter().map(|c| preview(&c.art)).collect();

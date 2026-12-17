@@ -50,7 +50,7 @@ pub unsafe fn apply_drop(h: HWND, mut pt: POINT, files: Vec<PathBuf>, route: Opt
     let slot = route.and_then(|r| r.slot(pt.x, pt.y));
     ScreenToClient(h, &mut pt);
     let (x, y) = stack::coords(h, pt.x, pt.y);
-    let desktop = desk_items::for_drop(h, &files);
+    let desktop = desk_items::for_drop(&files);
     if !enabled(h) {
         return;
     }
@@ -63,7 +63,7 @@ pub unsafe fn apply_drop(h: HWND, mut pt: POINT, files: Vec<PathBuf>, route: Opt
             }
         });
         for path in &files {
-            if !desktop.contains(&path) {
+            if !desktop.contains(&path) && !s.p.pins.contains(path) {
                 s.p.extra.desktop_pins.retain(|k| k != path);
             }
         }
@@ -543,6 +543,7 @@ pub unsafe fn poll(down: bool) {
                     })
                 {
                     if watch.delayed_selection
+                        && !files.iter().all(|p| desk_items::shared(p))
                         && !tools::confirm(
                             h,
                             &format!(
@@ -570,6 +571,7 @@ pub unsafe fn poll(down: bool) {
         {
             // A saved grid can be stale. Never silently hide a shortcut based on coordinates alone.
             if moved.is_none()
+                && !desk_items::shared(&path)
                 && !tools::confirm(
                     h,
                     &format!(

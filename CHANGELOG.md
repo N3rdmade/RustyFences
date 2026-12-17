@@ -1,5 +1,10 @@
 # Release notes
 
+## 0.40.0
+
+- Pin shared shortcuts without asking to hide them for every Windows account.
+- Move selected Public Desktop shortcuts to the personal Desktop in one Windows operation. Existing fence pins follow successful moves. Other accounts lose those desktop icons.
+
 ## 0.39.0
 
 - Replace the visible drop overlay with a smooth insertion gap and native drag image support.

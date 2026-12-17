@@ -1,4 +1,7 @@
-RustyFences 0.39 beta   /   Windows x64
+RustyFences 0.40 beta   /   Windows x64
+
+New in 0.40
+  Shared shortcuts pin silently. Use Settings > Layouts & backups > Shared shortcuts to move them to your Desktop for automatic hiding. Moving removes those icons from other accounts.
 
 New in 0.39
   Drag items directly into a fence. Shared Desktop items require confirmation to hide for all accounts.

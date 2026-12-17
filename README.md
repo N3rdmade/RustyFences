@@ -2,7 +2,7 @@
 
 Organize a Windows desktop with panels that roll away, live folders and animated shortcut launchers.
 
-[**Download RustyFences 0.39.0 for Windows x64**](https://raw.githubusercontent.com/N3rdmade/RustyFences/main/downloads/RustyFences-0.39.0-Setup.exe) · [Release notes](CHANGELOG.md) · [SHA-256](SHA256SUMS.txt)
+[**Download RustyFences 0.40.0 for Windows x64**](https://raw.githubusercontent.com/N3rdmade/RustyFences/main/downloads/RustyFences-0.40.0-Setup.exe) · [Release notes](CHANGELOG.md) · [SHA-256](SHA256SUMS.txt)
 
 ## Get started
 
@@ -22,7 +22,9 @@ Choose **Title orientation** on a title bar. **Auto** follows the snapped edge. 
  
 Drag desktop items straight into a fence. Nearby icons slide aside to show the insertion point. Drag the item out of its last fence to restore it on the desktop. If the desktop only supplies a grid position, confirm the item name before pinning.
 
-RustyFences uses the Hidden attribute and keeps the original path. For Public Desktop items it asks first because the change affects all accounts. Windows may request administrator approval when hiding or restoring a shared item. Choose No to pin without hiding. For an existing pin, right-click the item and choose **Hide on desktop**.
+Personal desktop items hide automatically while pinned. Dragging a shared item pins it without changing the Public Desktop, so its original remains visible.
+
+For automatic hiding of shared shortcuts, open **Settings → Layouts & backups → Shared shortcuts → Review**. Eligible shortcuts start selected. Clear any you want to leave shared and click **Move selected**. This moves the shortcut files immediately to your personal Desktop. Other accounts lose those icons. The apps stay installed. Windows may request approval for the batch. Existing pins and custom labels follow the move. Repeat for any new shared shortcuts installed later.
 
 Unpin, disable **Hide on desktop**, or exit normally to restore managed items. Items can still appear if the desktop shows hidden files. System files and virtual desktop icons are excluded.
 
@@ -45,7 +47,7 @@ Right-click a system monitor and choose **Monitor → Compact gauges** or **Dash
 
 Starting with 0.30, the app checks this repository on launch and daily. It downloads newer installers over HTTPS and checks their size and SHA-256 before offering to restart. Choose **No** to install when you exit. Your layout and startup preference carry over.
 
-Use **Settings → About & updates** for manual checks or to turn automatic updates off. No GitHub account or command-line tools are required. Version 0.29 can update automatically. Install 0.39 manually if you use an earlier version.
+Use **Settings → About & updates** for manual checks or to turn automatic updates off. No GitHub account or command-line tools are required. Version 0.29 can update automatically. Install 0.40 manually if you use an earlier version.
 
 Thanks to Pooterman for the original console badges. Games and emulators are supplied separately.
 ## RustyFiles

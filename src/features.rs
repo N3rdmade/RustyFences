@@ -354,3 +354,91 @@ fn restore_desktop_after_last_pin() {
         assert!(collect(&source, &dest).is_empty());
     }
 }
+
+// Keep active and stacked pages linked to a shortcut after a personal import.
+impl Panel {
+    pub fn personal_shortcut(&mut self, from: &Path, to: &Path) {
+        let same = |p: &Path| p.as_os_str().eq_ignore_ascii_case(from.as_os_str());
+        let replace = |p: &mut PathBuf| {
+            if same(p) {
+                *p = to.to_owned()
+            }
+        };
+        let pinned = self.pins.iter().any(|p| same(p));
+        let launcher_copy = self.extra.trigger.as_ref().is_some_and(|p| same(p));
+        for paths in [
+            &mut self.pins,
+            &mut self.order,
+            &mut self.hidden,
+            &mut self.extra.desktop_pins,
+        ] {
+            paths.iter_mut().for_each(replace);
+            let mut seen = std::collections::HashSet::new();
+            paths.retain(|p| seen.insert(p.clone()));
+        }
+        for (p, _) in &mut self.extra.labels {
+            replace(p)
+        }
+        for (p, art) in &mut self.extra.art {
+            replace(p);
+            replace(art)
+        }
+        if let Some(trigger) = &mut self.extra.trigger {
+            replace(trigger)
+        }
+        for (_, exe, image) in &mut self.extra.systems {
+            replace(exe);
+            replace(image)
+        }
+        if pinned && !launcher_copy && !self.extra.desktop_pins.iter().any(|p| p == to) {
+            self.extra.desktop_pins.push(to.to_owned())
+        }
+        for page in &mut self.panel.pages {
+            page.personal_shortcut(from, to)
+        }
+    }
+}
+
+#[test]
+fn import_preserves_chain_and_tabs() {
+    let old = PathBuf::from("Public/Nuvio.lnk");
+    let new = PathBuf::from("Personal/Nuvio.lnk");
+    let mut p = Panel::default();
+    p.extra.chain = true;
+    p.drop_paths(&[], &[old.clone(), PathBuf::from("Other")], 0);
+    p.set_label(&old, "Watch");
+    p.extra.art.push((old.clone(), "film.ico".into()));
+    let mut tab = p.clone();
+    tab.extra.trigger = Some(old.clone());
+    p.panel.pages.push(tab);
+    p.personal_shortcut(&old, &new);
+    p.personal_shortcut(&old, &new);
+    assert_eq!(p.pins[0], new);
+    assert_eq!(p.order[0], new);
+    assert_eq!(p.display_label(&new, false), "Watch");
+    assert_eq!(p.extra.art[0].0, new);
+    assert_eq!(p.panel.pages[0].extra.trigger.as_ref(), Some(&new));
+    assert!(p.panel.pages[0].extra.desktop_pins.is_empty());
+    assert_eq!(p.extra.desktop_pins, [new]);
+}
+
+pub fn shortcut_file(p: &Path) -> bool {
+    ["lnk", "url", "appref-ms"]
+        .iter()
+        .any(|ext| items::suffix(p, ext))
+}
+#[test]
+fn only_known_link_types_are_importable() {
+    for name in ["Nuvio.lnk", "Game.URL", "App.appref-ms"] {
+        assert!(shortcut_file(Path::new(name)))
+    }
+    for name in [
+        "Data",
+        "file.pdf",
+        "installer.exe",
+        "app.lnk.exe",
+        "desktop.ini",
+    ] {
+        assert!(!shortcut_file(Path::new(name)))
+    }
+}
