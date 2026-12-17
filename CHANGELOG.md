@@ -1,5 +1,9 @@
 # Release notes
 
+## 0.41.10
+
+DaisyChain keeps the inner ring available when resizing. Hold Alt to resize and release Alt to move icons. Drops inside gaps cancel safely, and dropping desktop items into a manual layout keeps it open. Resize handles turn inward near screen edges.
+
 ## 0.41.9
 
 Arranging by hand is now its own layout, completely separate from the automatic Daisy Chain layout. Before, it shared the automatic fitting, which is why icons re-arranged, rings shrank on their own and rings sometimes overlapped.
