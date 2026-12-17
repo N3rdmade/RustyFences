@@ -247,6 +247,50 @@ pub struct IconFrame {
     pub detail: usize,
     pub padded: bool,
 }
+// Returns the content box inside a rectangular outline, or None when the outer
+// lines are not a thin frame (solid artwork, or an edge that is only partly drawn).
+fn inside_frame(
+    data: &[u32],
+    w: usize,
+    threshold: u32,
+    (l, t, r, b): (usize, usize, usize, usize),
+) -> Option<(usize, usize, usize, usize)> {
+    let on = |x: usize, y: usize| data[y * w + x] >> 24 > threshold;
+    let row = |y: usize, a: usize, z: usize| (a..z).filter(|&x| on(x, y)).count() * 10 >= (z - a) * 6;
+    let col = |x: usize, a: usize, z: usize| (a..z).filter(|&y| on(x, y)).count() * 10 >= (z - a) * 6;
+    if !(row(t, l, r) && row(b - 1, l, r) && col(l, t, b) && col(r - 1, t, b)) {
+        return None;
+    }
+    let limit = (w / 8).max(2);
+    let (mut a, mut c, mut d, mut e) = (l, t, r, b);
+    while c < e && row(c, a, d) {
+        c += 1;
+    }
+    while e > c && row(e - 1, a, d) {
+        e -= 1;
+    }
+    while a < d && col(a, c, e) {
+        a += 1;
+    }
+    while d > a && col(d - 1, c, e) {
+        d -= 1;
+    }
+    if c - t > limit || b - e > limit || a - l > limit || r - d > limit || a >= d || c >= e {
+        return None;
+    }
+    let (mut x0, mut y0, mut x1, mut y1) = (w, w, 0, 0);
+    for y in c..e {
+        for x in a..d {
+            if on(x, y) {
+                x0 = x0.min(x);
+                x1 = x1.max(x + 1);
+                y0 = y0.min(y);
+                y1 = y1.max(y + 1);
+            }
+        }
+    }
+    (x1 > x0 && y1 > y0).then_some((x0, y0, x1, y1))
+}
 pub fn icon_frame(data: Vec<u32>, w: usize) -> Option<IconFrame> {
     if w == 0 || data.len() != w.checked_mul(w)? {
         return None;
@@ -268,9 +312,18 @@ pub fn icon_frame(data: Vec<u32>, w: usize) -> Option<IconFrame> {
         t = t.min(y);
         b = b.max(y + 1);
     }
-    let detail = (r - l).max(b - t);
+    let mut detail = (r - l).max(b - t);
     if detail < 3 {
         return None;
+    }
+    // A hairline frame spanning the whole bitmap is not the artwork. Measure inside it.
+    if detail * 4 >= w * 3 {
+        if let Some((a, c, d, e)) = inside_frame(&data, w, threshold, (l, t, r, b)) {
+            if (d - a).max(e - c) * 4 < w * 3 {
+                (l, t, r, b) = (a, c, d, e);
+                detail = (r - l).max(b - t);
+            }
+        }
     }
     if detail * 4 >= w * 3 {
         return Some(IconFrame {
@@ -319,6 +372,45 @@ mod icon_tests {
             assert_eq!(count(out.iter().step_by(64).copied().collect()), 0);
             assert_eq!(count(out[32..].iter().step_by(64).copied().collect()), 28);
         }
+    }
+    #[test]
+    fn framed_orb_is_not_small() {
+        for w in [64usize, 256] {
+            let mut data = vec![0u32; w * w];
+            let t = w / 64 + 1;
+            for y in 0..w {
+                for x in 0..w {
+                    if x < t || y < t || x >= w - t || y >= w - t {
+                        data[y * w + x] = 0x60404040;
+                    }
+                }
+            }
+            let o = w / 8;
+            for y in w / 2 - o..w / 2 + o {
+                for x in w / 2 - o..w / 2 + o {
+                    data[y * w + x] = 0xffe08020;
+                }
+            }
+            let f = icon_frame(data, w).unwrap();
+            assert!(f.padded);
+            assert_eq!(f.detail, 2 * o);
+            assert!(f.side < w / 3);
+        }
+    }
+    #[test]
+    fn bordered_artwork_stays_intact() {
+        let w = 64;
+        let mut data = vec![0xff203040u32; w * w];
+        for y in 0..w {
+            for x in 0..w {
+                if x < 2 || y < 2 || x >= w - 2 || y >= w - 2 {
+                    data[y * w + x] = 0xffffffff;
+                }
+            }
+        }
+        let f = icon_frame(data.clone(), w).unwrap();
+        assert!(!f.padded);
+        assert_eq!(f.pixels, data);
     }
     #[test]
     fn full_width_logo_stays_intact() {

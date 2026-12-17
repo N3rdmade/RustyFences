@@ -1,5 +1,9 @@
 # Release notes
 
+## 0.41.2
+
+- Icons with a thin outline around a small logo, like Ascension, now scale to the logo instead of staying tiny inside the outline.
+
 ## 0.41.1
 
 - Shortcuts dropped on a fence now move off the desktop into RustyFences, so deleting the old desktop icon no longer breaks the pin. Unpinning, removing a fence or uninstalling returns them to the desktop.
