@@ -82,15 +82,3 @@ mod tests {
     }
 }
 
-#[test]
-fn distribution_hold() {
-    let feed = include_bytes!("../latest.json");
-    let doc: serde_json::Value = serde_json::from_slice(feed).unwrap();
-    // 0.41.0 installs need parseable metadata, but must not be offered anything.
-    assert!(!Release::parse(feed).unwrap().newer());
-    assert!(include_str!("../setup.nsi").starts_with("!error "));
-    let win = include_str!("win.rs");
-    assert!(!win.contains("WM_COPYDATA"));
-    assert!(!win.contains("updates::on_exit"));
-    assert!(!include_str!("win/updates.rs").contains("Command::new"));
-}

@@ -417,7 +417,7 @@ pub unsafe fn command(h: HWND, id: i32, file: Option<PathBuf>) {
         m.add(111, "Load profile…", false);
         m.add(112, "Restore backup…", false);
         m.divider();
-        m.add(109, "Security notice…", false);
+        m.add(109, "Check for updates…", false);
     }
     let k = match popup(h, m) {
         id @ 151..=152 => {
@@ -452,7 +452,10 @@ pub unsafe fn command(h: HWND, id: i32, file: Option<PathBuf>) {
                 desk_items::chain(path)
             }
         }
-        109 => preferences::show_page(h, 11),
+        109 => {
+            updates::start("check");
+            preferences::show_page(h, 11)
+        }
         108 => theme_all(&p),
         107 => search(h),
         103 => state(h, |s| s.p.extra.acrylic = !e.acrylic),

@@ -1,5 +1,13 @@
 # Release notes
 
+## 0.41.1
+
+- Shortcuts dropped on a fence now move off the desktop into RustyFences, so deleting the old desktop icon no longer breaks the pin. Unpinning, removing a fence or uninstalling returns them to the desktop.
+- Public Desktop shortcuts ask first and need Windows administrator approval to remove.
+- Folder shortcuts are read with the native Windows shell instead of PowerShell.
+- Updates are back. Check for updates downloads and verifies the installer, then asks before installing.
+- Installers are built by GitHub Actions. They are not code signed yet.
+
 ## 0.41.0
 
 - Put quick sliders directly under Settings, with mouse wheel and keyboard adjustment.

@@ -1666,7 +1666,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             InvalidateRect(h, null(), 0);
         }
         WM_TIMER if w == 2 => hover(h),
-        WM_TIMER => tick(h),
+        WM_TIMER => {
+            updates::poll();
+            tick(h)
+        }
         WM_MOVING | WM_SIZING => {
             magnet(h, &mut *(l as *mut RECT), m == WM_SIZING);
             return 1;
@@ -2152,6 +2155,7 @@ pub unsafe fn run() {
     }
     save();
     tools::init();
+    updates::init();
     if from_shell {
         desktop::dispatch(false);
     }
@@ -2183,6 +2187,7 @@ pub unsafe fn run() {
         .with(|v| v.borrow().iter().map(|e| e.0).collect::<Vec<_>>())
         .into_iter()
         .for_each(|h| drops::revoke(h));
+    updates::on_exit();
     if ole {
         windows_sys::Win32::System::Ole::OleUninitialize();
     }

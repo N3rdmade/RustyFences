@@ -1,4 +1,3 @@
-!error "Installer builds paused pending security review. Read SECURITY.md."
 Unicode true
 Target x86-unicode
 RequestExecutionLevel user
@@ -19,6 +18,7 @@ VIAddVersionKey "FileVersion" "0.41.0"
 VIAddVersionKey "LegalCopyright" "RustyFences"
 Var preference
 Var check
+Var rfRestart
 !include "FileFunc.nsh"
 Page custom Options ReadOptions
 !insertmacro MUI_PAGE_INSTFILES
@@ -38,6 +38,28 @@ retry:
 done:
 !macroend
 Function .onInit
+ ${GetParameters} $R0
+ ClearErrors
+ ${GetOptions} $R0 "/RFUPDATE" $R1
+ ${IfNot} ${Errors}
+ StrCpy $R2 0
+waitRF:
+ FindWindow $R3 "RustyFencesPanel"
+ StrCmp $R3 0 finishedRF
+ Sleep 150
+ IntOp $R2 $R2 + 1
+ IntCmp $R2 100 timedOut waitRF timedOut
+timedOut:
+ Abort
+finishedRF:
+ Sleep 500
+ ClearErrors
+ ${GetOptions} $R0 "/RFRESTART" $R1
+ ${IfNot} ${Errors}
+ StrCpy $rfRestart 1
+ ${EndIf}
+ ${EndIf}
+ ClearErrors
  SetRegView 64
  SetShellVarContext current
  StrCpy $INSTDIR "$LOCALAPPDATA\Programs\RustyFences"
@@ -105,6 +127,9 @@ Section "RustyFences"
   MessageBox MB_ICONEXCLAMATION "Could not enable startup. Use Start with Windows from a fence menu to retry."
  ${Else}
   DeleteRegValue HKCU "${RUN}" "RustyFences"
+ ${EndIf}
+ ${If} $rfRestart == 1
+ Exec '"$INSTDIR\RustyFences.exe"'
  ${EndIf}
 SectionEnd
 Section "Uninstall"

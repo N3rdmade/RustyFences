@@ -1,0 +1,87 @@
+name: Build installer
+
+# Every push builds and tests the app and produces the installer as a downloadable
+# artifact. Pushes to main also publish the installer and latest.json into the
+# repository, which is what the in-app "Check for updates" button reads.
+# A version is published once: bump the version in Cargo.toml for each release.
+
+on:
+  push:
+    branches: [main, shortcut-fix]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-installer-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          $short = ($v -split '\.')[0..1] -join '.'
+          Write-Host "Version $v"
+          $nsi = Get-Content setup.nsi -Raw
+          $nsi = $nsi -replace '0\.41\.0\.0', "$v.0"
+          $nsi = $nsi -replace '0\.41\.0', $v
+          $nsi = $nsi -replace '0\.41(?!\.)', $short
+          Set-Content setup.nsi $nsi -Encoding utf8
+          Copy-Item target\release\RustyFences.exe .
+          $make = (Get-Command makensis -ErrorAction SilentlyContinue).Source
+          if (-not $make) { $make = "${env:ProgramFiles(x86)}\NSIS\makensis.exe" }
+          if (-not (Test-Path $make)) {
+            choco install nsis -y --no-progress
+            $make = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          }
+          & $make /V2 setup.nsi
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
+          $name = "RustyFences-$v-Setup.exe"
+          New-Item -ItemType Directory dist -Force | Out-Null
+          Move-Item "RustyFences-$short-Setup.exe" "dist\$name"
+          Copy-Item target\release\RustyFences.exe dist\RustyFences.exe
+          Get-FileHash dist\* -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } | Set-Content dist\SHA256SUMS.txt
+          "VERSION=$v" | Out-File -Append $env:GITHUB_ENV -Encoding utf8
+          "INSTALLER=$name" | Out-File -Append $env:GITHUB_ENV -Encoding utf8
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RustyFences-${{ env.VERSION }}
+          path: dist/*
+
+      - name: Publish for in-app updates
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        run: |
+          if (Test-Path "downloads\$env:INSTALLER") {
+            Write-Host "$env:INSTALLER is already published. Bump the version in Cargo.toml to release again."
+            exit 0
+          }
+          New-Item -ItemType Directory downloads -Force | Out-Null
+          Copy-Item "dist\$env:INSTALLER" "downloads\$env:INSTALLER"
+          $file = Get-Item "downloads\$env:INSTALLER"
+          $sha = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLower()
+          [ordered]@{
+            version = $env:VERSION
+            sha256  = $sha
+            bytes   = $file.Length
+            notes   = "RustyFences $env:VERSION. See CHANGELOG.md for what changed."
+          } | ConvertTo-Json | Set-Content latest.json -Encoding utf8
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f "downloads/$env:INSTALLER" latest.json
+          git commit -m "Publish RustyFences $env:VERSION installer"
+          git push

@@ -1,4 +1,8 @@
-# Security notice · Distribution paused
+# Security notice
+
+**Update, December 2026:** Version 0.41.1 resumes updates. Installers are now built by GitHub Actions from this repository's source, and the in-app updater asks before installing anything. The ChainLink desktop verb and cross-process messaging stay removed. Installers are not code signed yet, and no Microsoft analysis of the earlier detection has been received. The notice below is kept as history.
+
+# Distribution paused (history)
 
 On December 16, 2026, a tester reported that Microsoft Defender quarantined the installed RustyFences executable under the detection Trojan:Win32/Bearfoos.A!ml (2147731250). The report followed a desktop ChainLink action. The cause and exact version of the installed file have not been established.
 
