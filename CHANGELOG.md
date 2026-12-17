@@ -1,5 +1,12 @@
 # Release notes
 
+## 0.41.8
+
+- Icons now stay as large as they can. When you drag the rings in, the gaps close up first until the icon edges touch, and the icons only shrink after that. Before, the gaps and the icons shrank together, so icons got small too early.
+- A ring that cannot fit properly, such as an inner ring squeezed against the center folder, is now left out instead of showing as a few stray circles. Rings come back when you make the chain larger.
+- A third grip, **Icon size**, sits between Ring size and Spacing (hold Alt). Drag it to set the largest size the icons may use.
+- The icon you are dragging now matches the size of the icons in the chain.
+
 ## 0.41.7
 
 - The ring guides, grips and ring counts now only appear while you drag an icon, or while you hold **Alt** over the chain. They stay hidden the rest of the time. Hold Alt and drag the **Ring size** grip to resize, or **Spacing** to change the gaps.

@@ -433,7 +433,7 @@ impl Route {
         self.drop_ring(x, y).map(Target::Ring)
     }
     /// Where the size and spacing grips sit, just outside the outer ring.
-    pub fn grips(self) -> [(i32, i32); 2] {
+    pub fn grips(self) -> [(i32, i32); 3] {
         let out = self.radius + self.band + 18.;
         let at = |deg: f32| {
             let t = deg.to_radians();
@@ -442,7 +442,8 @@ impl Route {
                 self.center.1 + (out * t.sin()).round() as i32,
             )
         };
-        [at(-40.), at(40.)]
+        // Ring size, spacing, icon size.
+        [at(-40.), at(40.), at(0.)]
     }
     /// The ring a dropped icon would join when it is not on top of another icon.
     /// 0 is the outer ring. Only when rings are arranged by hand.
@@ -692,7 +693,8 @@ impl Route {
     /// places, filled in order, so an empty place can be shown and dropped onto.
     ///
     /// `want` is the outer ring's radius when it was set by dragging, or 0. If the rings do not
-    /// fit at that radius, icons and spacing shrink (see `scale`) until they do.
+    /// fit at that radius, the gaps close up first, so icons touch. Only then do the icons
+    /// shrink (see `scale`), and rings with nothing on them that still cannot fit are left out.
     pub fn manual(
         a: Box2,
         r: Box2,
@@ -713,17 +715,10 @@ impl Route {
         let (spacing, distance) = (spacing.clamp(-40, 100), distance.clamp(-96, 320));
         let center = ((r.0 + r.2) / 2, (r.1 + r.3) / 2);
         let sizes = ring_sizes(total as usize, split);
-        // `percent` shrinks the icons and the gaps between them together.
-        let make = |full: i32, percent: i32| {
-            let size = (full * percent / 100).max(16);
-            let side = (size / 2 + 18 * percent / 100).max(if names { 39 * percent / 100 } else { 0 });
+        // Icons of this size, this far apart (centre to centre).
+        let make = |size: i32, pitch: f32| {
+            let side = (size / 2 + 18 * size / 56).max(if names { 39 * size / 56 } else { 0 });
             let clearance = (side + distance.min(0) as i32).max(size / 2 + 2);
-            let roomy = ((if names { 131.0 } else { 84.0 })
-                + (full - 56) as f32
-                + spacing as f32
-                + (distance.min(0) as f32 * 0.35))
-                * percent as f32
-                / 100.;
             Fit {
                 a,
                 r,
@@ -733,16 +728,25 @@ impl Route {
                 clearance,
                 vertical: clearance + if names { 18 } else { 0 },
                 pad: if names { side + 18 } else { side },
-                pitch: roomy.max(if names {
-                    (size + 24).max(76 * percent / 100) as f32
-                } else {
-                    (size + 2) as f32
-                }),
+                pitch,
                 spacing,
             }
         };
-        // All rings at one outer radius, or None if they do not fit.
-        let at = |fit: &Fit, radius: i32, strict: bool, keep: bool| -> Option<Route> {
+        let touching = |size: i32| {
+            if names {
+                (size + 24).max(76 * size / 56) as f32
+            } else {
+                (size + 2) as f32
+            }
+        };
+        let roomy = ((if names { 131.0 } else { 84.0 })
+            + (size - 56) as f32
+            + spacing as f32
+            + (distance.min(0) as f32 * 0.35))
+            .max(touching(size));
+        // Mode 0: every ring all the way round. 1: every ring, even a short arc. 2: rings with
+        // nothing on them may be left out when they cannot fit.
+        let at = |fit: &Fit, radius: i32, mode: u8| -> Option<Route> {
             let step = fit.pitch.round() as i32;
             let outer = fit.candidate(radius, (sizes[0] as i32).max(1))?;
             if outer.count < sizes[0] as i32 {
@@ -754,26 +758,13 @@ impl Route {
                 let q = (ring >= fit.size / 2 + 4)
                     .then(|| fit.candidate(ring, 1000))
                     .flatten()
-                    // A tidy layout has every ring all the way round, not a short arc.
                     .filter(|q| {
-                        let floor = if strict {
-                            fit.around(ring)
-                        } else if keep {
-                            3
-                        } else {
-                            0
+                        let floor = match mode {
+                            0 => fit.around(ring),
+                            _ => 6,
                         };
                         q.count >= (sizes[k] as i32).max(floor) && q.count > 0
                     });
-                let q = if q.is_none() && keep {
-                    // Dragged layouts keep every ring, even as a short arc.
-                    (ring >= fit.size / 2 + 4)
-                        .then(|| fit.candidate(ring, 1000))
-                        .flatten()
-                        .filter(|q| q.count >= (sizes[k] as i32).max(3))
-                } else {
-                    q
-                };
                 match q {
                     Some(q) => {
                         inner[k - 1] = Ring {
@@ -784,7 +775,7 @@ impl Route {
                             step: q.step,
                         }
                     }
-                    None if sizes[k] == 0 && !strict && !keep => {}
+                    None if sizes[k] == 0 && mode == 2 => {}
                     None => return None,
                 }
             }
@@ -795,38 +786,52 @@ impl Route {
             route.manual = true;
             route.band = fit.pitch / 2.;
             route.room = (room - sizes[0] as i32).max(0);
+            route.scale = fit.size as f32 / size as f32;
             Some(route)
         };
+        // From the user's spacing, closing the gaps to touching, then shrinking the icons.
+        let ladder: Vec<(i32, f32)> = (0..=8)
+            .map(|k| (size, roomy - (roomy - touching(size)) * k as f32 / 8.))
+            .chain(
+                (16..size)
+                    .rev()
+                    .step_by(2)
+                    .map(|small| (small, touching(small))),
+            )
+            .collect();
+        let fits = |radius: i32, ladder: &[(i32, f32)]| {
+            // Keep every ring while the icons stay close to full size, then give up rings.
+            let big = |v: &&(i32, f32)| v.0 * 100 >= size * 80;
+            ladder
+                .iter()
+                .filter(big)
+                .find_map(|&(sz, pitch)| {
+                    let fit = make(sz, pitch);
+                    (0..=1).find_map(|mode| at(&fit, radius, mode))
+                })
+                .or_else(|| {
+                    ladder.iter().find_map(|&(sz, pitch)| {
+                        let fit = make(sz, pitch);
+                        at(&fit, radius, 2)
+                    })
+                })
+        };
         if want > 0 {
-            // Shrink the icons and spacing, a step at a time, until the rings fit. If even the
-            // smallest do not fit at this radius, use the tightest radius that does.
-            let shrink = |radius: i32| {
-                for percent in (30..=100).rev().step_by(5) {
-                    let fit = make(size, percent);
-                    for strict in [true, false] {
-                        if let Some(mut q) = at(&fit, radius, strict, true) {
-                            q.scale = fit.size as f32 / size as f32;
-                            return Some(q);
-                        }
-                    }
-                }
-                None
-            };
-            if let Some(q) = shrink(want as i32) {
+            if let Some(q) = fits(want as i32, &ladder) {
                 return Some(q);
             }
-            let tiny = make(size, 30);
-            let tightest = (want as i32 + 1..=840)
-                .find(|&radius| [true, false].iter().any(|&k| at(&tiny, radius, k, true).is_some()));
-            if let Some(q) = tightest.and_then(shrink) {
+            // Dragged tighter than anything fits: hold at the tightest radius that does.
+            let tiny = make(16, touching(16));
+            let tightest = (want as i32 + 1..=840).find(|&radius| at(&tiny, radius, 2).is_some());
+            if let Some(q) = tightest.and_then(|radius| fits(radius, &ladder)) {
                 return Some(q);
             }
         }
-        let fit = make(size, 100);
         let base = Self::sized(a, r, total, names, spacing, distance, size)?;
-        for strict in [true, false] {
+        let fit = make(size, roomy);
+        for mode in [0, 1] {
             for radius in (base.radius as i32..=840).step_by(6) {
-                if let Some(route) = at(&fit, radius, strict, false) {
+                if let Some(route) = at(&fit, radius, mode) {
                     return Some(route);
                 }
             }
@@ -989,9 +994,19 @@ fn rings_can_be_dragged_small() {
             }
         }
     }
-    let tight = Route::manual(a, r, 12, false, 0, 0, 56, 3, [0, 0], 130).unwrap();
-    assert!(tight.scale < 0.8, "tight rings need smaller icons: {}", tight.scale);
-    assert!(tight.radius < normal.radius / 2.);
+    // Close the gaps before shrinking: icons stay large while their edges touch.
+    let tight = Route::manual(a, r, 12, false, 0, 0, 56, 2, [0, 0], 130).unwrap();
+    assert!(tight.scale >= 0.85, "icons shrank too early: {}", tight.scale);
+    let (u, v) = (tight.point(0.), tight.point(1.));
+    let gap = (((u.0 - v.0).pow(2) + (u.1 - v.1).pow(2)) as f32).sqrt();
+    assert!(gap >= 56. * tight.scale, "icons overlap: {gap}");
+    // Only a very tight ring needs noticeably smaller icons.
+    let snug = Route::manual(a, r, 12, false, 0, 0, 56, 2, [0, 0], 105).unwrap();
+    assert!(snug.scale < tight.scale && snug.scale > 0.3, "{}", snug.scale);
+    // Dragging past the tightest layout holds there.
+    let floor = Route::manual(a, r, 12, false, 0, 0, 56, 3, [0, 0], 40).unwrap();
+    assert!(floor.radius > 40. && floor.radius < 140.);
+    assert_eq!(floor.radius, Route::manual(a, r, 12, false, 0, 0, 56, 3, [0, 0], 20).unwrap().radius);
 }
 #[test]
 fn moving_between_rings() {

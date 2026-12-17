@@ -83,7 +83,16 @@ unsafe fn floating_icon(h: HWND, pt: POINT, n: i32) -> HWND {
     let len = (n * n) as usize;
     state(h, |s| {
         let icon = s.press.as_ref().and_then(|d| s.icons.get(&d.path));
-        if let Some(pixels) = icon.and_then(|ic| ic.pixels()).filter(|p| p.len() == len) {
+        let pixels = icon.and_then(|ic| ic.pixels()).and_then(|p| {
+            if p.len() == len {
+                return Some(p.to_vec());
+            }
+            // Icons are kept at their own size; scale one to the size of the chain's icons.
+            let side = (p.len() as f64).sqrt() as usize;
+            (side * side == p.len() && side > 0)
+                .then(|| raster::scale_frame(p, side, side, n as usize, n as usize))
+        });
+        if let Some(pixels) = pixels {
             std::ptr::copy_nonoverlapping(pixels.as_ptr(), ptr.cast::<u32>(), len);
         } else {
             let mut black = vec![];
@@ -190,8 +199,9 @@ pub unsafe fn update_at(h: HWND, pt: POINT) {
     let (n, index, path) = state(h, |s| {
         let d = s.press.as_ref().unwrap();
         (
-            if s.strip.is_some() {
-                chain::artwork_size(&s.p)
+            if let Some(strip) = s.strip {
+                // Match the icons in the chain, which may have shrunk to fit.
+                ((chain::artwork_size(&s.p) as f32 * strip.scale).round() as i32).max(12)
             } else {
                 s.p.size
             },
