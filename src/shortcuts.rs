@@ -150,7 +150,13 @@ pub fn shortcut_at(
             if cols == 0 {
                 continue;
             }
-            for (id, cell) in map["items"].as_object()? {
+            let provisional = map["provisional"].as_object();
+            let ordinary = map["items"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter(|(k, _)| !provisional.is_some_and(|p| p.contains_key(*k)));
+            for (id, cell) in ordinary.chain(provisional.into_iter().flatten()) {
                 let col = cell["col"].as_i64()?;
                 let row = cell["row"].as_i64()?;
                 if !(0..cols as i64).contains(&col) || !(0..10000).contains(&row) {
@@ -199,4 +205,30 @@ fn personal_shortcut_without_prior_move() {
         moved(&Positions::new(), &positions(data).unwrap()),
         Some("u:notepad++.lnk")
     );
+}
+
+pub fn resolve<'a>(origin: Option<&'a str>, moved: Option<&'a str>, icon: bool) -> Option<&'a str> {
+    match (origin, moved) {
+        (Some(a), Some(b)) if a != b => None,
+        (_, Some(b)) => Some(b),
+        (a, None) if icon => a,
+        _ => None,
+    }
+}
+#[test]
+fn reflowed_public_shortcut() {
+    let data=br#"{"version":1,"layouts":{"A":{"1920x1080@100":{"items":{"p:notepad++.lnk":{"col":2,"row":1}},"provisional":{"p:notepad++.lnk":{"col":1,"row":0}}}}}}"#;
+    assert_eq!(
+        shortcut_at(data, (1920, 1080), 1920, 90, 30).as_deref(),
+        Some("p:notepad++.lnk")
+    );
+    assert!(shortcut_at(data, (1920, 1080), 1920, 165, 90).is_none());
+}
+#[test]
+fn blocked_and_ambiguous_drops() {
+    let name = Some("p:notepad++.lnk");
+    assert_eq!(resolve(name, None, true), name);
+    assert_eq!(resolve(name, Some("u:other.lnk"), true), None);
+    assert_eq!(resolve(None, None, false), None);
+    assert_eq!(resolve(None, name, true), name);
 }

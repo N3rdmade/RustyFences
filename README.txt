@@ -1,4 +1,7 @@
-RustyFences 0.37 beta   /   Windows x64
+RustyFences 0.38 beta   /   Windows x64
+
+New in 0.38
+  Look for + Add to fence while dragging desktop icons. The drop target stays selected when a fence rolls up.
 
 New in 0.37
   Recover desktop shortcut drops by fence bounds and offer a picker if the shell omits the shortcut.

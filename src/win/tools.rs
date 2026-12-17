@@ -724,13 +724,13 @@ unsafe fn toggle_peek() {
         effects(h);
     }
 }
-unsafe fn class_of(win: HWND) -> String {
+pub(super) unsafe fn class_of(win: HWND) -> String {
     let mut buf = [0u16; 128];
     let n = GetClassNameW(win, buf.as_mut_ptr(), 128);
     String::from_utf16_lossy(&buf[..n as usize])
 }
 // Observe button transitions only. Leave desktop selection and capture to the shell.
-unsafe fn surface(pt: POINT) -> HWND {
+pub(super) unsafe fn surface(pt: POINT) -> HWND {
     let win = WindowFromPoint(pt);
     if win.is_null() {
         return nil();
@@ -740,6 +740,15 @@ unsafe fn surface(pt: POINT) -> HWND {
         if !GetPropW(h, wide("rustyfiles.DesktopCover").as_ptr()).is_null() {
             return h;
         }
+    }
+    if class_of(win) == "SysListView32"
+        && class_of(GetParent(win)) == "SHELLDLL_DefView"
+        && matches!(
+            class_of(GetParent(GetParent(win))).as_str(),
+            "WorkerW" | "Progman"
+        )
+    {
+        return win;
     }
     if !matches!(class_of(root).as_str(), "Progman" | "WorkerW") {
         return nil();
@@ -768,7 +777,7 @@ unsafe fn blank_origin(win: HWND) -> bool {
     ) != 0
         && reply == MA_NOACTIVATE as usize
 }
-unsafe fn selected(win: HWND) -> bool {
+pub(super) unsafe fn selected(win: HWND) -> bool {
     if class_of(win) != "SysListView32" {
         return false;
     }
@@ -868,11 +877,16 @@ unsafe fn poll() {
         return;
     }
     let now = GetTickCount64();
-    let blank = !win.is_null() && !skip && blank_origin(win);
+    let mut blank = !win.is_null() && !skip && blank_origin(win);
     let desktop = !skip && !win.is_null();
     let rusty = desktop && !GetPropW(win, wide("rustyfiles.DesktopCover").as_ptr()).is_null();
-    if !blank || rusty {
-        drops::begin(pt, rusty, desktop && !blank);
+    if drops::begin(
+        pt,
+        rusty,
+        desktop && !blank,
+        if desktop && !rusty { win } else { nil() },
+    ) {
+        blank = false;
     }
     if blank
         && PEEK.with(Cell::get)

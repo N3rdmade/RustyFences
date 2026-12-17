@@ -1,5 +1,10 @@
 # Release notes
 
+## 0.38.0
+
+- Add a temporary Windows drop target over the hovered fence and preserve the target at release.
+- Accept shell item arrays and recover shortcut paths from the native desktop selection or RustyFiles provisional positions.
+
 ## 0.37.0
 
 - Recover personal and shared shortcut drops under layered fences. Confirm grid-only matches and offer the desktop picker when the shell supplies no path.

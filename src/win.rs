@@ -4,6 +4,7 @@ use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 mod desk_items;
 mod desktop;
 mod drag;
+mod drop_surface;
 mod drops;
 mod fonts;
 mod glass;
@@ -12,6 +13,7 @@ mod launcher;
 mod pipette;
 mod preferences;
 mod rusty;
+mod shell_drop;
 mod stack;
 mod startup;
 mod sync;
@@ -1303,7 +1305,8 @@ unsafe fn hover(h: HWND) {
     }
     let mut pt = zeroed();
     GetCursorPos(&mut pt);
-    let inside = WindowFromPoint(pt) == h
+    let inside = drop_surface::over_panel(h)
+        || WindowFromPoint(pt) == h
         || (state(h, |s| s.p.extra.clear_body && s.roll.height > HEADER) && {
             let mut r = zeroed();
             GetWindowRect(h, &mut r);
@@ -1370,7 +1373,7 @@ unsafe fn tick(h: HWND) {
     }
     let mut pt = zeroed();
     GetCursorPos(&mut pt);
-    let inside = WindowFromPoint(pt) == h;
+    let inside = drop_surface::over_panel(h) || WindowFromPoint(pt) == h;
     let busy = state(h, |s| {
         if s.busy || !s.edit.is_null() {
             return true;

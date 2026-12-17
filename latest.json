@@ -1,1 +1,1 @@
-{"version": "0.37.0", "bytes": 4623886, "sha256": "47b6f495d2664717a4feddaa6224afb94fd22391a58a1da7dd27f32e649a0a6f", "notes": "Recover desktop shortcut drops under fences. Confirm grid matches or choose a shortcut when the desktop omits the path."}
+{"version": "0.38.0", "bytes": 4667430, "sha256": "8989a69b003039116b5ca35781ba519b479cbcbb9ee467a8b1d21b2d9ef0deef", "notes": "Visible Add to fence target for desktop shortcuts, support for shell item drops, and recovery when the fence rolls up."}

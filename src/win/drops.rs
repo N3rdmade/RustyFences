@@ -159,8 +159,9 @@ unsafe extern "system" fn enter(
     p: POINTL,
     e: *mut u32,
 ) -> i32 {
-    (*t).accept =
-        !obj.is_null() && ((**(obj as *const *const ObjectTable)).query)(obj, &format()) >= 0;
+    (*t).accept = !obj.is_null()
+        && (((**(obj as *const *const ObjectTable)).query)(obj, &format()) == 0
+            || shell_drop::from_object(obj).is_some());
     over(t, k, p, e)
 }
 unsafe extern "system" fn over(t: *mut Target, _: u32, _: POINTL, e: *mut u32) -> i32 {
@@ -191,15 +192,16 @@ unsafe extern "system" fn receive(
         return 0;
     }
     let mut medium = zeroed();
-    if ((**(obj as *const *const ObjectTable)).get)(obj, &format(), &mut medium) < 0 {
-        return 0;
+    let mut files = Vec::new();
+    if ((**(obj as *const *const ObjectTable)).get)(obj, &format(), &mut medium) >= 0 {
+        if medium.tymed == TYMED_HGLOBAL as u32 {
+            files = paths(medium.u.hGlobal);
+        }
+        ReleaseStgMedium(&mut medium);
     }
-    let files = if medium.tymed == TYMED_HGLOBAL as u32 {
-        paths(medium.u.hGlobal)
-    } else {
-        vec![]
-    };
-    ReleaseStgMedium(&mut medium);
+    if files.is_empty() {
+        files = shell_drop::from_object(obj).unwrap_or_default();
+    }
     let h = (*t).h;
     if !files.is_empty() && PostMessageW(h, RECEIVED, 0, 0) != 0 {
         QUEUE.with(|q| q.borrow_mut().push((h, POINT { x: p.x, y: p.y }, files)));
@@ -217,6 +219,12 @@ static TABLE: Vtable = Vtable {
     receive,
 };
 pub unsafe fn register(h: HWND, owner: HWND) {
+    register_to(h, h, owner)
+}
+pub unsafe fn register_surface(proxy: HWND, owner: HWND) {
+    register_to(proxy, owner, owner)
+}
+unsafe fn register_to(window: HWND, h: HWND, owner: HWND) {
     let t = Box::into_raw(Box::new(Target {
         table: &TABLE,
         refs: AtomicU32::new(1),
@@ -224,12 +232,15 @@ pub unsafe fn register(h: HWND, owner: HWND) {
         owner,
         accept: false,
     }));
-    if RegisterDragDrop(h, t.cast()) < 0 {
-        DragAcceptFiles(h, 1);
+    if RegisterDragDrop(window, t.cast()) < 0 {
+        DragAcceptFiles(window, 1);
     }
     release(t);
 }
 pub unsafe fn revoke(h: HWND) {
+    if drop_surface::over_panel(h) {
+        drop_surface::clear();
+    }
     RevokeDragDrop(h);
     QUEUE.with(|q| q.borrow_mut().retain(|v| v.0 != h));
 }
@@ -309,6 +320,9 @@ struct Watch {
     layout: Option<shortcuts::Positions>,
     origin: Option<String>,
     icon: bool,
+    rusty: bool,
+    native: HWND,
+    delayed_selection: bool,
 }
 thread_local! {
  static WATCH:RefCell<Option<Watch>>=const{RefCell::new(None)};
@@ -334,11 +348,12 @@ unsafe fn arm(on: bool) {
     }
 }
 pub unsafe fn received() {
+    drop_surface::clear();
     WATCH.with(|w| w.borrow_mut().take());
     PENDING.with(|w| w.borrow_mut().take());
     arm(false)
 }
-pub unsafe fn begin(pt: POINT, desktop: bool, icon: bool) {
+pub unsafe fn begin(pt: POINT, desktop: bool, icon: bool, native: HWND) -> bool {
     received();
     let origin = if desktop {
         let mut mi: MONITORINFO = zeroed();
@@ -366,25 +381,51 @@ pub unsafe fn begin(pt: POINT, desktop: bool, icon: bool) {
     } else {
         None
     };
+    let icon = icon || origin.is_some();
     WATCH.with(|w| {
         *w.borrow_mut() = Some(Watch {
+            native,
+            delayed_selection: false,
             origin,
+            rusty: desktop,
             icon,
             start: pt,
             layout: if desktop { layout() } else { None },
         })
     });
+    icon
 }
 // The shell can keep capture or place a drag visual above a layered fence.
 pub unsafe fn destination(pt: POINT) -> Option<HWND> {
     let hit = WindowFromPoint(pt);
     let root = GetAncestor(hit, GA_ROOT);
+    if let Some(owner) = drop_surface::owner(root) {
+        return enabled(owner).then_some(owner);
+    }
     if enabled(root) {
         return Some(root);
     }
+    // Never reach through a foreground app to a covered fence.
+    if !root.is_null()
+        && tools::surface(pt).is_null()
+        && tools::class_of(root) != "SysDragImage"
+        && !WINDOWS.with(|w| w.borrow().iter().any(|(_, s)| s.back == root))
+        && GetWindowLongW(root, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT == 0
+    {
+        return None;
+    }
     let candidates = WINDOWS.with(|w| w.borrow().iter().map(|e| e.0).collect::<Vec<_>>());
+    if !candidates.iter().any(|&h| {
+        let mut r = zeroed();
+        GetWindowRect(h, &mut r) != 0 && PtInRect(&r, pt) != 0
+    }) {
+        return None;
+    }
     let mut h = GetTopWindow(nil());
-    while !h.is_null() {
+    for _ in 0..4096 {
+        if h.is_null() {
+            break;
+        }
         if candidates.contains(&h) && enabled(h) && IsWindowVisible(h) != 0 && IsIconic(h) == 0 {
             let mut r = zeroed();
             if GetWindowRect(h, &mut r) != 0
@@ -413,22 +454,53 @@ pub unsafe fn poll(down: bool) {
                 })
             })
         {
+            // ListView selection can arrive a frame after the button goes down.
+            let native = WATCH.with(|w| {
+                w.borrow()
+                    .as_ref()
+                    .filter(|v| !v.icon && !v.native.is_null())
+                    .map(|v| v.native)
+            });
+            if native.is_some_and(|h| tools::selected(h)) {
+                WATCH.with(|w| {
+                    if let Some(w) = w.borrow_mut().as_mut() {
+                        w.icon = true;
+                        w.delayed_selection = true;
+                    }
+                });
+            }
             arm(true)
+        }
+        if active() && WATCH.with(|w| w.borrow().as_ref().is_some_and(|v| v.icon)) {
+            let mut pt = zeroed();
+            if GetCursorPos(&mut pt) != 0 {
+                let h = destination(pt).unwrap_or(nil());
+                drop_surface::show(h);
+                if !h.is_null() {
+                    hover(h);
+                }
+            }
         }
         return;
     }
-    if let Some(watch) = WATCH.with(|w| w.borrow_mut().take()) {
-        arm(false);
-        if !watch.icon && watch.layout.is_none() {
-            return;
-        }
+    let finished = WATCH.with(|w| w.borrow_mut().take());
+    if let Some(watch) = finished {
         let mut pt = zeroed();
-        GetCursorPos(&mut pt);
-        if (pt.x - watch.start.x).abs() < 5 && (pt.y - watch.start.y).abs() < 5 {
-            return;
-        }
-        if let Some(h) = destination(pt) {
-            PENDING.with(|w| *w.borrow_mut() = Some((GetTickCount64() + 800, h, pt, watch)));
+        let dest = if GetCursorPos(&mut pt) != 0
+            && (watch.icon || watch.layout.is_some())
+            && ((pt.x - watch.start.x).abs() >= 5 || (pt.y - watch.start.y).abs() >= 5)
+        {
+            destination(pt)
+        } else {
+            None
+        };
+        arm(false);
+        if let Some(h) = dest {
+            // Save the destination now. The panel may roll up while the shell commits its layout.
+            let wait = if watch.rusty { 750 } else { 160 };
+            PENDING.with(|w| *w.borrow_mut() = Some((GetTickCount64() + wait, h, pt, watch)));
+        } else {
+            drop_surface::clear();
         }
     }
     let now = GetTickCount64();
@@ -441,8 +513,37 @@ pub unsafe fn poll(down: bool) {
         }
     });
     if let Some((_, h, pt, watch)) = wait {
-        if !enabled(h) || IsWindowVisible(h) == 0 || destination(pt) != Some(h) {
+        drop_surface::clear();
+        if !enabled(h) || IsWindowVisible(h) == 0 {
             return;
+        }
+        if !watch.rusty && watch.icon {
+            // A captured desktop move may never enter OLE. Only trust a real
+            // selection of existing shortcuts from the two desktop directories.
+            if let Some(files) = shell_drop::selection() {
+                let known = desktop_files();
+                if !files.is_empty()
+                    && files.iter().all(|p| {
+                        known
+                            .iter()
+                            .any(|(_, k)| k.as_os_str().eq_ignore_ascii_case(p.as_os_str()))
+                    })
+                {
+                    if watch.delayed_selection
+                        && !tools::confirm(
+                            h,
+                            &format!(
+                                "Pin {} selected desktop shortcut(s) to this fence?",
+                                files.len()
+                            ),
+                        )
+                    {
+                        return;
+                    }
+                    apply_drop(h, pt, files, None);
+                    return;
+                }
+            }
         }
         let new = layout();
         let moved = watch
@@ -450,12 +551,7 @@ pub unsafe fn poll(down: bool) {
             .as_ref()
             .zip(new.as_ref())
             .and_then(|(a, b)| shortcuts::moved(a, b));
-        let id = match (watch.origin.as_deref(), moved) {
-            (Some(a), Some(b)) if a != b => None,
-            (_, Some(b)) => Some(b),
-            (a, None) if watch.icon => a,
-            _ => None,
-        };
+        let id = shortcuts::resolve(watch.origin.as_deref(), moved, watch.icon);
         if let Some((_, path)) =
             id.and_then(|id| desktop_files().into_iter().find(|(key, _)| key == id))
         {
