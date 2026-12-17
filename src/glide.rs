@@ -4,6 +4,8 @@ pub const DURATION: u64 = 145;
 pub enum Mode {
     Home,
     Hold(usize, usize),
+    /// The item is held over an empty place on another ring. Nothing else moves.
+    Lift(usize),
     Gap(usize, Option<usize>),
     Away(usize),
 }
@@ -27,7 +29,7 @@ pub struct Glide {
 impl Glide {
     pub fn hidden(&self, i: usize) -> bool {
         match self.mode {
-            Mode::Hold(k, _) | Mode::Away(k) | Mode::Gap(_, Some(k)) => i == k,
+            Mode::Hold(k, _) | Mode::Lift(k) | Mode::Away(k) | Mode::Gap(_, Some(k)) => i == k,
             _ => false,
         }
     }
@@ -73,6 +75,7 @@ impl Glide {
                     }
                 }
             }
+            Mode::Lift(src) if src < n => {}
             Mode::Away(src) => {
                 for cell in cells.iter_mut().skip(src + 1) {
                     *cell -= 1
@@ -91,6 +94,10 @@ impl Glide {
     }
     // Keep neighbors moving if the mouse was released mid-transition.
     pub fn settle(&mut self) {
+        if matches!(self.mode, Mode::Lift(_)) {
+            self.cells = (0..self.cells.len()).collect();
+            self.mode = Mode::Home;
+        }
         if let Mode::Hold(src, _) = self.mode {
             let mut starts = self.from.clone();
             for (i, &to) in self.cells.iter().enumerate() {
@@ -121,6 +128,17 @@ impl Glide {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lifted_item_leaves_the_rest_in_place() {
+        let mut g = Glide::default();
+        g.update(Mode::Lift(2), 6, 6, 0);
+        assert!(g.hidden(2) && !g.hidden(3));
+        assert_eq!(g.cells, [0, 1, 2, 3, 4, 5]);
+        let files = ["a", "b", "c", "d", "e", "f"].map(PathBuf::from);
+        assert_eq!(g.order(&files), files);
+        g.settle();
+        assert_eq!(g.mode, Mode::Home);
+    }
     #[test]
     fn directions() {
         for (dst, expected) in [(1, (1., 1.)), (3, (1., 1.)), (5, (1., 1.)), (7, (1., 1.))] {

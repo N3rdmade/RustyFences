@@ -101,6 +101,25 @@ unsafe extern "system" fn strip_proc(h: HWND, msg: u32, w: usize, l: isize) -> i
         _ => DefWindowProcW(h, msg, w, l),
     }
 }
+/// How many icons Daisy Chain currently puts on its second and third rings.
+pub unsafe fn current_split(h: HWND) -> [u16; 2] {
+    let mut r = zeroed();
+    GetWindowRect(h, &mut r);
+    state(h, |s| {
+        let (names, rings) = (s.p.extra.chain_names, chain::rings(&s.p));
+        chain::Route::layered(
+            work(&r),
+            bx(r),
+            s.files.len() as i32,
+            names,
+            s.p.extra.radial_gap,
+            s.p.extra.radial_distance,
+            chain::radial_size(&s.p),
+            rings,
+        )
+        .map_or([0, 0], |q| [q.inner[0].count as u16, q.inner[1].count as u16])
+    })
+}
 pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
     let mut r = zeroed();
     GetWindowRect(h, &mut r);
@@ -166,20 +185,18 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
             )
         })
     };
-    let ring = if daisy {
-        chain::Route::layered(
-            work(&r),
-            bx(r),
-            files.len() as i32,
-            names,
-            g,
-            d,
-            requested,
-            rings,
-        )
-    } else {
-        None
+    // Rebuilt when icons move between rings.
+    let make_ring = |h: HWND, total: i32| {
+        let (manual, split) = state(h, |s| (s.p.extra.ring_manual, s.p.extra.ring_split));
+        if !daisy {
+            None
+        } else if manual && rings > 1 {
+            chain::Route::manual(work(&r), bx(r), total, names, g, d, requested, rings, split)
+        } else {
+            chain::Route::layered(work(&r), bx(r), total, names, g, d, requested, rings)
+        }
     };
+    let ring = make_ring(h, files.len() as i32);
     let half = requested / 2 + 10;
     let margin = half + 7;
     let extra = if names { 22 } else { 0 };
@@ -195,7 +212,7 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
     } else {
         y
     };
-    let route = ring.unwrap_or_else(|| {
+    let mut route = ring.unwrap_or_else(|| {
         chain::Route::straight(
             a,
             (x, y),
@@ -208,22 +225,28 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
         )
     });
     let (x, y) = if ring.is_some() { route.center } else { (x, y) };
-    let count = route.count;
+    let mut count = route.count;
     let last = route.point((count - 1) as f32);
     let len = (last.0 - x) * dx + (last.1 - y) * dy;
-    let (mut left, mut top, mut right, mut bottom) = (x, y, x, y);
-    for i in 0..count {
-        let (u, v) = route.point(i as f32);
-        left = left.min(u);
-        top = top.min(v);
-        right = right.max(u);
-        bottom = bottom.max(v);
-    }
     let mx = (half + 8).max(46);
     let my = half + 26;
-    left -= mx;
-    top -= my;
-    let (w, b) = (right + mx - left, bottom + my - top);
+    // The window covers every icon and, when rings are arranged by hand, every empty place.
+    let area = |route: &chain::Route| {
+        let (mut left, mut top, mut right, mut bottom) = (x, y, x, y);
+        let spots = (0..route.count)
+            .map(|i| route.point(i as f32))
+            .chain(route.ghosts().into_iter().map(|g| (g.0, g.1)));
+        for (u, v) in spots {
+            left = left.min(u);
+            top = top.min(v);
+            right = right.max(u);
+            bottom = bottom.max(v);
+        }
+        left -= mx;
+        top -= my;
+        (left, top, right + mx - left, bottom + my - top)
+    };
+    let (mut left, mut top, mut w, mut b) = area(&route);
     let class = wide("RustyFencesChainStrip");
     let mut wc: WNDCLASSW = zeroed();
     wc.lpfnWndProc = Some(strip_proc);
@@ -316,7 +339,8 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                     drag::finish(h, false);
                 } else {
                     let reordered = state(h, |s| {
-                        matches!(s.glide.mode, glide::Mode::Hold(..)) && s.press.is_some()
+                        matches!(s.glide.mode, glide::Mode::Hold(..) | glide::Mode::Lift(..))
+                            && s.press.is_some()
                     });
                     drag::finish(h, true);
                     if reordered {
@@ -325,6 +349,23 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                             s.busy = true;
                             s.files.clone()
                         });
+                        if ring.is_some() {
+                            // An icon may have joined another ring, which changes the layout.
+                            if let Some(next) = make_ring(h, files.len() as i32) {
+                                route = next;
+                                count = route.count;
+                                (left, top, w, b) = area(&route);
+                                SetWindowPos(
+                                    pop,
+                                    nil(),
+                                    left,
+                                    top,
+                                    w,
+                                    b,
+                                    SWP_NOZORDER | SWP_NOACTIVATE,
+                                );
+                            }
+                        }
                         dragging = false;
                         pressed = -1;
                         hot = -1;
@@ -562,6 +603,41 @@ pub unsafe fn open(h: HWND, folder: Option<PathBuf>) {
                             data[k..k + (2 * half) as usize].fill(0x01000000);
                         }
                     }
+                    if dragging && route.manual {
+                        // Show where the held icon can land: free places on the inner
+                        // rings, and the outer ring itself.
+                        let over = route.drop_ring(pt.x, pt.y);
+                        let near = |g: &(i32, i32, usize)| {
+                            (pt.x - g.0).pow(2) + (pt.y - g.1).pow(2) <= route.hit * route.hit
+                        };
+                        let hovered = route
+                            .ghosts()
+                            .into_iter()
+                            .filter(near)
+                            .min_by_key(|g| (pt.x - g.0).pow(2) + (pt.y - g.1).pow(2));
+                        if route.room > 0 {
+                            let lit = over == Some(0);
+                            shade(
+                                data,
+                                w,
+                                (route.center.0 - left, route.center.1 - top),
+                                (route.radius, 1.6),
+                                if lit { 200 } else { 84 },
+                                0,
+                            );
+                        }
+                        for g in route.ghosts() {
+                            let lit = hovered.is_some_and(|v| (v.0, v.1) == (g.0, g.1));
+                            shade(
+                                data,
+                                w,
+                                (g.0 - left, g.1 - top),
+                                (base as f32 / 2. + 2., 0.),
+                                if lit { 235 } else { 140 },
+                                if lit { 100 } else { 40 },
+                            );
+                        }
+                    }
                     for i in (0..count)
                         .filter(|i| *i != hot)
                         .chain((hot >= 0).then_some(hot))
@@ -681,6 +757,39 @@ unsafe fn caption(
             };
             data[((y + j) * w + x - 36 + i) as usize] =
                 ((a + b * (255 - a) / 255).max(1) << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0);
+        }
+    }
+}
+
+// A soft grey circle on premultiplied BGRA pixels. With `line` above zero only a ring of that
+// half-width is drawn, otherwise a disc with an edge. Used for places an icon can land.
+fn shade(
+    data: &mut [u32],
+    w: i32,
+    (cx, cy): (i32, i32),
+    (radius, line): (f32, f32),
+    edge: u32,
+    fill: u32,
+) {
+    let h = data.len() as i32 / w;
+    let reach = (radius + line + 2.).ceil() as i32;
+    for y in (cy - reach).max(0)..(cy + reach + 1).min(h) {
+        for x in (cx - reach).max(0)..(cx + reach + 1).min(w) {
+            let d = (((x - cx).pow(2) + (y - cy).pow(2)) as f32).sqrt();
+            let alpha = if line > 0. {
+                (line + 0.5 - (d - radius).abs()).clamp(0., 1.) * edge as f32
+            } else {
+                let cover = (radius + 0.5 - d).clamp(0., 1.);
+                cover * if d > radius - 2. { edge } else { fill } as f32
+            };
+            let a = alpha.round() as u32;
+            if a == 0 {
+                continue;
+            }
+            // Light grey, premultiplied.
+            let c = 205 * a / 255;
+            let k = (y * w + x) as usize;
+            data[k] = raster::composite(a << 24 | c << 16 | c << 8 | (212 * a / 255), data[k]);
         }
     }
 }

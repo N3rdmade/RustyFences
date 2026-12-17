@@ -72,6 +72,58 @@ unsafe fn read_pixels(bmp: HBITMAP) -> Option<raster::IconFrame> {
     }
     raster::icon_frame(data, w as usize)
 }
+unsafe fn icon_frame_of(icon: HICON) -> Option<raster::IconFrame> {
+    let mut info: ICONINFO = zeroed();
+    if GetIconInfo(icon, &mut info) == 0 {
+        return None;
+    }
+    let frame = if info.hbmColor.is_null() {
+        None
+    } else {
+        read_pixels(info.hbmColor)
+    };
+    for bmp in [info.hbmMask, info.hbmColor] {
+        if !bmp.is_null() {
+            DeleteObject(bmp);
+        }
+    }
+    frame
+}
+// The 256 px and 48 px system image lists, by icon index.
+unsafe fn list_frame(path: *const u16, wanted: usize) -> Option<raster::IconFrame> {
+    use windows::Win32::UI::{Controls::IImageList, Shell::SHGetImageList};
+    let mut info: SHFILEINFOW = zeroed();
+    if SHGetFileInfoW(
+        path,
+        0,
+        &mut info,
+        size_of::<SHFILEINFOW>() as u32,
+        SHGFI_SYSICONINDEX,
+    ) == 0
+    {
+        return None;
+    }
+    let mut best: Option<raster::IconFrame> = None;
+    for list in [4, 2] {
+        let Ok(images) = SHGetImageList::<IImageList>(list) else {
+            continue;
+        };
+        let Ok(icon) = images.GetIcon(info.iIcon, 1) else {
+            continue;
+        };
+        let frame = icon_frame_of(icon.0 as HICON);
+        DestroyIcon(icon.0 as HICON);
+        let Some(frame) = frame else { continue };
+        let done = frame.detail >= wanted;
+        if best.as_ref().is_none_or(|v| frame.detail > v.detail) {
+            best = Some(frame);
+        }
+        if done {
+            break;
+        }
+    }
+    best
+}
 unsafe fn shell_bitmap(path: *const u16, size: i32) -> Option<Art> {
     let mut obj = nil();
     if SHCreateItemFromParsingName(path, nil(), &IID, &mut obj) < 0 || obj.is_null() {
@@ -109,6 +161,15 @@ unsafe fn shell_bitmap(path: *const u16, size: i32) -> Option<Art> {
         }
     }
     (table.release)(obj);
+    // When the factory only has a small picture, ask the system image list. Explorer
+    // draws its own desktop icons from there, so it can hold a larger resource.
+    if best.as_ref().is_none_or(|v| v.detail < requested as usize) {
+        if let Some(frame) = list_frame(path, requested as usize) {
+            if best.as_ref().is_none_or(|v| frame.detail > v.detail) {
+                best = Some(frame);
+            }
+        }
+    }
     let f = best?;
     let n = if size == 0 { f.side } else { size as usize };
     Some(Art::Pixels(raster::resize(f.pixels, f.side, f.side, n)))
@@ -239,23 +300,10 @@ unsafe fn local_icon(path: &Path, size: i32) -> Option<Art> {
     if icon.is_null() {
         return None;
     }
-    let mut info: ICONINFO = zeroed();
-    if GetIconInfo(icon, &mut info) != 0 {
-        let frame = if info.hbmColor.is_null() {
-            None
-        } else {
-            read_pixels(info.hbmColor)
-        };
-        for bmp in [info.hbmMask, info.hbmColor] {
-            if !bmp.is_null() {
-                DeleteObject(bmp);
-            }
-        }
-        if let Some(f) = frame {
-            DestroyIcon(icon);
-            let n = if size == 0 { f.side } else { size as usize };
-            return Some(Art::Pixels(raster::resize(f.pixels, f.side, f.side, n)));
-        }
+    if let Some(f) = icon_frame_of(icon) {
+        DestroyIcon(icon);
+        let n = if size == 0 { f.side } else { size as usize };
+        return Some(Art::Pixels(raster::resize(f.pixels, f.side, f.side, n)));
     }
     Some(Art::Legacy(icon))
 }

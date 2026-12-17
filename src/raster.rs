@@ -291,6 +291,42 @@ fn inside_frame(
     }
     (x1 > x0 && y1 > y0).then_some((x0, y0, x1, y1))
 }
+// Bounding box of the artwork after removing anything thinner than about 2r+1 pixels.
+fn without_thin_lines(
+    data: &[u32],
+    w: usize,
+    threshold: u32,
+    (l, t, r, b): (usize, usize, usize, usize),
+) -> Option<(usize, usize, usize, usize)> {
+    let r_ = (w / 64).max(1);
+    let on = |x: usize, y: usize| data[y * w + x] >> 24 > threshold;
+    // Horizontal erosion, then vertical.
+    let mut rows = vec![false; w * w];
+    for y in t..b {
+        for x in l + r_..r.saturating_sub(r_) {
+            rows[y * w + x] = (x - r_..=x + r_).all(|i| on(i, y));
+        }
+    }
+    let (mut x0, mut y0, mut x1, mut y1) = (w, w, 0, 0);
+    for y in t + r_..b.saturating_sub(r_) {
+        for x in l..r {
+            if (y - r_..=y + r_).all(|j| rows[j * w + x]) {
+                x0 = x0.min(x);
+                x1 = x1.max(x + 1);
+                y0 = y0.min(y);
+                y1 = y1.max(y + 1);
+            }
+        }
+    }
+    (x1 > x0 && y1 > y0).then(|| {
+        (
+            x0.saturating_sub(r_).max(l),
+            y0.saturating_sub(r_).max(t),
+            (x1 + r_).min(r),
+            (y1 + r_).min(b),
+        )
+    })
+}
 pub fn icon_frame(data: Vec<u32>, w: usize) -> Option<IconFrame> {
     if w == 0 || data.len() != w.checked_mul(w)? {
         return None;
@@ -319,6 +355,16 @@ pub fn icon_frame(data: Vec<u32>, w: usize) -> Option<IconFrame> {
     // A hairline frame spanning the whole bitmap is not the artwork. Measure inside it.
     if detail * 4 >= w * 3 {
         if let Some((a, c, d, e)) = inside_frame(&data, w, threshold, (l, t, r, b)) {
+            if (d - a).max(e - c) * 4 < w * 3 {
+                (l, t, r, b) = (a, c, d, e);
+                detail = (r - l).max(b - t);
+            }
+        }
+    }
+    // Dashed, rounded or soft outlines fail the check above. Thin lines cannot survive
+    // erosion, so measure what is left of the artwork once they are gone.
+    if detail * 4 >= w * 3 {
+        if let Some((a, c, d, e)) = without_thin_lines(&data, w, threshold, (l, t, r, b)) {
             if (d - a).max(e - c) * 4 < w * 3 {
                 (l, t, r, b) = (a, c, d, e);
                 detail = (r - l).max(b - t);
@@ -395,6 +441,32 @@ mod icon_tests {
             assert!(f.padded);
             assert_eq!(f.detail, 2 * o);
             assert!(f.side < w / 3);
+        }
+    }
+    #[test]
+    fn dashed_frame_is_not_artwork() {
+        for w in [64usize, 256] {
+            let mut data = vec![0u32; w * w];
+            let t = w / 128 + 1;
+            for y in 0..w {
+                for x in 0..w {
+                    let edge = x < t || y < t || x >= w - t || y >= w - t;
+                    // Half of each outline is missing, with rounded-off corners.
+                    let dash = (x + y) / 3 % 2 == 0;
+                    if edge && dash {
+                        data[y * w + x] = 0x80808080;
+                    }
+                }
+            }
+            let o = w / 10;
+            for y in w / 2 - o..w / 2 + o {
+                for x in w / 2 - o..w / 2 + o {
+                    data[y * w + x] = 0xffe0a020;
+                }
+            }
+            let f = icon_frame(data, w).unwrap();
+            assert!(f.padded, "w={w}");
+            assert!(f.detail >= 2 * o && f.detail <= 2 * o + 2 * (w / 64).max(1));
         }
     }
     #[test]

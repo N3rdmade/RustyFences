@@ -1,5 +1,10 @@
 # Release notes
 
+## 0.41.4
+
+- Daisy Chain rings can now be placed by hand. In a ChainLink's right-click menu, turn on Place rings by hand (it appears when Rings is 2 or 3). While you drag an icon, grey circles show every free place on the inner rings, and the outer ring lights up as a drop zone. Drop an icon on a free circle to move it to that ring. Drop it on another icon to swap them. Icons stay on the ring you put them on, even when the outer ring has room.
+- Fixed game icons that showed as a tiny picture inside a faint outline. Dashed, rounded and soft outlines are now ignored when measuring the artwork, and when the shell only returns a small picture RustyFences also asks the system icon lists, the same source Explorer uses on the desktop.
+
 ## 0.41.3
 
 - Daisy Chain can use up to three rings. Open a ChainLink's right-click menu and drag the new Rings slider. Items that do not fit on the outer ring continue on rings inside it, using the same icon size, icon spacing, padding and distance from folder. With one ring (the default) nothing changes.

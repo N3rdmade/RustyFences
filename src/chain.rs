@@ -216,6 +216,9 @@ fn swaps_in_scrolled_chain() {
     for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
         let s = Route {
             inner: Default::default(),
+            manual: false,
+            band: 0.,
+            room: 0,
             center: (-400, 300),
             line: (dx * 76, dy * 76),
             hit: 44,
@@ -290,6 +293,9 @@ fn reorder_chain_then_reload() {
             .to_vec();
         let strip = Route {
             inner: Default::default(),
+            manual: false,
+            band: 0.,
+            room: 0,
             center: (-300, 400),
             line: (dx * 76, dy * 76),
             hit: 44,
@@ -322,12 +328,20 @@ fn reorder_chain_then_reload() {
 pub struct Ring {
     pub radius: f32,
     pub count: i32,
+    /// Places on this ring, filled or free. Equal to `count` unless rings are arranged by hand.
+    pub cap: i32,
     pub angle: f32,
     pub step: f32,
 }
 #[derive(Clone, Copy)]
 pub struct Route {
     pub inner: [Ring; 2],
+    /// Rings are arranged by hand: inner rings have fixed places, filled in order.
+    pub manual: bool,
+    /// Half the distance between rings. Dropping within it of the outer ring joins that ring.
+    pub band: f32,
+    /// Free places left on the outer ring when arranged by hand.
+    pub room: i32,
     pub center: (i32, i32),
     pub count: i32,
     pub offset: usize,
@@ -364,6 +378,36 @@ impl Route {
             self.center.0 + ((i + 1.) * self.line.0 as f32 + self.radius * t.cos()).round() as i32,
             self.center.1 + ((i + 1.) * self.line.1 as f32 + self.radius * t.sin()).round() as i32,
         )
+    }
+    /// Empty places on the inner rings, as (x, y, ring). Ring 1 is the one inside the outer ring.
+    pub fn ghosts(self) -> Vec<(i32, i32, usize)> {
+        let mut out = vec![];
+        for (k, ring) in self.inner.iter().enumerate() {
+            for j in ring.count..ring.cap {
+                let t = ring.angle + ring.step * j as f32;
+                out.push((
+                    self.center.0 + (ring.radius * t.cos()).round() as i32,
+                    self.center.1 + (ring.radius * t.sin()).round() as i32,
+                    k + 1,
+                ));
+            }
+        }
+        out
+    }
+    /// The ring a dropped icon would join when it is not on top of another icon.
+    /// 0 is the outer ring. Only when rings are arranged by hand.
+    pub fn drop_ring(self, x: i32, y: i32) -> Option<usize> {
+        if !self.manual {
+            return None;
+        }
+        let near = |u: i32, v: i32| (x - u).pow(2) + (y - v).pow(2) <= self.hit * self.hit;
+        if let Some(g) = self.ghosts().into_iter().filter(|g| near(g.0, g.1)).min_by_key(|g| {
+            (x - g.0).pow(2) + (y - g.1).pow(2)
+        }) {
+            return Some(g.2);
+        }
+        let d = (((x - self.center.0).pow(2) + (y - self.center.1).pow(2)) as f32).sqrt();
+        (self.room > 0 && (d - self.radius).abs() <= self.band).then_some(0)
     }
     pub fn slot(self, x: i32, y: i32) -> Option<usize> {
         if self.radius == 0. {
@@ -484,12 +528,23 @@ struct Fit {
     spacing: i16,
 }
 impl Fit {
+    /// Icons that fit all the way around a circle of this radius.
+    fn around(&self, radius: i32) -> i32 {
+        if self.pitch > 2. * radius as f32 {
+            return 1;
+        }
+        let gap = 2. * (self.pitch / (2. * radius as f32)).min(1.).asin();
+        (std::f32::consts::TAU / gap) as i32
+    }
     /// The longest clear arc of a circle with this radius, filled with at most `total` items.
     fn candidate(&self, radius: i32, total: i32) -> Option<Route> {
         use std::f32::consts::{FRAC_PI_2, TAU};
         let (a, r) = (self.a, self.r);
         let mut q = Route {
             inner: Default::default(),
+            manual: false,
+            band: 0.,
+            room: 0,
             center: self.center,
             count: 1,
             offset: 0,
@@ -556,6 +611,130 @@ impl Fit {
             arc / (n - 1).max(1) as f32
         };
         Some(q)
+    }
+}
+/// Where items sit when rings are arranged by hand. `split` is how many items are on the
+/// second and third rings; the outer ring has the rest. Rings are numbered from the outside.
+pub fn ring_sizes(total: usize, split: [u16; 2]) -> [usize; 3] {
+    let second = (split[0] as usize).min(total);
+    let third = (split[1] as usize).min(total - second);
+    [total - second - third, second, third]
+}
+/// Moves the item at `from` to the end of ring `ring`. Returns its new index and the new split.
+pub fn move_to_ring(total: usize, split: [u16; 2], from: usize, ring: usize) -> (usize, [u16; 2]) {
+    let mut sizes = ring_sizes(total, split);
+    let own = if from < sizes[0] {
+        0
+    } else if from < sizes[0] + sizes[1] {
+        1
+    } else {
+        2
+    };
+    sizes[own] -= 1;
+    let ring = ring.min(2);
+    let to: usize = sizes[..=ring].iter().sum();
+    sizes[ring] += 1;
+    (to, [sizes[1] as u16, sizes[2] as u16])
+}
+impl Route {
+    /// Like `layered`, but each item stays on the ring it was put on. Inner rings have fixed
+    /// places, filled in order, so an empty place can be shown and dropped onto.
+    pub fn manual(
+        a: Box2,
+        r: Box2,
+        total: i32,
+        names: bool,
+        spacing: i16,
+        distance: i16,
+        size: i32,
+        rings: u8,
+        split: [u16; 2],
+    ) -> Option<Self> {
+        let rings = rings.clamp(1, 3) as usize;
+        let auto = || Self::layered(a, r, total, names, spacing, distance, size, rings as u8);
+        if rings == 1 || total <= 0 {
+            return auto();
+        }
+        let (spacing, distance) = (spacing.clamp(-40, 100), distance.clamp(-96, 320));
+        let base = Self::sized(a, r, total, names, spacing, distance, size)?;
+        let side = (size / 2 + 18).max(if names { 39 } else { 0 });
+        let clearance = (side + distance.min(0) as i32).max(size / 2 + 2);
+        let fit = Fit {
+            a,
+            r,
+            center: base.center,
+            size,
+            side,
+            clearance,
+            vertical: clearance + if names { 18 } else { 0 },
+            pad: if names { side + 18 } else { side },
+            pitch: ((if names { 131.0 } else { 84.0 })
+                + (size - 56) as f32
+                + spacing as f32
+                + (distance.min(0) as f32 * 0.35))
+                .max(if names {
+                    (size + 24).max(76) as f32
+                } else {
+                    (size + 2) as f32
+                }),
+            spacing,
+        };
+        let step = fit.pitch.round() as i32;
+        let sizes = ring_sizes(total as usize, split);
+        let place = |radius: i32, strict: bool, k: usize| -> Option<Route> {
+            if radius < size / 2 + 4 {
+                return None;
+            }
+            let q = fit.candidate(radius, 1000)?;
+            // A tidy layout has every ring all the way round, not a short arc.
+            let need = (sizes[k] as i32).max(if strict { fit.around(radius) } else { 0 });
+            (q.count >= need && q.count > 0).then_some(q)
+        };
+        for strict in [true, false] {
+            for radius in (base.radius as i32..=840).step_by(6) {
+                let Some(outer) = fit.candidate(radius, (sizes[0] as i32).max(1)) else {
+                    continue;
+                };
+                if outer.count < sizes[0] as i32 {
+                    continue;
+                }
+                let mut inner = [Ring::default(); 2];
+                let mut ok = true;
+                for k in 1..rings {
+                    match place(radius - k as i32 * step, strict, k) {
+                        Some(q) => {
+                            inner[k - 1] = Ring {
+                                radius: q.radius,
+                                count: sizes[k] as i32,
+                                cap: q.count,
+                                angle: q.angle,
+                                step: q.step,
+                            }
+                        }
+                        None if sizes[k] == 0 && !strict => {}
+                        None => {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if !ok {
+                    continue;
+                }
+                let room = fit
+                    .candidate(radius, 1000)
+                    .map_or(sizes[0] as i32, |q| q.count)
+                    - sizes[0] as i32;
+                let mut route = outer;
+                route.inner = inner;
+                route.count = total;
+                route.manual = true;
+                route.band = fit.pitch / 2.;
+                route.room = room.max(0);
+                return Some(route);
+            }
+        }
+        auto()
     }
 }
 impl Route {
@@ -628,6 +807,7 @@ impl Route {
                         inner[if inner[0].count == 0 { 0 } else { 1 }] = Ring {
                             radius: q.radius,
                             count: q.count,
+                            cap: q.count,
                             angle: q.angle,
                             step: q.step,
                         }
@@ -647,6 +827,65 @@ impl Route {
         }
         best.map(|v| v.0)
     }
+}
+#[test]
+fn moving_between_rings() {
+    // 10 items: 6 outer, 3 second, 1 third.
+    assert_eq!(ring_sizes(10, [3, 1]), [6, 3, 1]);
+    assert_eq!(ring_sizes(4, [9, 9]), [0, 4, 0]);
+    // Outer item 1 goes to the end of the third ring.
+    assert_eq!(move_to_ring(10, [3, 1], 1, 2), (9, [3, 2]));
+    // Third ring item goes to the outer ring: after the other outer items.
+    assert_eq!(move_to_ring(10, [3, 1], 9, 0), (6, [3, 0]));
+    // Second ring item moved within its own ring goes to its end.
+    assert_eq!(move_to_ring(10, [3, 1], 6, 1), (8, [3, 1]));
+    // Empty split sends the first item inward.
+    assert_eq!(move_to_ring(5, [0, 0], 0, 1), (4, [1, 0]));
+}
+#[test]
+fn hand_placed_rings() {
+    let a = Box2(0, 0, 1920, 1080);
+    let r = Box2(910, 490, 1010, 590);
+    let auto = Route::layered(a, r, 12, false, 0, 0, 56, 3).unwrap();
+    assert_eq!(auto.inner[0].count, 0, "everything fits on the outer ring");
+    // By hand, items can sit on the inner rings while the outer ring has room.
+    let by_hand = Route::manual(a, r, 12, false, 0, 0, 56, 3, [3, 1]).unwrap();
+    assert!(by_hand.manual);
+    assert_eq!(by_hand.first(), 8);
+    assert_eq!((by_hand.inner[0].count, by_hand.inner[1].count), (3, 1));
+    assert!(by_hand.inner[0].cap > 3 && by_hand.inner[1].cap >= 3);
+    assert!(by_hand.room > 0);
+    let pts: Vec<_> = (0..12).map(|i| by_hand.point(i as f32)).collect();
+    for i in 0..12 {
+        assert_eq!(by_hand.slot(pts[i].0, pts[i].1), Some(i));
+        for j in i + 1..12 {
+            let d = (((pts[i].0 - pts[j].0).pow(2) + (pts[i].1 - pts[j].1).pow(2)) as f32).sqrt();
+            assert!(d >= 54., "{i} and {j} overlap: {d}");
+        }
+    }
+    // Empty places do not sit on icons or on each other.
+    let ghosts = by_hand.ghosts();
+    assert_eq!(
+        ghosts.len() as i32,
+        by_hand.inner[0].cap - 3 + by_hand.inner[1].cap - 1
+    );
+    for g in &ghosts {
+        assert_eq!(by_hand.slot(g.0, g.1), None);
+        assert_eq!(by_hand.drop_ring(g.0, g.1), Some(g.2));
+        for p in &pts {
+            assert!((((g.0 - p.0).pow(2) + (g.1 - p.1).pow(2)) as f32).sqrt() >= 54.);
+        }
+    }
+    // The outer ring accepts a drop between its icons.
+    let between = by_hand.point(0.5);
+    assert_eq!(by_hand.drop_ring(between.0, between.1), Some(0));
+    // Far from every ring there is nothing to drop on.
+    assert_eq!(by_hand.drop_ring(a.0 + 10, a.1 + 10), None);
+    // Auto layouts have no drop places.
+    assert_eq!(auto.drop_ring(auto.center.0, auto.center.1 - 140), None);
+    assert!(auto.ghosts().is_empty());
+    // Items that do not fit anywhere sensible still produce a layout.
+    assert!(Route::manual(a, r, 12, false, 0, 0, 56, 1, [3, 1]).is_some());
 }
 #[test]
 fn inner_rings_continue_the_chain() {
@@ -891,6 +1130,9 @@ impl Route {
         let count = (1 + (room - margin - first).max(0) / pitch).min(total);
         Self {
             inner: Default::default(),
+            manual: false,
+            band: 0.,
+            room: 0,
             center: (x + dx * (first - pitch), y + dy * (first - pitch)),
             count,
             offset: 0,

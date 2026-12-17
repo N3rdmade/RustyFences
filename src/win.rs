@@ -1174,6 +1174,16 @@ unsafe fn menu_for(h: HWND, index: i32, file: Option<PathBuf>) {
             state(h, |s| chain::reset_icon(&mut s.p, a))
         }
         63 => state(h, |s| s.p.extra.daisy = !p.extra.daisy),
+        88 => {
+            // Start from the arrangement on screen so nothing moves.
+            let split = launcher::current_split(h);
+            state(h, |s| {
+                s.p.extra.ring_manual = !p.extra.ring_manual;
+                if s.p.extra.ring_manual {
+                    s.p.extra.ring_split = split
+                }
+            })
+        }
         64 => state(h, |s| {
             s.p.extra.clear_body = !p.extra.clear_body;
             if !s.p.extra.clear_body && s.p.body_transparency == Some(100) {

@@ -9,6 +9,8 @@ pub struct Press {
     badge: HWND,
     target: HWND,
     slot: usize,
+    /// Ring of an empty place the item is held over, when rings are arranged by hand.
+    pub ring: Option<usize>,
     last_scroll: u64,
 }
 pub unsafe fn begin(h: HWND, path: PathBuf, index: usize) {
@@ -34,6 +36,7 @@ pub unsafe fn begin_at(h: HWND, capture: HWND, path: PathBuf, index: usize, orig
             badge: nil(),
             target: nil(),
             slot: 0,
+            ring: None,
             last_scroll: 0,
         });
     });
@@ -205,7 +208,10 @@ pub unsafe fn update_at(h: HWND, pt: POINT) {
     }
     let strip = state(h, |s| s.strip);
     let on_strip = strip.and_then(|v| v.slot(pt.x, pt.y));
-    let dest = if on_strip.is_some() {
+    let ring = strip
+        .filter(|_| on_strip.is_none())
+        .and_then(|v| v.drop_ring(pt.x, pt.y));
+    let dest = if on_strip.is_some() || ring.is_some() {
         h
     } else if WindowFromPoint(pt) == badge {
         // Some shells include click-through windows when hit-testing.
@@ -257,7 +263,9 @@ pub unsafe fn update_at(h: HWND, pt: POINT) {
             } else {
                 s.p.slot(q.x, q.y, s.scroll, len)
             };
-            if dest == h {
+            if dest == h && ring.is_some() {
+                Mode::Lift(index)
+            } else if dest == h {
                 let to = cell.min(len.saturating_sub(1));
                 Mode::Hold(index, to)
             } else {
@@ -277,6 +285,7 @@ pub unsafe fn update_at(h: HWND, pt: POINT) {
             d.moving = true;
             d.target = dest;
             d.slot = slot;
+            d.ring = ring;
             if scrolled {
                 d.last_scroll = t
             }
@@ -346,7 +355,13 @@ pub unsafe fn finish(h: HWND, commit: bool) {
     }
     if d.target == h {
         state(h, |s| {
-            s.p.order = s.glide.order(&s.files);
+            match (d.ring, s.glide.mode) {
+                (Some(k), Mode::Lift(from)) if s.p.extra.ring_manual => {
+                    let files = s.files.clone();
+                    s.p.move_to_ring(&files, from, k);
+                }
+                _ => s.p.order = s.glide.order(&s.files),
+            }
             s.files = s.p.order.clone();
             s.glide.settle();
         });

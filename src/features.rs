@@ -18,6 +18,10 @@ pub struct Extras {
     pub chain_padding: u8,
     pub radial_distance: i16,
     pub radial_rings: u8,
+    /// Rings keep the icons placed on them instead of filling outermost first.
+    pub ring_manual: bool,
+    /// Icons on the second and third rings when `ring_manual` is on.
+    pub ring_split: [u16; 2],
     pub systems: Vec<(String, PathBuf, PathBuf)>,
     pub chain_bar: bool,
     /// Icon mode size in pixels. Zero means the default.
