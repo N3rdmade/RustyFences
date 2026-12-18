@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.41.16
+
+RustyFence · Steam uses the local Steam icon and collects desktop Steam shortcuts at creation. Right-click the fence and choose Rescan Steam shortcuts to add more. The usual Public Desktop prompt and shortcut restoration rules apply.
+
+RustyFence · Games now looks for 15 more launchers and mod managers including Vortex, EA app, Riot and Ubisoft Connect. Individual Call of Duty shortcuts are no longer suggested. Existing pins stay in place.
+
 ## 0.41.15
 
 Xbox launcher pins now use the bundled silver and green icon. Custom icon choices still take priority.

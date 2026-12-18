@@ -1,5 +1,6 @@
 #[path = "games.rs"]
 mod games;
+pub(super) use games::collect_steam;
 use super::*;
 use std::cell::Cell;
 pub const CREATE: u32 = WM_APP + 141;
@@ -148,6 +149,7 @@ unsafe fn picker(h: HWND, pt: POINT, bounds: Option<Box2>) {
     menu.add(101, "RustyFence · Monitor", false);
     menu.add(102, "RustyFence · ChainLink", false);
     menu.add(105, "RustyFence · Games", false);
+    menu.add(106, "RustyFence · Steam", false);
     if !draw_first {
         menu.divider();
         menu.add(104, "Draw a fence…", false);
@@ -157,7 +159,7 @@ unsafe fn picker(h: HWND, pt: POINT, bounds: Option<Box2>) {
         create_at(h, true);
         return;
     }
-    if choice != 105 && !(100..=103).contains(&choice) {
+    if !matches!(choice, 105 | 106) && !(100..=103).contains(&choice) {
         return;
     }
     let mut p = Panel::default();
@@ -185,9 +187,16 @@ unsafe fn picker(h: HWND, pt: POINT, bounds: Option<Box2>) {
             p.title = "RustyFence · Gate".into();
         }
         p.folder = Some(folder);
-    } else if choice == 102 || choice == 105 {
+    } else if matches!(choice, 102 | 105 | 106) {
         p.extra.gaming = choice == 105;
-        p.title = if choice == 105 {
+        p.title = if choice == 106 {
+            let Some(icon) = games::steam_icon(h) else { return };
+            p.extra.trigger = Some(icon);
+            p.extra.steam = true;
+            p.extra.chain_bar = false;
+            p.extra.locked = false;
+            "Steam"
+        } else if choice == 105 {
             "Game Launchers"
         } else {
             "RustyFence · ChainLink"
@@ -235,8 +244,15 @@ unsafe fn picker(h: HWND, pt: POINT, bounds: Option<Box2>) {
         }
         p.x = p.x.clamp(a.0, (a.2 - n).max(a.0));
         p.y = p.y.clamp(a.1, (a.3 - b).max(a.1));
-        create(p);
-        save();
+        if choice == 106 {
+            let Some(panel) = create_handle(p) else { return };
+            if persist_except(&[]) {
+                collect_steam(panel);
+            }
+        } else {
+            create(p);
+            save();
+        }
         return;
     }
     p.w = p.w.min(a.2 - a.0);

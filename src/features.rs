@@ -33,6 +33,7 @@ pub struct Extras {
     pub chain_size: u16,
     pub edge_gap: i16,
     pub gaming: bool,
+    pub steam: bool,
     pub clear_body: bool,
     pub trigger: Option<PathBuf>,
     pub expand_folders: bool,

@@ -1154,6 +1154,7 @@ unsafe fn menu_for(h: HWND, index: i32, file: Option<PathBuf>) {
     };
     match id {
         8001 | 8002 => preferences::show_page(h, if id == 8001 { 7 } else { 1 }),
+        906 => desktop::collect_steam(h),
         84 => drops::pick(h),
         85 => preferences::shared_shortcuts(h),
         8003 => state(h, |s| s.p.extra.locked = !p.extra.locked),
@@ -1971,7 +1972,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
     }
     0
 }
-unsafe fn create(mut p: Panel) {
+unsafe fn create(p: Panel) {
+    let _ = create_handle(p);
+}
+unsafe fn create_handle(mut p: Panel) -> Option<HWND> {
     p.normalize();
     let (probe_w, probe_h) = if p.extra.chain {
         chain::dimensions(&p)
@@ -2014,7 +2018,7 @@ unsafe fn create(mut p: Panel) {
     );
     if h.is_null() {
         alert(nil(), "Could not create a fence.");
-        return;
+        return None;
     }
     let mut s = State {
         strip: None,
@@ -2057,6 +2061,7 @@ unsafe fn create(mut p: Panel) {
     UpdateWindow(h);
     anchor(h);
     SetTimer(h, 1, 350, None);
+    Some(h)
 }
 pub unsafe fn run() {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);

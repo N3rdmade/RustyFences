@@ -215,6 +215,9 @@ pub fn panel_menu(p: &crate::Panel, undo: bool, removable: bool) -> Menu {
     }
     m.divider();
     if p.extra.chain {
+        if p.extra.steam && !p.extra.locked {
+            m.add(906, "Rescan Steam shortcuts", false);
+        }
         m.add(63, "Daisy Chain", p.extra.daisy);
         if p.extra.daisy && !p.extra.chain_bar {
             m.add(88, "Arrange by hand", p.extra.ring_manual);
