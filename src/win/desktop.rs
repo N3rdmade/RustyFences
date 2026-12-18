@@ -1,3 +1,5 @@
+#[path = "games.rs"]
+mod games;
 use super::*;
 use std::cell::Cell;
 pub const CREATE: u32 = WM_APP + 141;
@@ -191,6 +193,9 @@ unsafe fn picker(h: HWND, pt: POINT, bounds: Option<Box2>) {
             "RustyFence · ChainLink"
         }
         .into();
+        if p.extra.gaming && !games::choose_games(h, &mut p) {
+            return;
+        }
         p.extra.chain = true;
         p.size = 64;
         p.extra.acrylic = false;

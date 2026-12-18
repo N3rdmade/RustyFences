@@ -1,5 +1,9 @@
 # Release notes
 
+## 0.41.13
+
+RustyFence · Games now offers installed launchers when creating a fence. Uncheck any you don't want, browse for custom installs, or start empty. Existing fences are unchanged.
+
 ## 0.41.12
 
 Online fonts preview as you browse. Select a family to save it privately for RustyFences.
