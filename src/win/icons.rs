@@ -89,7 +89,7 @@ unsafe fn icon_frame_of(icon: HICON) -> Option<raster::IconFrame> {
     }
     frame
 }
-// The 256 px and 48 px system image lists, by icon index.
+// The Jumbo, extra-large and standard large system image lists, by icon index.
 unsafe fn list_frame(path: *const u16, wanted: usize) -> Option<raster::IconFrame> {
     use windows::Win32::UI::{Controls::IImageList, Shell::SHGetImageList};
     let mut info: SHFILEINFOW = zeroed();
@@ -104,7 +104,7 @@ unsafe fn list_frame(path: *const u16, wanted: usize) -> Option<raster::IconFram
         return None;
     }
     let mut best: Option<raster::IconFrame> = None;
-    for list in [4, 2] {
+    for list in [4, 2, 0] {
         let Ok(images) = SHGetImageList::<IImageList>(list) else {
             continue;
         };
@@ -152,8 +152,7 @@ unsafe fn shell_bitmap(path: *const u16, size: i32) -> Option<Art> {
         {
             best = Some(frame);
         }
-        if native
-            || best
+        if best
                 .as_ref()
                 .is_some_and(|v| v.detail >= requested as usize)
         {
@@ -189,6 +188,13 @@ impl Icon {
                     size_of::<SHFILEINFOW>() as u32,
                     SHGFI_ICON | SHGFI_LARGEICON,
                 );
+                if !info.hIcon.is_null() {
+                    if let Some(f) = icon_frame_of(info.hIcon) {
+                        DestroyIcon(info.hIcon);
+                        let n = if size == 0 { f.side } else { size as usize };
+                        return Art::Pixels(raster::resize(f.pixels, f.side, f.side, n));
+                    }
+                }
                 Art::Legacy(info.hIcon)
             });
         Self {

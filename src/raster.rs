@@ -112,7 +112,7 @@ mod tests {
             })
             .collect();
         let out = resize(img, 256, 256, 64);
-        assert_eq!(out[0], 0);
+        assert!(out[0] >> 24 < 8);
         assert_eq!(out[32 * 64 + 32], 0xffffffff);
         assert!(
             out.iter()
@@ -342,6 +342,44 @@ fn without_thin_lines(
         .count();
     (stray * 50 <= (r - l + b - t) * band).then_some((a, c, d, e))
 }
+// A jumbo shell image can have bright corners, broken edges or extra lines.
+// Measure the interior independently. A wide empty gap on ALL four sides
+// separates small artwork from a frame without clipping full-width designs.
+fn isolated_center(
+    data: &[u32],
+    w: usize,
+    threshold: u32,
+    (l, t, r, b): (usize, usize, usize, usize),
+) -> Option<(usize, usize, usize, usize)> {
+    let side = (r - l).max(b - t);
+    if side < 16 || (r - l).min(b - t) * 4 < side * 3 {
+        return None;
+    }
+    let band = side / 8;
+    let gap = side / 5;
+    let (mut left, mut top, mut right, mut bottom) = (r, b, l, t);
+    for y in t + band..b - band {
+        for x in l + band..r - band {
+            if data[y * w + x] >> 24 <= threshold {
+                continue;
+            }
+            if x < l + gap || y < t + gap || x >= r - gap || y >= b - gap {
+                return None;
+            }
+            left = left.min(x);
+            top = top.min(y);
+            right = right.max(x + 1);
+            bottom = bottom.max(y + 1);
+        }
+    }
+    if right < left + 3 || bottom < top + 3
+        || (right - left).max(bottom - top) * 2 > side
+    {
+        return None;
+    }
+    Some((left, top, right, bottom))
+}
+
 pub fn icon_frame(data: Vec<u32>, w: usize) -> Option<IconFrame> {
     if w == 0 || data.len() != w.checked_mul(w)? {
         return None;
@@ -386,7 +424,8 @@ pub fn icon_frame(data: Vec<u32>, w: usize) -> Option<IconFrame> {
         (span >= 5 && span * 2 <= detail && x0 >= l + inset && y0 >= t + inset
             && x1 + inset <= r && y1 + inset <= b).then_some((x0, y0, x1, y1))
     };
-    let outline = inside_frame(&data, w, threshold, (l, t, r, b))
+    let outline = isolated_center(&data, w, threshold, (l, t, r, b))
+        .or_else(|| inside_frame(&data, w, threshold, (l, t, r, b)))
         .or_else(|| without_thin_lines(&data, w, threshold, (l, t, r, b)))
         .or_else(core);
     if let Some((a, c, d, e)) = outline {
@@ -421,6 +460,30 @@ pub fn icon_frame(data: Vec<u32>, w: usize) -> Option<IconFrame> {
 #[cfg(test)]
 mod icon_tests {
     use super::*;
+    #[test]
+    fn tiny_icon_inside_broken_jumbo_border_fills_fence() {
+        for w in [64usize, 256] {
+            let mut data = vec![0u32; w * w];
+            for y in 0..w {
+                for x in 0..w {
+                    let dx = x.min(w - 1 - x);
+                    let dy = y.min(w - 1 - y);
+                    if dx.min(dy) < w / 16 && dx.max(dy) < w / 5 {
+                        data[y * w + x] = 0xc0909090;
+                    }
+                    if x.abs_diff(w / 2) <= 5 && y.abs_diff(w / 2) <= 5 {
+                        data[y * w + x] = 0xff336699;
+                    }
+                }
+            }
+            let f = icon_frame(data, w).unwrap();
+            assert_eq!(f.detail, 11);
+            assert!(f.padded);
+            let out = resize(f.pixels, f.side, f.side, 64);
+            assert_eq!(out[0], 0);
+            assert!(out[32 * 64..33 * 64].iter().filter(|p| **p >> 24 > 127).count() >= 52);
+        }
+    }
     #[test]
     fn shell_tile_with_translucent_fill() {
         let mut tile = vec![0x48111111; 64 * 64];

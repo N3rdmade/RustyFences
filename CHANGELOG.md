@@ -1,5 +1,9 @@
 # Release notes
 
+## 0.41.17
+
+Fences enlarge tiny icons inside clear Windows frames, including irregular borders. Small shortcuts also check the standard desktop image list. Transparent PNG icons use the same automatic fitting. Original files and shortcuts stay unchanged.
+
 ## 0.41.16
 
 RustyFence · Steam uses the local Steam icon and collects desktop Steam shortcuts at creation. Right-click the fence and choose Rescan Steam shortcuts to add more. The usual Public Desktop prompt and shortcut restoration rules apply.

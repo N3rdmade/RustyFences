@@ -39,6 +39,11 @@ pub fn decode(bytes: &[u8], size: i32) -> Option<Vec<u32>> {
     } else {
         side.min(256)
     };
+    if side >= 16 && px.iter().any(|c| c >> 24 == 0) {
+        if let Some(f) = raster::icon_frame(px.clone(), side) {
+            return Some(raster::scale_frame(&f.pixels, f.side, f.side, n, n));
+        }
+    }
     Some(raster::scale_frame(&px, side, side, n, n))
 }
 pub fn encode(px: &[u32], n: usize) -> Option<Vec<u8>> {
@@ -173,4 +178,15 @@ fn portable_icon_profile() {
     bad.icons.insert("../bad".into(), STANDARD.encode(png));
     assert!(unpack(&serde_json::to_vec(&bad).unwrap(), &target).is_none());
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn padded_png_fills_slot() {
+    let mut px = vec![0; 64 * 64];
+    for y in 26..38 {
+        px[y * 64 + 26..y * 64 + 38].fill(0xff335577);
+    }
+    let out = decode(&encode(&px, 64).unwrap(), 64).unwrap();
+    assert!(out[32 * 64 + 10] >> 24 > 200);
+    assert!(out[0] >> 24 < 8);
 }
