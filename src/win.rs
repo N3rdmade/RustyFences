@@ -11,6 +11,7 @@ mod fonts;
 mod glass;
 mod gallery;
 mod icons;
+const XBOX_ITEM: &str = r"shell:AppsFolder\Microsoft.GamingApp_8wekyb3d8bbwe!Microsoft.Xbox.App";
 mod launcher;
 mod personal;
 mod pipette;

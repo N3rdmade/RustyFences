@@ -1,5 +1,9 @@
 # Release notes
 
+## 0.41.14
+
+Games now reads Xbox artwork directly from the installed app. A green X badge replaces missing or white shortcut images. Existing Xbox pins pick up the change on restart. Custom artwork still takes priority.
+
 ## 0.41.13
 
 RustyFence · Games now offers installed launchers when creating a fence. Uncheck any you don't want, browse for custom installs, or start empty. Existing fences are unchanged.

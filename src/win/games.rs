@@ -1,5 +1,4 @@
 use super::*;
-use std::path::Path;
 
 // Only probe known locations. Never enumerate whole drives or execute a candidate.
 const APPS: &[(&str, &[&str], &[&str])] = &[
@@ -39,7 +38,7 @@ unsafe fn xbox() -> Option<windows::Win32::UI::Shell::IShellLinkW> {
     use windows::Win32::{System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER},
         UI::Shell::{IShellLinkW, ShellLink}};
     let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
-    let app = wide(r"shell:AppsFolder\Microsoft.GamingApp_8wekyb3d8bbwe!Microsoft.Xbox.App");
+    let app = wide(XBOX_ITEM);
     let mut pidl = nil();
     if SHParseDisplayName(app.as_ptr(), nil(), &mut pidl, 0, nil()) < 0 || pidl.is_null() {
         return None;

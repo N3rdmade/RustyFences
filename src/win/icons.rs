@@ -269,6 +269,9 @@ impl Icon {
 // Use the local artwork specified by InternetShortcut, keeping the URL as the launch path.
 unsafe fn local_icon(path: &Path, size: i32) -> Option<Art> {
     use std::io::Read;
+    if xbox_link(path) {
+        return Some(xbox_art(size));
+    }
     if items::suffix(path,"png") && path.metadata().ok()?.len()<=16*1024*1024 {
         return artwork::decode(&fs::read(path).ok()?,size).map(Art::Pixels);
     }
@@ -309,4 +312,92 @@ unsafe fn local_icon(path: &Path, size: i32) -> Option<Art> {
         return Some(Art::Pixels(raster::resize(f.pixels, f.side, f.side, n)));
     }
     Some(Art::Legacy(icon))
+}
+
+// The app's virtual shell item has the package artwork. A saved PIDL-only
+// shortcut can instead have the generic white document icon.
+fn xbox_link(path: &Path) -> bool {
+    if !path.file_name().is_some_and(|s| s.eq_ignore_ascii_case("Xbox.lnk")) {
+        return false;
+    }
+    if path == config().with_file_name("Game Launchers").join("Xbox.lnk") {
+        return true;
+    }
+    // Alternate Start menu and desktop locations used by the Games picker.
+    ["APPDATA", "ProgramData", "USERPROFILE", "PUBLIC", "OneDrive"].iter().any(|key| {
+        let Some(root) = std::env::var_os(key) else { return false };
+        let root = PathBuf::from(root);
+        let base = match *key {
+            "APPDATA" | "ProgramData" => root.join(r"Microsoft\Windows\Start Menu\Programs"),
+            _ => root.join("Desktop"),
+        };
+        path.parent().is_some_and(|p| p == base || p == base.join("Xbox"))
+    })
+}
+
+fn has_green(pixels: &[u32]) -> bool {
+    // Ignore white/gray document tiles, transparent pixels and isolated color noise.
+    let needed = (pixels.len() / 100).max(1);
+    pixels.iter().filter(|&&c| {
+        let g = (c >> 8) & 255;
+        c >> 24 >= 96 && g > ((c >> 16) & 255) + 20 && g > (c & 255) + 20
+    }).take(needed).count() == needed
+}
+
+fn xbox_badge(size: i32) -> Art {
+    // A high-contrast local X badge when Windows has no usable color artwork.
+    let side = 256;
+    let mut pixels = vec![0; side * side];
+    for (i, pixel) in pixels.iter_mut().enumerate() {
+        let x = ((i % side) as f32 - 127.5).abs();
+        let y = ((i / side) as f32 - 127.5).abs();
+        if x*x + y*y <= 126.0*126.0 {
+            *pixel = if (x - y * 0.87).abs() < 16.0 && y <= 68.0 {
+                0xffffffff
+            } else {
+                0xff107c10
+            };
+        }
+    }
+    let n = if size > 0 { size as usize } else { side };
+    Art::Pixels(raster::resize(pixels, side, side, n))
+}
+
+unsafe fn xbox_art(size: i32) -> Art {
+    let item = wide(XBOX_ITEM);
+    if let Some(Art::Pixels(pixels)) = shell_bitmap(item.as_ptr(), size) {
+        if has_green(&pixels) {
+            return Art::Pixels(pixels);
+        }
+    }
+    xbox_badge(size)
+}
+
+#[cfg(test)]
+mod xbox_tests {
+    use super::*;
+
+    #[test]
+    fn recognizes_existing_launcher_without_recreating_it() {
+        let dir = config().with_file_name("Game Launchers");
+        assert!(xbox_link(&dir.join("Xbox.lnk")));
+        assert!(!xbox_link(&dir.join("Xbox.png")));
+        assert!(!xbox_link(&dir.join("Steam.lnk")));
+        assert!(!xbox_link(&dir.join("Other").join("Xbox.lnk")));
+    }
+
+    #[test]
+    fn rejects_white_missing_and_generic_document_images() {
+        assert!(!has_green(&[0xffffffff; 256]));
+        assert!(!has_green(&[0x0000ff00; 256]));
+        assert!(!has_green(&[0xffdcdcdc; 256]));
+        for size in [0, 32, 64, 128] {
+            let Art::Pixels(p) = xbox_badge(size) else { panic!() };
+            let n = if size == 0 { 256 } else { size as usize };
+            assert_eq!(p.len(), n*n);
+            assert!(has_green(&p));
+            assert_eq!(p[0], 0);
+            assert_eq!(p[n*n/2 + n/2], 0xffffffff);
+        }
+    }
 }
