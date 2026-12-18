@@ -1,5 +1,9 @@
 # Release notes
 
+## 0.41.15
+
+Xbox launcher pins now use the bundled silver and green icon. Custom icon choices still take priority.
+
 ## 0.41.14
 
 Games now reads Xbox artwork directly from the installed app. A green X badge replaces missing or white shortcut images. Existing Xbox pins pick up the change on restart. Custom artwork still takes priority.

@@ -335,6 +335,7 @@ fn xbox_link(path: &Path) -> bool {
     })
 }
 
+#[cfg(test)]
 fn has_green(pixels: &[u32]) -> bool {
     // Ignore white/gray document tiles, transparent pixels and isolated color noise.
     let needed = (pixels.len() / 100).max(1);
@@ -344,33 +345,11 @@ fn has_green(pixels: &[u32]) -> bool {
     }).take(needed).count() == needed
 }
 
-fn xbox_badge(size: i32) -> Art {
-    // A high-contrast local X badge when Windows has no usable color artwork.
-    let side = 256;
-    let mut pixels = vec![0; side * side];
-    for (i, pixel) in pixels.iter_mut().enumerate() {
-        let x = ((i % side) as f32 - 127.5).abs();
-        let y = ((i / side) as f32 - 127.5).abs();
-        if x*x + y*y <= 126.0*126.0 {
-            *pixel = if (x - y * 0.87).abs() < 16.0 && y <= 68.0 {
-                0xffffffff
-            } else {
-                0xff107c10
-            };
-        }
-    }
-    let n = if size > 0 { size as usize } else { side };
-    Art::Pixels(raster::resize(pixels, side, side, n))
-}
-
 unsafe fn xbox_art(size: i32) -> Art {
-    let item = wide(XBOX_ITEM);
-    if let Some(Art::Pixels(pixels)) = shell_bitmap(item.as_ptr(), size) {
-        if has_green(&pixels) {
-            return Art::Pixels(pixels);
-        }
+    if let Some(pixels) = artwork::decode(include_bytes!("xbox.png"), size) {
+        return Art::Pixels(pixels);
     }
-    xbox_badge(size)
+    shell_bitmap(wide(XBOX_ITEM).as_ptr(), size).unwrap_or(Art::Legacy(nil()))
 }
 
 #[cfg(test)]
@@ -392,12 +371,12 @@ mod xbox_tests {
         assert!(!has_green(&[0x0000ff00; 256]));
         assert!(!has_green(&[0xffdcdcdc; 256]));
         for size in [0, 32, 64, 128] {
-            let Art::Pixels(p) = xbox_badge(size) else { panic!() };
+            let Art::Pixels(p) = (unsafe { xbox_art(size) }) else { panic!() };
             let n = if size == 0 { 256 } else { size as usize };
             assert_eq!(p.len(), n*n);
             assert!(has_green(&p));
             assert_eq!(p[0], 0);
-            assert_eq!(p[n*n/2 + n/2], 0xffffffff);
+            assert_eq!(p[n*n/2 + n/2] >> 24, 255);
         }
     }
 }
