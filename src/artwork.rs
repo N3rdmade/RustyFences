@@ -188,5 +188,5 @@ fn padded_png_fills_slot() {
     }
     let out = decode(&encode(&px, 64).unwrap(), 64).unwrap();
     assert!(out[32 * 64 + 10] >> 24 > 200);
-    assert!(out[0] >> 24 < 8);
+    assert_eq!(out[0], 0);
 }

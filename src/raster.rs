@@ -60,6 +60,11 @@ pub fn scale_frame(data: &[u32], w: usize, h: usize, n: usize, m: usize) -> Vec<
                     out[c] += color[c] as f32 * k
                 }
             }
+            // A negative horizontal Lanczos lobe multiplied by a negative
+            // vertical lobe can resurrect a pixel in a transparent corner.
+            if n > w && out[3] < 0.0 {
+                *out = [0.0; 4];
+            }
         }
     }
     let mut output = Vec::with_capacity(n * m);
@@ -112,7 +117,7 @@ mod tests {
             })
             .collect();
         let out = resize(img, 256, 256, 64);
-        assert!(out[0] >> 24 < 8);
+        assert_eq!(out[0], 0);
         assert_eq!(out[32 * 64 + 32], 0xffffffff);
         assert!(
             out.iter()
