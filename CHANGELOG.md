@@ -1,5 +1,17 @@
 # Release notes
 
+## 0.42.0-beta.5 (beta)
+
+Test build. Get it from Settings, About & updates, Update channel, Beta. Choose Stable there to go back to the working build.
+
+- **Fences remember where they were for every screen set-up.** Change the resolution, the scale or the monitors and the fences still move to fit, but each one now remembers its place for the set-up it came from. Go back to the earlier set-up and every fence returns to the exact spot, size and edge it had, instead of staying where the squeeze left it. This is kept inside each fence, so it is in every backup and every saved profile too.
+- **A copy from just before a screen change.** The first time RustyFences sees a different set-up it keeps a copy of the layout as it was, apart from the numbered backups, so that later saves can never push it out. Restore backup lists it as **Before the last screen change**.
+- **A screen change no longer uses up your backups.** Fitting the fences to a new screen used to save once per fence, which filled all ten numbered backups with half-moved layouts within a second. The fit is now saved once, without rotating the backups.
+- **A fourth saved profile with a name you choose.** Save profile and Load profile now list **Gaming**, **Work**, **General** and a fourth slot. The first time you save into the fourth slot it asks for a name; use **Rename fourth profile…** in either menu to change it later. Names are tidied to one line of up to 32 characters. The saved profiles and backups now show how long ago they were made.
+- **Backups carry your pictures, wherever they are.** Custom icons and art are packed into backups and profiles even when the picture file is somewhere other than RustyFences' own icon folder (PNG, ICO, JPG, BMP, GIF, WebP, SVG, up to 4 MB each). When you restore, a picture that is still where it was is left alone; one that is missing, such as on another computer, is put back from the backup.
+- **Not in backups, on purpose:** your SteamGridDB key, the update channel and the automatic-update choice, and downloaded fonts (they are fetched again when needed).
+- Fences that were already squeezed by a screen change before this build have no remembered place yet. Use an older backup or profile made before the change to put them back; from this build on, every set-up is remembered.
+
 ## 0.42.0-beta.4 (beta)
 
 Test build. Get it from Settings, About & updates, Update channel, Beta. Choose Stable there to go back to the working build.

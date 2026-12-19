@@ -215,51 +215,117 @@ unsafe fn search(h: HWND) {
         launch(h, p.into())
     }
 }
-pub unsafe fn profile(h: HWND, op: i32) {
-    let mut m = Menu::default();
-    let folder = if op == 112 { "backups" } else { "profiles" };
-    let dir = config().with_file_name(folder);
-    let names: Vec<String> = if op == 112 {
-        (1..=10).map(|i| format!("backup-{i}")).collect()
-    } else {
-        ["Gaming", "Work", "General"]
-            .iter()
-            .map(|v| v.to_string())
-            .collect()
+/// The fourth saved layout keeps a name of the person's choosing next to it.
+fn custom_name(dir: &std::path::Path) -> String {
+    fs::read_to_string(dir.join(format!("{}.name", features::CUSTOM_PROFILE)))
+        .ok()
+        .and_then(|v| features::profile_name(&v))
+        .unwrap_or_else(|| features::CUSTOM_PROFILE.to_owned())
+}
+/// Asks for a name for the fourth saved layout and keeps it. The name now in use is kept if the
+/// person cancels or gives one that is not usable.
+unsafe fn rename_custom(h: HWND, dir: &std::path::Path) -> Option<String> {
+    let name = input(
+        h,
+        "Name your fourth profile   •   Enter to keep   /   Esc to cancel",
+        &custom_name(dir),
+        &[],
+    )?;
+    let Some(name) = features::profile_name(&name) else {
+        alert(h, "Type a name for the profile.");
+        return None;
     };
-    for (i, name) in names.iter().enumerate() {
-        if op == 110 || dir.join(format!("{name}.json")).exists() {
-            let title = dir
-                .join(format!("{name}.json"))
-                .metadata()
-                .and_then(|v| v.modified())
-                .ok()
-                .and_then(|t| t.elapsed().ok())
-                .map(|d| {
-                    let mins = d.as_secs() / 60;
-                    let age = match mins {
-                        0 => "Just now".to_owned(),
-                        1..=59 => format!("{mins} min ago"),
-                        60..=1439 => format!("{} h ago", mins / 60),
-                        _ => format!("{} d ago", mins / 1440),
-                    };
-                    format!("{name}   ·   {age}")
-                })
-                .unwrap_or_else(|| name.clone());
-            m.add(i as i32 + 100, title, false);
+    if fs::create_dir_all(dir)
+        .and_then(|_| {
+            features::write_synced(
+                &dir.join(format!("{}.name", features::CUSTOM_PROFILE)),
+                name.as_bytes(),
+            )
+        })
+        .is_err()
+    {
+        alert(h, "Could not save the profile name.");
+        return None;
+    }
+    Some(name)
+}
+fn age(path: &std::path::Path) -> Option<String> {
+    let mins = path.metadata().ok()?.modified().ok()?.elapsed().ok()?.as_secs() / 60;
+    Some(match mins {
+        0 => "Just now".to_owned(),
+        1..=59 => format!("{mins} min ago"),
+        60..=1439 => format!("{} h ago", mins / 60),
+        _ => format!("{} d ago", mins / 1440),
+    })
+}
+pub unsafe fn profile(h: HWND, op: i32) {
+    let backups = op == 112;
+    let folder = if backups { "backups" } else { "profiles" };
+    let dir = config().with_file_name(folder);
+    const RENAME: i32 = 200;
+    let (file, label) = loop {
+        let mut m = Menu::default();
+        // The files, and the names they are shown under.
+        let slots: Vec<(String, String)> = if backups {
+            (1..=10)
+                .map(|i| (format!("backup-{i}"), format!("backup-{i}")))
+                .chain([(
+                    "before-screen-change".to_owned(),
+                    "Before the last screen change".to_owned(),
+                )])
+                .collect()
+        } else {
+            let mut all: Vec<_> = features::PROFILES
+                .iter()
+                .map(|v| (v.to_string(), v.to_string()))
+                .collect();
+            all.push((features::CUSTOM_PROFILE.to_owned(), custom_name(&dir)));
+            all
+        };
+        let mut shown = 0;
+        for (i, (file, label)) in slots.iter().enumerate() {
+            let path = dir.join(format!("{file}.json"));
+            if op == 110 || path.exists() {
+                let title = match age(&path) {
+                    Some(age) => format!("{label}   ·   {age}"),
+                    None => label.clone(),
+                };
+                m.add(i as i32 + 100, title, false);
+                shown += 1;
+            }
         }
-    }
-    if m.rows.is_empty() {
-        alert(h, "No saved layouts are available yet.");
-        return;
-    }
-    let n = popup(h, m);
-    if n < 100 {
-        return;
-    }
-    let path = dir.join(format!("{}.json", names[(n - 100) as usize]));
+        if !backups {
+            if shown > 0 {
+                m.divider();
+            }
+            m.add(RENAME, "Rename fourth profile…", false);
+        }
+        if shown == 0 && backups {
+            alert(h, "No saved layouts are available yet.");
+            return;
+        }
+        let n = popup(h, m);
+        if n == RENAME {
+            rename_custom(h, &dir);
+            continue;
+        }
+        if !(100..100 + slots.len() as i32).contains(&n) {
+            return;
+        }
+        break slots[(n - 100) as usize].clone();
+    };
+    let path = dir.join(format!("{file}.json"));
     if op == 110 {
-        if path.exists() && !confirm(h, "Replace the saved profile?") {
+        let custom = file == features::CUSTOM_PROFILE;
+        let mut label = label;
+        if custom && !dir.join(format!("{file}.name")).exists() {
+            // The first time, the fourth profile gets its name.
+            match rename_custom(h, &dir) {
+                Some(name) => label = name,
+                None => return,
+            }
+        }
+        if path.exists() && !confirm(h, &format!("Replace the saved profile {label}?")) {
             return;
         }
         let data = WINDOWS.with(|v| {
@@ -277,11 +343,7 @@ pub unsafe fn profile(h: HWND, op: i32) {
         } else {
             MessageBoxW(
                 h,
-                wide(format!(
-                    "Saved the current layout to {}.",
-                    names[(n - 100) as usize]
-                ))
-                .as_ptr(),
+                wide(format!("Saved the current layout to {label}.")).as_ptr(),
                 wide("RustyFences").as_ptr(),
                 MB_ICONINFORMATION,
             );

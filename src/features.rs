@@ -117,6 +117,31 @@ pub fn recover(dir: &Path) -> Option<(u8, Vec<Panel>)> {
         (!panels.is_empty()).then_some((i, panels))
     })
 }
+/// The saved layouts everyone gets, and the file name of the fourth, whose name the person picks.
+pub const PROFILES: [&str; 3] = ["Gaming", "Work", "General"];
+pub const CUSTOM_PROFILE: &str = "Custom";
+/// A profile name as it will be kept: no control characters, single spaces, at most 32 letters.
+/// Nothing for a name that is empty once cleaned up.
+pub fn profile_name(raw: &str) -> Option<String> {
+    let name = raw
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let name: String = name.chars().take(32).collect();
+    let name = name.trim().to_owned();
+    (!name.is_empty()).then_some(name)
+}
+/// Keeps `data` as `dir/name.json`, replacing an earlier one. Unlike the numbered backups it is
+/// never pushed out by later saves.
+pub fn snapshot(dir: &Path, name: &str, data: &[u8]) -> std::io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let tmp = dir.join("pending.tmp");
+    write_synced(&tmp, &artwork::pack(data, &dir.with_file_name("Icons")))?;
+    fs::rename(tmp, dir.join(format!("{name}.json")))
+}
 pub fn backup(dir: &Path, old: &[u8], new: &[u8]) -> std::io::Result<()> {
     if old == new || serde_json::from_slice::<Vec<Panel>>(old).map_or(true, |p| p.is_empty()) {
         return Ok(());
@@ -135,6 +160,36 @@ pub fn backup(dir: &Path, old: &[u8], new: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn profile_names_are_cleaned_up() {
+        assert_eq!(profile_name("  Streaming  ").as_deref(), Some("Streaming"));
+        assert_eq!(profile_name("Movie\tnight\n").as_deref(), Some("Movie night"));
+        assert_eq!(profile_name("a   b").as_deref(), Some("a b"));
+        assert_eq!(profile_name("Ünïcode ✓").as_deref(), Some("Ünïcode ✓"));
+        assert_eq!(profile_name("   "), None);
+        assert_eq!(profile_name("\u{7}\u{0}"), None);
+        let long = profile_name(&"x".repeat(80)).unwrap();
+        assert_eq!(long.chars().count(), 32);
+        // Cut in the middle of a space, the space does not stay.
+        assert_eq!(profile_name(&format!("{} y", "x".repeat(31))).unwrap().chars().count(), 31);
+    }
+    #[test]
+    fn snapshots_are_not_pushed_out_by_backups() {
+        let d = std::env::temp_dir().join(format!("rf-snap-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let dir = d.join("backups");
+        let one = serde_json::to_vec(&[Panel::default()]).unwrap();
+        snapshot(&dir, "before-screen-change", &one).unwrap();
+        for i in 0..25 {
+            let mut p = Panel::default();
+            p.x = i;
+            backup(&dir, &serde_json::to_vec(&[p]).unwrap(), b"new").unwrap();
+        }
+        let kept = fs::read(dir.join("before-screen-change.json")).unwrap();
+        assert_eq!(artwork::unpack(&kept, &d.join("Icons")).unwrap()[0].x, Panel::default().x);
+        assert!(!dir.join("backup-11.json").exists());
+        fs::remove_dir_all(d).unwrap();
+    }
     #[test]
     fn rule() {
         assert!(matches(Path::new("A.PDF"), "doc,pdf"));

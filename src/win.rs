@@ -184,6 +184,81 @@ unsafe fn save() {
     persist_except(&[]);
 }
 unsafe fn persist_except(excluded: &[HWND]) -> bool {
+    persist(excluded, true)
+}
+/// The monitors as one name (see `displays`).
+unsafe fn display_key() -> String {
+    unsafe extern "system" fn each(m: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> BOOL {
+        let list = &mut *(data as *mut Vec<(Box2, Box2)>);
+        let mut mi: MONITORINFO = zeroed();
+        mi.cbSize = size_of::<MONITORINFO>() as u32;
+        if GetMonitorInfoW(m, &mut mi) != 0 {
+            list.push((bx(mi.rcMonitor), bx(mi.rcWork)));
+        }
+        1
+    }
+    let mut list: Vec<(Box2, Box2)> = vec![];
+    EnumDisplayMonitors(nil(), null(), Some(each), &mut list as *mut _ as LPARAM);
+    displays::key(&list)
+}
+thread_local! {static LIVE_KEY:RefCell<(u64,String)>=const{RefCell::new((0,String::new()))};}
+thread_local! {static SNAPPED:RefCell<String>=const{RefCell::new(String::new())};}
+/// `display_key`, looked up at most a few times a second.
+unsafe fn live_key() -> String {
+    let now = GetTickCount64();
+    LIVE_KEY.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.1.is_empty() || now.wrapping_sub(c.0) > 400 {
+            *c = (now, display_key());
+        }
+        c.1.clone()
+    })
+}
+/// The screen set-up is changing to `key`. The saved layout is still the one from before, so
+/// keep it where no later save can push it out (Restore backup shows it as "Before the last
+/// screen change").
+unsafe fn snapshot_before_change(key: &str) {
+    if SNAPPED.with(|s| std::mem::replace(&mut *s.borrow_mut(), key.to_owned())) == key {
+        return;
+    }
+    let path = config();
+    if let Ok(old) = fs::read(&path) {
+        if features::parse_layout(&old).is_ok_and(|p| !p.is_empty()) {
+            let _ = features::snapshot(&path.with_file_name("backups"), SCREEN_SNAPSHOT, &old);
+        }
+    }
+}
+const SCREEN_SNAPSHOT: &str = "before-screen-change";
+/// Saves the layout. `rotate` also pushes the layout it replaces into the numbered backups.
+unsafe fn persist(excluded: &[HWND], rotate: bool) -> bool {
+    // Note where each fence that is in its place is on this screen set-up, so the set-up can be
+    // returned to later whatever happens to the fences in between.
+    let key = display_key();
+    if !key.is_empty() {
+        let handles = WINDOWS.with(|v| {
+            v.borrow()
+                .iter()
+                .filter(|(k, _)| !excluded.contains(k))
+                .map(|(k, _)| *k)
+                .collect::<Vec<_>>()
+        });
+        for k in handles {
+            let mut r = zeroed();
+            if GetWindowRect(k, &mut r) == 0 {
+                continue;
+            }
+            let area = panel_work(k, &r);
+            state(k, |s| {
+                if s.p.area == Some(area) {
+                    s.p.settle(&key);
+                    if let Some(kept) = s.saved_style.as_mut() {
+                        kept.home_key = s.p.home_key.clone();
+                        kept.homes = s.p.homes.clone();
+                    }
+                }
+            });
+        }
+    }
     let path = config();
     let tmp = path.with_extension("tmp");
     let mut used = vec![];
@@ -205,7 +280,7 @@ unsafe fn persist_except(excluded: &[HWND]) -> bool {
         )
         .unwrap()
     });
-    if let Ok(old) = fs::read(&path) {
+    if let Some(old) = fs::read(&path).ok().filter(|_| rotate) {
         if let Err(_) = features::backup(&path.with_file_name("backups"), &old, &data) {
             alert(nil(), "Backup failed. Layout was not overwritten.");
             return false;
@@ -341,16 +416,37 @@ unsafe fn changed_area(h: HWND) {
     let mut r = zeroed();
     GetWindowRect(h, &mut r);
     let new = panel_work(h, &r);
+    let key = live_key();
+    // The work area changed, or the fence is from another screen set-up.
+    let (stale, new_setup) = state(h, |s| {
+        let other = !key.is_empty() && !s.p.home_key.is_empty() && s.p.home_key != key;
+        (!s.busy && (s.p.area != Some(new) || other), other)
+    });
+    if !stale {
+        return;
+    }
+    if new_setup {
+        snapshot_before_change(&key);
+    }
     let moved = state(h, |s| {
-        if s.busy || s.p.area == Some(new) {
+        if s.busy {
             return false;
         }
-        update_area(&mut s.p, new);
-        true
+        let before = (s.p.x, s.p.y, s.p.w, s.p.h, s.p.area);
+        // Back on a set-up it has been on: where it was. A new one: fitted to the screen.
+        if !key.is_empty() {
+            s.p.arrive(&key);
+        }
+        if s.p.area != Some(new) {
+            update_area(&mut s.p, new);
+        }
+        before != (s.p.x, s.p.y, s.p.w, s.p.h, s.p.area)
     });
     if moved {
         place(h);
-        save()
+        // One fence after another follows the screen: do not push the numbered backups out with
+        // layouts that are only half moved.
+        persist(&[], false);
     }
 }
 unsafe fn place(h: HWND) {
@@ -2053,6 +2149,15 @@ unsafe fn create(p: Panel) {
 }
 unsafe fn create_handle(mut p: Panel) -> Option<HWND> {
     p.normalize();
+    // A fence from a file made on another screen set-up goes where it was on this one, if it has
+    // been here.
+    let key = display_key();
+    if !key.is_empty() {
+        if !p.home_key.is_empty() && p.home_key != key {
+            snapshot_before_change(&key);
+        }
+        p.arrive(&key);
+    }
     let (probe_w, probe_h) = if p.extra.chain {
         chain::dimensions(&p)
     } else {

@@ -69,18 +69,49 @@ pub fn encode(px: &[u32], n: usize) -> Option<Vec<u8>> {
     writer.finish().ok()?;
     Some(out)
 }
-fn name(bytes: &[u8]) -> String {
-    format!("{:x}.png", Sha256::digest(bytes))
+fn hash(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
 }
+/// Picture types a backup carries along, and the largest picture it takes.
+const KINDS: [&str; 8] = ["png", "ico", "jpg", "jpeg", "bmp", "gif", "webp", "svg"];
+const LARGEST: u64 = 4 * 1024 * 1024;
+/// All the pictures of one backup together.
+const ALL: usize = 64 * 1024 * 1024;
 pub fn store(dir: &Path, bytes: &[u8]) -> Option<PathBuf> {
+    store_as(dir, bytes, "png")
+}
+fn store_as(dir: &Path, bytes: &[u8], kind: &str) -> Option<PathBuf> {
     fs::create_dir_all(dir).ok()?;
-    let path = dir.join(name(bytes));
+    let path = dir.join(format!("{}.{kind}", hash(bytes)));
     if fs::read(&path).ok().as_deref() != Some(bytes) {
         let tmp = path.with_extension("part");
         features::write_synced(&tmp, bytes).ok()?;
         fs::rename(tmp, &path).ok()?;
     }
     Some(path)
+}
+/// Whether `bytes` start like a picture of this kind.
+fn looks_like(kind: &str, b: &[u8]) -> bool {
+    match kind {
+        "png" => b.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "ico" => b.starts_with(&[0, 0, 1, 0]),
+        "jpg" | "jpeg" => b.starts_with(&[0xff, 0xd8, 0xff]),
+        "bmp" => b.starts_with(b"BM"),
+        "gif" => b.starts_with(b"GIF8"),
+        "webp" => b.len() > 12 && &b[..4] == b"RIFF" && &b[8..12] == b"WEBP",
+        "svg" => {
+            let head = &b[..b.len().min(1024)];
+            let head = head.strip_prefix(b"\xef\xbb\xbf").unwrap_or(head);
+            head.iter().find(|c| !c.is_ascii_whitespace()) == Some(&b'<')
+        }
+        _ => false,
+    }
+}
+/// The kind of picture a backup's key names: `<sha256>.<kind>`.
+fn kind_of(key: &str) -> Option<&str> {
+    let (stem, kind) = key.split_once('.')?;
+    (stem.len() == 64 && stem.bytes().all(|c| c.is_ascii_hexdigit()) && KINDS.contains(&kind))
+        .then_some(kind)
 }
 fn visit(panels: &mut [Panel], f: &mut impl FnMut(&mut PathBuf)) {
     for p in panels {
@@ -100,60 +131,95 @@ fn visit(panels: &mut [Panel], f: &mut impl FnMut(&mut PathBuf)) {
 struct Archive {
     panels: Vec<Panel>,
     icons: BTreeMap<String, String>,
+    /// For pictures that were kept somewhere other than the Icons folder: where each came from,
+    /// and the entry of `icons` that holds it.
+    #[serde(default)]
+    files: BTreeMap<String, String>,
 }
+/// A layout with every custom picture it uses inside it, wherever the pictures are kept on this
+/// computer, so that it can be restored on another one or after the pictures are gone.
 pub fn pack(data: &[u8], dir: &Path) -> Vec<u8> {
     let Ok(mut panels) = features::parse_layout(data) else {
         return data.to_vec();
     };
     let mut icons = BTreeMap::new();
+    let mut files = BTreeMap::new();
+    let mut total = 0;
     visit(&mut panels, &mut |path| {
-        if path.parent() != Some(dir) {
+        let from = path.to_string_lossy().into_owned();
+        if files.contains_key(&from) {
             return;
         }
-        let Some(key) = path.file_name().and_then(|v| v.to_str()) else {
+        let Some(kind) = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .filter(|e| KINDS.contains(&e.as_str()))
+        else {
             return;
         };
-        if key.len() != 68 || !key.ends_with(".png") || icons.contains_key(key) {
+        if path.metadata().map_or(true, |m| !m.is_file() || m.len() > LARGEST) {
             return;
         }
-        if let Ok(bytes) = fs::read(&*path) {
-            if name(&bytes) == key {
-                icons.insert(key.to_owned(), STANDARD.encode(bytes));
+        let Ok(bytes) = fs::read(&*path) else { return };
+        if !looks_like(&kind, &bytes) {
+            return;
+        }
+        let key = format!("{}.{kind}", hash(&bytes));
+        if !icons.contains_key(&key) {
+            if total + bytes.len() > ALL {
+                return;
             }
+            total += bytes.len();
+            icons.insert(key.clone(), STANDARD.encode(bytes));
+        }
+        // Pictures in the Icons folder are named by what is in them and found again by name.
+        if path.parent() != Some(dir) || path.file_name().and_then(|v| v.to_str()) != Some(&key) {
+            files.insert(from, key);
         }
     });
     if icons.is_empty() {
         return data.to_vec();
     }
-    serde_json::to_vec(&Archive { panels, icons }).unwrap_or_else(|_| data.to_vec())
+    serde_json::to_vec(&Archive { panels, icons, files }).unwrap_or_else(|_| data.to_vec())
 }
 pub fn unpack(data: &[u8], dir: &Path) -> Option<Vec<Panel>> {
     if let Ok(old) = features::parse_layout(data) {
         return Some(old);
     }
-    let Archive { mut panels, icons } = serde_json::from_slice(data).ok()?;
-    if panels.is_empty() {
+    let Archive { mut panels, icons, files } = serde_json::from_slice(data).ok()?;
+    if panels.is_empty() || icons.len() > 4096 {
         return None;
     }
     let mut paths = BTreeMap::new();
     for (key, encoded) in icons {
-        if encoded.len() > 1024 * 1024 {
+        if encoded.len() > LARGEST as usize * 4 / 3 + 16 {
             return None;
         }
         let bytes = STANDARD.decode(encoded).ok()?;
-        if key != name(&bytes) {
+        let kind = kind_of(&key)?.to_owned();
+        if key != format!("{}.{kind}", hash(&bytes)) || !looks_like(&kind, &bytes) {
             return None;
         }
-        decode(&bytes, 16)?;
-        paths.insert(key, store(dir, &bytes)?);
+        if kind == "png" {
+            decode(&bytes, 16)?;
+        }
+        let stored = store_as(dir, &bytes, &kind)?;
+        paths.insert(key, stored);
     }
     visit(&mut panels, &mut |p| {
+        let from = p.to_string_lossy().into_owned();
         if let Some(dest) = p
             .file_name()
             .and_then(|s| s.to_str())
             .and_then(|key| paths.get(key))
         {
             *p = dest.clone();
+        } else if let Some(dest) = files.get(&from).and_then(|key| paths.get(key)) {
+            // A picture kept somewhere else is only replaced when it is no longer there.
+            if !p.is_file() {
+                *p = dest.clone();
+            }
         }
     });
     Some(panels)
@@ -185,6 +251,49 @@ fn portable_icon_profile() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[test]
+fn pictures_kept_anywhere_travel_with_the_backup() {
+    let root = std::env::temp_dir().join(format!("rf-anywhere-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let pictures = root.join("My Pictures");
+    fs::create_dir_all(&pictures).unwrap();
+    let ico = pictures.join("game.ico");
+    let ico_bytes = [&[0u8, 0, 1, 0, 1, 0][..], &[7; 40]].concat();
+    fs::write(&ico, &ico_bytes).unwrap();
+    let jpg = pictures.join("cover.JPG");
+    fs::write(&jpg, [&[0xffu8, 0xd8, 0xff, 0xe0][..], &[9; 30]].concat()).unwrap();
+    let fake = pictures.join("not.png");
+    fs::write(&fake, b"this is text").unwrap();
+    let big = pictures.join("big.bmp");
+    fs::write(&big, [&b"BM"[..], &vec![0; LARGEST as usize]].concat()).unwrap();
+    let mut panel = Panel::default();
+    for f in [&ico, &jpg, &fake, &big] {
+        panel.extra.art.push(("x.lnk".into(), f.clone()));
+    }
+    let saved = pack(&serde_json::to_vec(&[panel]).unwrap(), &root.join("Icons"));
+    let archive: Archive = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(archive.icons.len(), 2, "only real pictures of a sensible size");
+    // Still there: the person's own files are left as they are.
+    let same = unpack(&saved, &root.join("Icons")).unwrap();
+    assert_eq!(same[0].extra.art[0].1, ico);
+    // Gone, or on another computer: the copies in the backup take their place.
+    fs::remove_dir_all(&pictures).unwrap();
+    let there = root.join("Elsewhere");
+    let restored = unpack(&saved, &there).unwrap();
+    let art = &restored[0].extra.art;
+    assert!(art[0].1.starts_with(&there) && art[0].1.extension().unwrap() == "ico");
+    assert_eq!(fs::read(&art[0].1).unwrap(), ico_bytes);
+    assert!(art[1].1.starts_with(&there) && art[1].1.extension().unwrap() == "jpg");
+    assert_eq!(art[2].1, fake);
+    assert_eq!(art[3].1, big);
+    // A picture whose name does not match what is in it is refused.
+    let mut bad: Archive = serde_json::from_slice(&saved).unwrap();
+    let (key, value) = bad.icons.iter().next().map(|(k, v)| (k.clone(), v.clone())).unwrap();
+    bad.icons.remove(&key);
+    bad.icons.insert(format!("{}.ico", "0".repeat(64)), value);
+    assert!(unpack(&serde_json::to_vec(&bad).unwrap(), &there).is_none());
+    fs::remove_dir_all(root).unwrap();
+}
 #[test]
 fn padded_png_fills_slot() {
     let mut px = vec![0; 64 * 64];

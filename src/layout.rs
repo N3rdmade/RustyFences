@@ -104,6 +104,8 @@ impl Panel {
         self.w = p.w;
         self.h = p.h;
         self.area = p.area;
+        self.home_key = p.home_key.clone();
+        self.homes = p.homes.clone();
         self.extra.edge_gap = p.extra.edge_gap;
         self.hover = p.hover;
         self.rolled = p.rolled;

@@ -4,6 +4,7 @@ mod artwork;
 mod arrange;
 mod chain;
 mod dashboard;
+mod displays;
 mod features;
 mod flyout;
 mod glide;
@@ -60,6 +61,12 @@ struct Panel {
     motion_version: u8,
     #[serde(default)]
     area: Option<motion::Box2>,
+    /// The screen set-up (see `displays`) that `x`, `y`, `w`, `h` and `area` belong to.
+    #[serde(default)]
+    home_key: String,
+    /// Where this fence was on each screen set-up it has been on.
+    #[serde(default)]
+    homes: Vec<displays::Home>,
     #[serde(default = "default_radius")]
     radius: i32,
     theme: usize,
@@ -98,6 +105,8 @@ impl Default for Panel {
             hover: true,
             motion_version: 1,
             area: None,
+            home_key: String::new(),
+            homes: vec![],
             radius: default_radius(),
             theme: 0,
             transparency: 10,
