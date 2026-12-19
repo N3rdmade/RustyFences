@@ -2,12 +2,14 @@ name: Build installer
 
 # Every push builds and tests the app and produces the installer as a downloadable
 # artifact. Pushes to main also publish the installer and latest.json into the
-# repository, which is what the in-app "Check for updates" button reads.
-# A version is published once: bump the version in Cargo.toml for each release.
+# repository, which is what the in-app "Check for updates" button reads (stable channel).
+# Pushes to the beta branch do the same on that branch (beta channel: Settings, About & updates).
+# A version is published once: bump the version in Cargo.toml for each release. Beta builds are
+# versioned like 0.42.0-beta.1 and sort before the release they lead up to.
 
 on:
   push:
-    branches: [main, shortcut-fix]
+    branches: [main, beta, shortcut-fix]
   workflow_dispatch:
 
 permissions:
@@ -33,10 +35,12 @@ jobs:
         shell: pwsh
         run: |
           $v = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
-          $short = ($v -split '\.')[0..1] -join '.'
+          # The numbers only (0.42.0 for 0.42.0-beta.1): Windows file versions cannot hold text.
+          $num = ($v -split '-')[0]
+          $short = ($num -split '\.')[0..1] -join '.'
           Write-Host "Version $v"
           $nsi = Get-Content setup.nsi -Raw
-          $nsi = $nsi -replace '0\.41\.0\.0', "$v.0"
+          $nsi = $nsi -replace '0\.41\.0\.0', "$num.0"
           $nsi = $nsi -replace '0\.41\.0', $v
           $nsi = $nsi -replace '0\.41(?!\.)', $short
           Set-Content setup.nsi $nsi -Encoding utf8
@@ -63,7 +67,7 @@ jobs:
           path: dist/*
 
       - name: Publish for in-app updates
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta'
         shell: pwsh
         run: |
           if (Test-Path "downloads\$env:INSTALLER") {
@@ -84,4 +88,4 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -f "downloads/$env:INSTALLER" latest.json
           git commit -m "Publish RustyFences $env:VERSION installer"
-          git push
+          git push origin "HEAD:$env:GITHUB_REF_NAME"

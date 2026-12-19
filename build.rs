@@ -8,7 +8,8 @@ fn main() {
         return;
     }
     let version = env::var("CARGO_PKG_VERSION").unwrap();
-    let commas = version.replace('.', ",");
+    // A beta such as 0.42.0-beta.1 still needs plain numbers here.
+    let commas = version.split('-').next().unwrap().replace('.', ",");
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let rc = out.join("version.rc");
     fs::write(&rc, format!(r#"1 VERSIONINFO

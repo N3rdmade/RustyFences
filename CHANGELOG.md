@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.41.18
+
+- **Update channel: Stable or Beta.** Settings, About & updates now has an **Update channel** row. Choose **Beta** to install the newest test build, which carries new features that are still being tried out. Choose **Stable** to go back to the working build, even if the beta you are on has a higher version number. Either way it asks before it installs, and your fences and settings are left alone.
+- Beta builds are named like `0.42.0-beta.1` and are checked with the same SHA-256 and size checks as every release. The stable feed refuses to deliver a beta build.
+- The **Release notes on GitHub** button opens the notes for the channel you follow.
+
 ## 0.41.17
 
 Fences enlarge tiny icons inside clear Windows frames, including irregular borders. Small shortcuts also check the standard desktop image list. Transparent PNG icons use the same automatic fitting. Original files and shortcuts stay unchanged.

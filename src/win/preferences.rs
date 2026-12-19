@@ -426,16 +426,28 @@ impl Ui {
                 );
                 self.row(
                     dc,
-                    265,
+                    255,
                     "Automatic updates",
                     702,
                     &["Off", "On"],
                     updates::enabled() as usize,
                 );
+                // Which build line to follow. Choosing one installs its latest build, even if
+                // that is older than the one running, so a beta can always be undone.
+                round(dc, rect(220, 305, 800, 349), CARD, 7);
+                label(dc, "Update channel", rect(235, 310, 450, 344), TEXT, false, false);
+                let beta = updates::channel() == crate::release::Channel::Beta;
+                self.chip(dc, rect(470, 311, 623, 343), 705, "Stable", !beta);
+                self.chip(dc, rect(631, 311, 784, 343), 706, "Beta", beta);
                 label(
                     dc,
-                    &updates::notes(),
-                    rect(230, 310, 792, 348),
+                    &if beta {
+                        "Beta builds have new features still being tested. Choose Stable to go back to the working build."
+                            .to_string()
+                    } else {
+                        updates::notes()
+                    },
+                    rect(230, 356, 792, 394),
                     DIM,
                     false,
                     false,
@@ -443,7 +455,7 @@ impl Ui {
                 label(
                     dc,
                     "RustyFiles",
-                    rect(230, 370, 507, 398),
+                    rect(230, 410, 507, 438),
                     TEXT,
                     true,
                     false,
@@ -453,12 +465,12 @@ impl Ui {
                     &rusty::find()
                         .map(|p| p.display().to_string())
                         .unwrap_or("Auto-detect running RustyFiles".into()),
-                    rect(231, 405, 600, 442),
+                    rect(231, 445, 600, 482),
                     DIM,
                     false,
                     false,
                 );
-                self.chip(dc, rect(610, 405, 791, 442), 704, "Set EXE path…", false);
+                self.chip(dc, rect(610, 445, 791, 482), 704, "Set EXE path…", false);
             }
             10 => self.emulators(dc, p),
             9 => {
@@ -1366,7 +1378,7 @@ unsafe fn change(win: HWND, h: HWND, id: i32, x: i32) {
         InvalidateRect(win, null(), 0);
         return;
     }
-    if (700..=704).contains(&id) {
+    if (700..=706).contains(&id) {
         match id {
             700 => {
                 if updates::ready() {
@@ -1377,6 +1389,8 @@ unsafe fn change(win: HWND, h: HWND, id: i32, x: i32) {
             }
             701 => updates::website(win),
             702 | 703 => updates::toggle(),
+            705 => updates::switch_to(crate::release::Channel::Stable),
+            706 => updates::switch_to(crate::release::Channel::Beta),
             _ => {
                 rusty::configure(win);
             }
