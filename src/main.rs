@@ -17,6 +17,7 @@ mod settings_nav;
 mod shortcuts;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod stash;
+mod steam;
 mod style;
 #[cfg(windows)]
 use motion::*;

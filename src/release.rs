@@ -119,8 +119,11 @@ mod tests {
     #[test]
     fn compare() {
         let stable = |v: &str| build(v, Channel::Stable).unwrap();
-        assert!(!stable(CURRENT).offered(CURRENT, false));
-        assert!(!stable("0.9.0").offered(CURRENT, false));
+        // Whatever version this is built as, it is not offered to itself.
+        assert!(version(CURRENT).is_some());
+        assert!(!stable("0.41.10").offered("0.41.10", false));
+        assert!(!stable("0.9.0").offered("0.41.10", false));
+        assert!(stable("1.0.0").offered("0.41.10", false));
         assert!(stable("1.0.0").offered(CURRENT, false));
         assert!(version("0.100.0") > version("0.99.1"));
         assert!(version("0.41.10") > version("0.41.9"));

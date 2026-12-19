@@ -1,5 +1,14 @@
 # Release notes
 
+## 0.42.0-beta.1 (beta)
+
+Test build. Get it from Settings, About & updates, Update channel, Beta. Choose Stable there to go back to the working build.
+
+- **Steam icon picker.** Right-click a Steam game's shortcut and choose **Change icon…**. A window opens with the game's pictures straight from Steam: its icon, poster, logo, banner, capsule and hero art, each shown as the square icon it will become. Click one and choose **Use this icon**, or double-click it.
+- **Search by name.** The box is filled with the game's name. Type any other game to see its pictures instead. Small spelling mistakes are fine: "skyrm" finds Skyrim, and results are sorted by how closely they match.
+- Pictures come from Steam's own store search and image servers (SteamDB has no public interface), and only when you open the picker. Nothing is downloaded otherwise. Pictures are checked as real JPEG or PNG files and saved as PNG icons in your saved icons folder, like any other icon you pick.
+- **Use another icon file…** in the window gives you the normal icon chooser. Shortcuts that are not Steam games still go straight to it.
+
 ## 0.41.18
 
 - **Update channel: Stable or Beta.** Settings, About & updates now has an **Update channel** row. Choose **Beta** to install the newest test build, which carries new features that are still being tried out. Choose **Stable** to go back to the working build, even if the beta you are on has a higher version number. Either way it asks before it installs, and your fences and settings are left alone.

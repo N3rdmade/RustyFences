@@ -21,6 +21,7 @@ mod rusty;
 mod shell_drop;
 mod stack;
 mod startup;
+mod steam_picker;
 mod sync;
 mod tools;
 mod updates;

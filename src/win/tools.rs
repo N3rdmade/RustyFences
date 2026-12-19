@@ -351,7 +351,13 @@ pub unsafe fn command(h: HWND, id: i32, file: Option<PathBuf>) {
     if id == 25 || id == 26 {
         let Some(path) = file else { return };
         let art = if id == 25 {
-            let Some(x) = choose_art(h) else { return };
+            // A Steam game gets the Steam picture picker; everything else the usual chooser.
+            let chosen = match steam_picker::choose(h, &path) {
+                Some(steam_picker::Pick::Icon(icon)) => Some(icon),
+                Some(steam_picker::Pick::Cancel) => return,
+                Some(steam_picker::Pick::Browse) | None => choose_art(h),
+            };
+            let Some(x) = chosen else { return };
             Some(x)
         } else {
             None

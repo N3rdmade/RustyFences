@@ -5,7 +5,7 @@ use super::*;
 use std::ffi::c_void;
 use windows_sys::Win32::Networking::WinHttp::*;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
     /// No connection, a refused request, or any other server answer.
     Network,
@@ -13,6 +13,9 @@ pub enum Failure {
     Missing,
     /// The answer was bigger than the limit that was asked for.
     TooLarge,
+    /// The server says the page lives somewhere else. Nothing follows this by itself: the
+    /// caller decides whether the new address is somewhere it may go.
+    Moved(String),
 }
 struct Handle(*mut c_void);
 impl Handle {
@@ -80,6 +83,23 @@ pub fn get(host: &str, path: &str, limit: u64, fresh: bool) -> Result<Vec<u8>, F
         match status {
             200 => (),
             404 => return Err(Failure::Missing),
+            301 | 302 | 303 | 307 | 308 => {
+                let mut buf = [0u16; 1024];
+                let mut bytes = (buf.len() * 2) as u32;
+                if WinHttpQueryHeaders(
+                    request.0,
+                    WINHTTP_QUERY_LOCATION,
+                    null(),
+                    buf.as_mut_ptr().cast(),
+                    &mut bytes,
+                    nil(),
+                ) == 0
+                {
+                    return Err(Failure::Network);
+                }
+                let n = (bytes / 2) as usize;
+                return Err(Failure::Moved(String::from_utf16_lossy(&buf[..n.min(buf.len())])));
+            }
             _ => return Err(Failure::Network),
         }
         let mut data = Vec::new();
