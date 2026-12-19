@@ -28,6 +28,27 @@ unsafe fn preview(path: &Path) -> HBITMAP {
     bmp
 }
 
+/// The folder where icons the person picks are kept.
+pub fn library() -> PathBuf {
+    config().with_file_name("Icons")
+}
+fn remembered() -> PathBuf {
+    config().with_file_name("icon-folder.json")
+}
+/// The icon folder the person chose last, or the library.
+pub fn folder() -> PathBuf {
+    fs::read(remembered())
+        .ok()
+        .and_then(|data| serde_json::from_slice::<PathBuf>(&data).ok())
+        .filter(|p| p.is_dir())
+        .unwrap_or_else(library)
+}
+/// Remembers the icon folder the person chose.
+pub fn remember(folder: &Path) {
+    if let Ok(bytes) = serde_json::to_vec(folder) {
+        let _ = fs::write(remembered(), bytes);
+    }
+}
 pub unsafe fn choose(h: HWND) -> Option<PathBuf> {
     let library = config().with_file_name("Icons");
     if fs::create_dir_all(&library).is_err() {
@@ -41,7 +62,7 @@ pub unsafe fn choose(h: HWND) -> Option<PathBuf> {
     }
     result
 }
-unsafe fn import(source: &Path, library: &Path) -> Option<PathBuf> {
+pub(super) unsafe fn import(source: &Path, library: &Path) -> Option<PathBuf> {
     // Save pixels only. Never copy a shortcut or executable into a backup.
     let pixels = if items::suffix(source, "png") {
         if source.metadata().ok()?.len() > 16 * 1024 * 1024 {

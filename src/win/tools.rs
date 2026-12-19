@@ -351,13 +351,10 @@ pub unsafe fn command(h: HWND, id: i32, file: Option<PathBuf>) {
     if id == 25 || id == 26 {
         let Some(path) = file else { return };
         let art = if id == 25 {
-            // A Steam game gets the Steam picture picker; everything else the usual chooser.
-            let chosen = match steam_picker::choose(h, &path) {
-                Some(steam_picker::Pick::Icon(icon)) => Some(icon),
-                Some(steam_picker::Pick::Cancel) => return,
-                Some(steam_picker::Pick::Browse) | None => choose_art(h),
+            // The picker window: saved icons, or pictures for a game from the internet.
+            let Some(x) = icon_picker::choose_icon(h, Some(&path)) else {
+                return;
             };
-            let Some(x) = chosen else { return };
             Some(x)
         } else {
             None
@@ -557,7 +554,7 @@ pub unsafe fn choose_file(h: HWND, exe: bool) -> Option<PathBuf> {
     if exe {
         rusty::pick(h, "Choose emulator", "*.exe")
     } else {
-        gallery::choose(h)
+        icon_picker::choose_icon(h, None)
     }
 }
 pub unsafe fn move_group(h: HWND, old: Panel) {

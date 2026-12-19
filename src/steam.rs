@@ -202,13 +202,25 @@ pub fn queries(text: &str) -> Vec<String> {
             out.push(letters[..keep].iter().collect());
         }
     }
+    // One long word may be two run together ("wardogs"). Ask for a few ways of splitting it.
+    let letters: Vec<char> = full.chars().collect();
+    if !full.contains(' ') && (6..=14).contains(&letters.len()) {
+        let splits: Vec<String> = (3..=5.min(letters.len() - 3))
+            .map(|at| {
+                let (a, b): (String, String) =
+                    (letters[..at].iter().collect(), letters[at..].iter().collect());
+                format!("{a} {b}")
+            })
+            .collect();
+        out.splice(1..1, splits);
+    }
     let mut seen = vec![];
     out.retain(|q| {
         let fresh = !seen.contains(q);
         seen.push(q.clone());
         fresh
     });
-    out.truncate(6);
+    out.truncate(8);
     out
 }
 /// Percent-encodes a search term for a URL.
@@ -288,13 +300,19 @@ pub fn score(typed: &str, name: &str) -> u32 {
     if q.is_empty() || n.is_empty() {
         return 0;
     }
-    if q == n {
+    // "wardogs" is "War Dogs": spaces are not part of what makes a name.
+    let (qs, ns) = (q.replace(' ', ""), n.replace(' ', ""));
+    if q == n || qs == ns {
         return 1000;
     }
     let base = if n.starts_with(&q) {
         800
+    } else if ns.starts_with(&qs) {
+        790
     } else if n.contains(&q) {
         650
+    } else if ns.contains(&qs) {
+        640
     } else {
         0
     };
@@ -310,6 +328,9 @@ pub fn score(typed: &str, name: &str) -> u32 {
         })
         .sum();
     let mut score = base.max((total / typed_words.len() as f32 * 500.) as i32);
+    if qs.chars().count() >= 5 {
+        score = score.max((word_match(&qs, &ns) * 500.) as i32);
+    }
     // Several names often share the same words; the plainer one is the likelier one.
     score -= ((n.chars().count() as i32 - q.chars().count() as i32).max(0)).min(60) / 3;
     if EXTRAS.iter().any(|e| n.contains(e) && !q.contains(e)) {
@@ -455,6 +476,9 @@ pub fn picture(bytes: &[u8], fit: Fit) -> Option<Vec<u32>> {
         // Pictures with a see-through background are always kept whole.
         return crate::artwork::decode(bytes, SIDE as i32);
     }
+    if bytes.starts_with(&[0, 0, 1, 0]) {
+        return crate::ico::decode(bytes, SIDE as i32);
+    }
     if !bytes.starts_with(&[0xff, 0xd8]) {
         return None;
     }
@@ -508,6 +532,10 @@ fn square(pixels: &[u32], w: usize, h: usize, fit: Fit) -> Vec<u32> {
 }
 
 /// Where things sit in the picker window. All plain numbers, so it can be tested.
+///
+/// The window lists rows (a game, or a folder). A row has a heading and then its pictures, six
+/// to a line. `slots` below is how many places each row needs: its pictures, plus one for a
+/// "finding pictures…" note while there is nothing else to show.
 pub mod grid {
     pub const WIDTH: i32 = 880;
     pub const HEIGHT: i32 = 640;
@@ -518,29 +546,40 @@ pub mod grid {
     pub const THUMB: i32 = 120;
     pub const MARGIN: i32 = 20;
     pub const PITCH: i32 = THUMB + 14;
-    /// A game: its name, then its pictures, then their captions.
-    pub const ROW: i32 = 28 + THUMB + 24 + 14;
-    pub fn content(rows: usize) -> i32 {
-        rows as i32 * ROW
+    /// Pictures on one line.
+    pub const PER: usize = 6;
+    /// Height of a row's heading.
+    pub const HEAD: i32 = 28;
+    /// A line of pictures: the picture, its caption, some air.
+    pub const LINE: i32 = THUMB + 24 + 14;
+    pub fn height(slots: usize) -> i32 {
+        HEAD + slots.div_ceil(PER).max(1) as i32 * LINE
     }
-    pub fn clamp(scroll: i32, rows: usize) -> i32 {
-        scroll.clamp(0, (content(rows) - VIEW).max(0))
+    /// Where a row starts, when not scrolled.
+    pub fn top(slots: &[usize], row: usize) -> i32 {
+        TOP + slots.iter().take(row).map(|&n| height(n)).sum::<i32>()
+    }
+    pub fn content(slots: &[usize]) -> i32 {
+        slots.iter().map(|&n| height(n)).sum()
+    }
+    pub fn clamp(scroll: i32, slots: &[usize]) -> i32 {
+        scroll.clamp(0, (content(slots) - VIEW).max(0))
     }
     /// Top left corner of a picture on screen.
-    pub fn tile(row: usize, col: usize, scroll: i32) -> (i32, i32) {
+    pub fn tile(slots: &[usize], row: usize, col: usize, scroll: i32) -> (i32, i32) {
         (
-            MARGIN + col as i32 * PITCH,
-            TOP + row as i32 * ROW + 28 - scroll,
+            MARGIN + (col % PER) as i32 * PITCH,
+            top(slots, row) + HEAD + (col / PER) as i32 * LINE - scroll,
         )
     }
-    /// The picture (row, column) under a point, if any. `counts` is the pictures in each row.
-    pub fn hit(x: i32, y: i32, scroll: i32, counts: &[usize]) -> Option<(usize, usize)> {
+    /// The picture (row, column) under a point, if any. `tiles` is the pictures in each row.
+    pub fn hit(x: i32, y: i32, scroll: i32, slots: &[usize], tiles: &[usize]) -> Option<(usize, usize)> {
         if !(TOP..TOP + VIEW).contains(&y) {
             return None;
         }
-        for (row, &n) in counts.iter().enumerate() {
+        for (row, &n) in tiles.iter().enumerate() {
             for col in 0..n {
-                let (l, t) = tile(row, col, scroll);
+                let (l, t) = tile(slots, row, col, scroll);
                 if (l..l + THUMB).contains(&x) && (t..t + THUMB + 22).contains(&y) {
                     return Some((row, col));
                 }
@@ -630,7 +669,7 @@ mod tests {
         assert_eq!(queries("  Elden   Ring "), ["elden ring", "elden", "ring", "elde", "eld"]);
         assert!(queries("   ").is_empty());
         assert!(queries("a b").contains(&"a b".to_string()));
-        assert!(queries("Witcher 3: Wild Hunt").len() <= 6);
+        assert!(queries("Witcher 3: Wild Hunt").len() <= 8);
         assert_eq!(search_path("elden ring"), "/api/storesearch/?term=elden%20ring&l=english&cc=US");
     }
     #[test]
@@ -753,39 +792,69 @@ mod tests {
     }
     #[test]
     fn the_grid_finds_pictures_under_the_pointer() {
-        let counts = [6, 3, 5];
-        for (row, &n) in counts.iter().enumerate() {
+        // Rows of 6, 3 and 14 pictures; the last wraps onto three lines.
+        let tiles = [6, 3, 14];
+        let slots = tiles;
+        for (row, &n) in tiles.iter().enumerate() {
             for col in 0..n {
-                let (x, y) = grid::tile(row, col, 0);
-                // Only the rows that are on screen can be hit.
+                let (x, y) = grid::tile(&slots, row, col, 0);
+                // Only what is on screen can be hit.
                 let shown = y >= grid::TOP && y + grid::THUMB <= grid::TOP + grid::VIEW;
                 if shown {
-                    assert_eq!(grid::hit(x + 5, y + 5, 0, &counts), Some((row, col)));
-                    assert_eq!(grid::hit(x + grid::THUMB - 1, y + grid::THUMB - 1, 0, &counts), Some((row, col)));
+                    assert_eq!(grid::hit(x + 5, y + 5, 0, &slots, &tiles), Some((row, col)));
+                    assert_eq!(
+                        grid::hit(x + grid::THUMB - 1, y + grid::THUMB - 1, 0, &slots, &tiles),
+                        Some((row, col))
+                    );
                 }
             }
         }
         // Between pictures and past the last one is nothing.
-        let (x, y) = grid::tile(0, 0, 0);
-        assert_eq!(grid::hit(x + grid::THUMB + 3, y + 5, 0, &counts), None);
-        let (x, y) = grid::tile(1, 3, 0);
-        assert_eq!(grid::hit(x + 5, y + 5, 0, &counts), None);
+        let (x, y) = grid::tile(&slots, 0, 0, 0);
+        assert_eq!(grid::hit(x + grid::THUMB + 3, y + 5, 0, &slots, &tiles), None);
+        let (x, y) = grid::tile(&slots, 1, 3, 0);
+        assert_eq!(grid::hit(x + 5, y + 5, 0, &slots, &tiles), None);
+        // A long row wraps: its seventh picture is on the next line, under the first.
+        let (a, b) = (grid::tile(&slots, 2, 0, 0), grid::tile(&slots, 2, grid::PER, 0));
+        assert_eq!((b.0, b.1 - a.1), (a.0, grid::LINE));
         // Scrolling moves everything up.
-        let scroll = grid::ROW;
-        let (x, y) = grid::tile(2, 4, scroll);
-        assert_eq!(grid::hit(x + 5, y + 5, scroll, &counts), Some((2, 4)));
+        let scroll = grid::height(6) + grid::height(3);
+        let (x, y) = grid::tile(&slots, 2, 4, scroll);
+        assert_eq!(grid::hit(x + 5, y + 5, scroll, &slots, &tiles), Some((2, 4)));
         // Nothing above the scrolling area or under it is part of the grid.
-        assert_eq!(grid::hit(30, grid::TOP - 5, 0, &counts), None);
-        assert_eq!(grid::hit(30, grid::TOP + grid::VIEW + 5, 0, &counts), None);
+        assert_eq!(grid::hit(30, grid::TOP - 5, 0, &slots, &tiles), None);
+        assert_eq!(grid::hit(30, grid::TOP + grid::VIEW + 5, 0, &slots, &tiles), None);
     }
     #[test]
     fn scrolling_stays_inside_the_content() {
-        assert_eq!(grid::clamp(500, 1), 0);
-        assert_eq!(grid::clamp(-30, 9), 0);
-        assert_eq!(grid::clamp(100000, 9), grid::content(9) - grid::VIEW);
-        assert_eq!(grid::clamp(40, 9), 40);
-        // Six pictures in a row fit across the window.
-        assert!(grid::tile(0, 5, 0).0 + grid::THUMB + grid::MARGIN <= grid::WIDTH);
+        assert_eq!(grid::clamp(500, &[3]), 0);
+        assert_eq!(grid::clamp(-30, &[6; 9]), 0);
+        assert_eq!(grid::clamp(100000, &[6; 9]), grid::content(&[6; 9]) - grid::VIEW);
+        assert_eq!(grid::clamp(40, &[6; 9]), 40);
+        // An empty row still has room for its note.
+        assert_eq!(grid::height(0), grid::height(1));
+        assert_eq!(grid::height(7), grid::height(12));
+        assert!(grid::height(13) > grid::height(12));
+        // Six pictures in a line fit across the window.
+        assert!(grid::tile(&[6], 0, 5, 0).0 + grid::THUMB + grid::MARGIN <= grid::WIDTH);
+    }
+    #[test]
+    fn run_together_names_find_their_game() {
+        let found = games(&["Ward", "War Dogs: Red's Return", "War Dogs", "Wardens of the Deep", "Wardrobe"]);
+        for typed in ["wardogs", "Wardogs", "war dogs", "wardog", "wardgos"] {
+            let best = rank(typed, found.clone(), 8);
+            assert_eq!(best[0].name, "War Dogs", "{typed}: {:?}", best);
+        }
+        // Names run together are asked as two words as well.
+        let asked = queries("wardogs");
+        assert_eq!(asked[0], "wardogs");
+        assert!(asked.contains(&"war dogs".to_string()), "{asked:?}");
+        assert!(asked.len() <= 8);
+        // Short or multi-word searches are not split.
+        assert!(!queries("hades").iter().any(|q| q.contains(' ')));
+        assert!(!queries("elden ring").iter().any(|q| q == "eld en ring"));
+        assert_eq!(score("halflife", "Half-Life"), 1000);
+        assert!(score("counterstrike", "Counter-Strike 2") > score("counterstrike", "Counter Pick"));
     }
     #[test]
     fn moved_pages_are_followed_only_to_steam() {

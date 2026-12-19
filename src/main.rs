@@ -7,6 +7,7 @@ mod dashboard;
 mod features;
 mod flyout;
 mod glide;
+mod ico;
 mod items;
 mod layout;
 mod motion;
@@ -14,6 +15,7 @@ mod raster;
 mod rings;
 mod release;
 mod settings_nav;
+mod sgdb;
 mod shortcuts;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod stash;

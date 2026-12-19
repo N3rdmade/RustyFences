@@ -1,5 +1,17 @@
 # Release notes
 
+## 0.42.0-beta.2 (beta)
+
+Test build. Get it from Settings, About & updates, Update channel, Beta. Choose Stable there to go back to the working build.
+
+- **One icon window for every icon.** Change icon… now opens the same window whatever the shortcut is, and so does every other place that asks for an icon. It has two tabs at the top:
+  - **Saved icons**: the pictures in your icon folder, six to a line, with the search box filtering them by file name. *Choose icon folder…* points it at any folder of PNG or ICO files and remembers it. *Icon library* goes back to the icons RustyFences has saved. *Browse for a file…* still takes a PNG, ICO, EXE or LNK from anywhere.
+  - **Steam games**: icons for a game, searched by name with typos allowed.
+- **SteamGridDB icons.** The Steam tab now pulls community-made icons from SteamGridDB, which has far more and better ones than Steam itself. SteamGridDB asks every program for a free key from your own account: choose *Get a free key…*, sign in with Steam, copy the key, then choose *Paste key*. It is checked once and saved next to your settings. Official icons are listed first. Until you add a key, the tab shows Steam's own artwork as before.
+- **Steam shortcuts show the right game.** A Steam shortcut's own game is found by its Steam number, so its icons are listed first and are always for the right game.
+- **Run-together names.** Searching "wardogs" now finds War Dogs, and "halflife" finds Half-Life. Spaces no longer count against a name.
+- **More picture kinds.** ICO files from SteamGridDB, with any size or colour depth, are read and turned into icons.
+
 ## 0.42.0-beta.1 (beta)
 
 Test build. Get it from Settings, About & updates, Update channel, Beta. Choose Stable there to go back to the working build.

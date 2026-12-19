@@ -34,6 +34,11 @@ pub fn decode(bytes: &[u8], size: i32) -> Option<Vec<u32>> {
         px[(i / w + (side - h) / 2) * side + i % w + (side - w) / 2] =
             ((a as u32) << 24) | (p(r) << 16) | (p(g) << 8) | p(b);
     }
+    Some(square(px, side, size))
+}
+/// A square picture, `side` pixels wide (premultiplied), as an icon `size` pixels wide. Empty
+/// margins around see-through pictures are trimmed so the drawing fills the icon.
+pub fn square(px: Vec<u32>, side: usize, size: i32) -> Vec<u32> {
     let n = if size > 0 {
         size as usize
     } else {
@@ -41,10 +46,10 @@ pub fn decode(bytes: &[u8], size: i32) -> Option<Vec<u32>> {
     };
     if side >= 16 && px.iter().any(|c| c >> 24 == 0) {
         if let Some(f) = raster::icon_frame(px.clone(), side) {
-            return Some(raster::scale_frame(&f.pixels, f.side, f.side, n, n));
+            return raster::scale_frame(&f.pixels, f.side, f.side, n, n);
         }
     }
-    Some(raster::scale_frame(&px, side, side, n, n))
+    raster::scale_frame(&px, side, side, n, n)
 }
 pub fn encode(px: &[u32], n: usize) -> Option<Vec<u8>> {
     if px.len() != n * n {

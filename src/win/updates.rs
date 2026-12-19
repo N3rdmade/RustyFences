@@ -12,7 +12,7 @@ pub(super) fn fetch(path: &str, limit: u64) -> Result<Vec<u8>> {
     net::get("raw.githubusercontent.com", path, limit, true).map_err(|e| match e {
         net::Failure::Missing => "Public update files are unavailable. Try again later.",
         net::Failure::TooLarge => "Unexpected download size. Update stopped.",
-        net::Failure::Network | net::Failure::Moved(_) => NETWORK,
+        net::Failure::Network | net::Failure::Denied | net::Failure::Moved(_) => NETWORK,
     })
 }
 fn digest(data: &[u8]) -> Result<String> {
