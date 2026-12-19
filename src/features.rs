@@ -37,6 +37,8 @@ pub struct Extras {
     pub clear_body: bool,
     pub trigger: Option<PathBuf>,
     pub expand_folders: bool,
+    /// Files show their icon instead of a picture of what is in them.
+    pub no_thumbs: bool,
     pub locked: bool,
     pub group: bool,
     pub fade: bool,

@@ -1,5 +1,15 @@
 # Release notes
 
+## 0.42.0-beta.4 (beta)
+
+Test build. Get it from Settings, About & updates, Update channel, Beta. Choose Stable there to go back to the working build.
+
+- **Fixed: a fence on the top edge that would not open.** With **Open upward** on, a fence at the top of the screen has no room above its title bar, so it could not open at all until RustyFences was restarted. Now a fence set to open upward opens downward whenever there is not room for it above its title bar, and upward again as soon as there is. The setting itself is never lost.
+- **Open upward applies at once and is saved.** Choosing it used to change nothing until something else saved the layout. The title bar now stays exactly where it is and only the side the body opens on changes. A fence on the bottom edge that rises to open (the normal behaviour) rolls back onto the edge as before.
+- **Thumbnails.** Files in a fence now show a picture of what is in them, the same picture Explorer shows in its large icon view: photos (JPG, GIF, BMP, WebP), video (MP4 and the rest, as a frame from the film), PDFs, Office documents, and 3D models such as OBJ, STL and 3MF when Windows has a viewer installed that provides one. Anything Windows has no picture for keeps its icon. Right-click a fence and untick **Show thumbnails** to go back to plain icons for that fence.
+- **SVG pictures** are drawn by RustyFences itself, so they show as pictures with nothing extra installed. Shapes, paths and gradients are drawn; text inside an SVG, pictures it embeds and anything it points at on disk are ignored. Files over 1 MB are shown by their icon.
+- Pictures are made in the background, so a slow video never holds up a fence: the icon shows first and the picture replaces it. Files that are only placeholders for cloud storage (OneDrive and the like) and files on network shares are not opened to make a picture, so they never download or stall.
+
 ## 0.42.0-beta.3 (beta)
 
 Test build. Get it from Settings, About & updates, Update channel, Beta. Choose Stable there to go back to the working build.

@@ -233,6 +233,7 @@ pub fn panel_menu(p: &crate::Panel, undo: bool, removable: bool) -> Menu {
             m.add(89, "Open upward", p.panel.up);
         }
         m.add(64, "Hide background", p.extra.clear_body);
+        m.add(91, "Show thumbnails", !p.extra.no_thumbs);
     }
     m.add(3, "Rename fence…", false);
     if !p.extra.chain || p.extra.chain_bar {

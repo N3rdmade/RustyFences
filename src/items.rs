@@ -40,6 +40,30 @@ pub fn arguments(files: &[PathBuf]) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
+/// Whether the shell might have a picture of this file's contents to show instead of its icon.
+/// Programs, shortcuts, icons and plain settings or text files are shown by their icon alone.
+/// Anything else is left to the thumbnail handlers Windows has for it.
+pub fn may_have_thumbnail(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    ![
+        "exe", "com", "bat", "cmd", "scr", "msi", "msp", "dll", "sys", "lnk", "url", "ico", "cur",
+        "png", "ini", "cfg", "conf", "log", "txt", "json", "xml", "yml", "yaml", "toml", "md",
+        "csv", "tmp", "bak", "lock", "db", "dat", "reg", "ps1", "sh", "vbs",
+    ]
+    .iter()
+    .any(|plain| ext.eq_ignore_ascii_case(plain))
+}
+#[test]
+fn which_files_may_have_thumbnails() {
+    for yes in ["a.mp4", "C:/x/Clip.MKV", "a.jpg", "b.webp", "c.svg", "d.obj", "e.pdf", "f.docx", "g.stl"] {
+        assert!(may_have_thumbnail(Path::new(yes)), "{yes}");
+    }
+    for no in ["a.exe", "b.LNK", "c.url", "d.ico", "e.png", "notes.txt", "noext", "Games", "x.dll", ".hidden"] {
+        assert!(!may_have_thumbnail(Path::new(no)), "{no}");
+    }
+}
 #[test]
 fn programs_take_files() {
     for yes in ["a.exe", "C:/x/Tool.EXE", "run.bat", "go.CMD", "x.vbs", "a.com", "t.py"] {

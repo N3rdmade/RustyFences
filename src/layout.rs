@@ -155,13 +155,33 @@ impl Panel {
         detached.area = None;
         Some(detached)
     }
-    /// Whether the fence opens upward: its title bar stays at the bottom and the body grows
-    /// above it. Only a flat fence can; one docked to a side edge opens sideways.
-    pub fn opens_up(&self) -> bool {
+    /// Whether the fence is set to open upward. Only a flat fence can; one docked to a side
+    /// edge opens sideways.
+    pub fn up_allowed(&self) -> bool {
         self.panel.up && self.panel.side == 0 && !self.extra.chain
     }
+    /// The top of the title bar when the fence is at rest: the top of a rolled-up fence, or the
+    /// last `HEADER` rows of one that is kept open (that is how an upward fence is stored).
+    pub fn title_top(&self) -> i32 {
+        if self.rolled {
+            self.y
+        } else {
+            self.y + self.h - HEADER
+        }
+    }
+    /// Whether the body has room above a title bar whose top is at `title_top`.
+    pub fn room_above(&self, title_top: i32, work: Box2) -> bool {
+        let body = (self.h - HEADER).clamp(0, (work.3 - work.1 - HEADER).max(0));
+        title_top - work.1 >= body
+    }
+    /// Whether the fence opens upward now: its title bar stays at the bottom and the body grows
+    /// above it. A fence set to open upward that has no room above its title bar (one on the top
+    /// edge of the screen, say) opens downward instead, so that it can always open.
+    pub fn opens_up(&self, work: Box2) -> bool {
+        self.up_allowed() && self.room_above(self.title_top(), work)
+    }
     pub fn frame(&self, work: Box2, roll: i32) -> Box2 {
-        if self.opens_up() {
+        if self.opens_up(work) {
             // The bottom edge is where the fence rests: just under the title bar when rolled up,
             // or the end of the whole fence when kept open.
             let bottom = if self.rolled { self.y + HEADER } else { self.y + self.h };
@@ -185,11 +205,11 @@ impl Panel {
         Box2(x, y, x + width, y + length)
     }
     /// A point in the window (`width` by `height`) as a point in the fence as it is laid out
-    /// (title bar on top, then the body).
-    pub fn logical(&self, x: i32, y: i32, width: i32, height: i32) -> (i32, i32) {
+    /// (title bar on top, then the body). `up` is whether the window is drawn upward.
+    pub fn logical(&self, x: i32, y: i32, width: i32, height: i32, up: bool) -> (i32, i32) {
         let side = self.panel.side;
         if side == 0 {
-            return (x, if self.opens_up() { up_y(y, height) } else { y });
+            return (x, if up { up_y(y, height) } else { y });
         }
         let length = self.h - HEADER;
         let t = y;
@@ -296,7 +316,7 @@ mod tests {
             let mut dst = vec![0; (prev * (p.h - HEADER)) as usize];
             side_pixels(&src, p.w, p.h - HEADER, prev, side, &mut dst);
             let x = if side < 0 { HEADER + 60 } else { 60 };
-            assert_eq!(p.logical(x, 37, prev, 400), (60, 81));
+            assert_eq!(p.logical(x, 37, prev, 400, false), (60, 81));
             assert_eq!(dst[(37 * prev + x) as usize], (81 * p.w + 60) as u32);
         }
     }
@@ -380,7 +400,7 @@ fn a_fence_that_opens_upward_keeps_its_title_bar_on_the_edge() {
     assert_eq!((down.1, down.3), (740, 1040));
     // Opening upward keeps the bottom where it was: the title bar stays and the body grows.
     p.panel.up = true;
-    assert!(p.opens_up());
+    assert!(p.opens_up(work));
     for roll in [HEADER, 150, 300] {
         let up = p.frame(work, roll);
         assert_eq!((up.0, up.2, up.3), (400, 900, 1040), "{roll}");
@@ -390,15 +410,48 @@ fn a_fence_that_opens_upward_keeps_its_title_bar_on_the_edge() {
     p.rolled = false;
     p.y = 740;
     assert_eq!(p.frame(work, 300), Box2(400, 740, 900, 1040));
-    // A fence taller than the room above it is cut at the top of the screen.
-    p.rolled = true;
-    p.y = 100 - HEADER;
-    p.h = 900;
-    let tall = p.frame(work, 900);
-    assert_eq!((tall.1, tall.3), (0, 100));
     // Docked to a side, it opens sideways as before.
     p.panel.side = -1;
-    assert!(!p.opens_up());
+    assert!(!p.opens_up(work));
+}
+#[test]
+fn an_upward_fence_with_no_room_above_opens_downward_instead() {
+    let work = Box2(0, 0, 1920, 1040);
+    let mut p = Panel::default();
+    p.x = 400;
+    p.w = 500;
+    p.h = 300;
+    p.panel.up = true;
+    p.rolled = true;
+    // On the top edge there is nothing above the title bar: it must still open, downward.
+    p.y = 0;
+    assert!(!p.opens_up(work));
+    for roll in [HEADER, 150, 300] {
+        assert_eq!(p.frame(work, roll), Box2(400, 0, 900, roll), "{roll}");
+    }
+    // Just short of enough room still opens down; with enough room it opens up.
+    p.y = 300 - HEADER - 1;
+    assert!(!p.opens_up(work));
+    p.y = 300 - HEADER;
+    assert!(p.opens_up(work));
+    let up = p.frame(work, 300);
+    assert_eq!((up.1, up.3), (0, 300));
+    // Kept open, the fence is where it was drawn, whichever way it faces.
+    p.rolled = false;
+    p.y = 0;
+    assert!(p.opens_up(work));
+    assert_eq!(p.frame(work, 300), Box2(400, 0, 900, 300));
+    // A fence taller than the screen can open upward only from the very bottom.
+    p.rolled = true;
+    p.h = 3000;
+    p.y = 990;
+    assert!(!p.opens_up(work));
+    p.y = work.3 - HEADER;
+    assert!(p.opens_up(work));
+    let tall = p.frame(work, 3000);
+    assert_eq!((tall.1, tall.3), (0, work.3));
+    // The setting is kept even while there is no room for it.
+    assert!(p.panel.up);
 }
 #[test]
 fn clicks_in_an_upward_fence_find_the_title_bar_at_the_bottom() {
@@ -409,11 +462,10 @@ fn clicks_in_an_upward_fence_find_the_title_bar_at_the_bottom() {
     assert_eq!(up_y(300 - HEADER - 1, 300), 299);
     // Rolled up it is only the title bar.
     assert_eq!(up_y(10, HEADER), 10);
-    let mut p = Panel::default();
-    assert_eq!(p.logical(10, 290, 400, 300), (10, 290));
-    p.panel.up = true;
-    assert_eq!(p.logical(10, 290, 400, 300), (10, 290 - (300 - HEADER)));
-    assert_eq!(p.logical(10, 5, 400, 300), (10, 5 + HEADER));
+    let p = Panel::default();
+    assert_eq!(p.logical(10, 290, 400, 300, false), (10, 290));
+    assert_eq!(p.logical(10, 290, 400, 300, true), (10, 290 - (300 - HEADER)));
+    assert_eq!(p.logical(10, 5, 400, 300, true), (10, 5 + HEADER));
     // Every row of the window maps to a different row of the fence.
     let mut seen: Vec<i32> = (0..300).map(|y| up_y(y, 300)).collect();
     seen.sort();
@@ -441,7 +493,7 @@ fn upright_both_edges() {
     for side in [-1, 1] {
         p.panel.side = side;
         let x = if side < 0 { 10 } else { 290 };
-        assert!(p.logical(x, 20, 300, 400).0 < p.logical(x, 100, 300, 400).0);
+        assert!(p.logical(x, 20, 300, 400, false).0 < p.logical(x, 100, 300, 400, false).0);
     }
 }
 #[test]

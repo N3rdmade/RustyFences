@@ -21,6 +21,7 @@ mod shortcuts;
 mod stash;
 mod steam;
 mod style;
+mod svg;
 #[cfg(windows)]
 use motion::*;
 use serde::{Deserialize, Serialize};

@@ -24,6 +24,7 @@ mod stack;
 mod startup;
 mod icon_picker;
 mod open_with;
+mod thumbs;
 mod sync;
 mod tools;
 mod updates;
@@ -75,6 +76,9 @@ struct State {
     busy: bool,
     saved_style: Option<Panel>,
     wait_leave: bool,
+    /// The window is laid out upward right now (title bar in its last rows). It follows from the
+    /// room above the title bar, so it can differ from the Open upward setting.
+    up_now: bool,
 }
 impl State {
     fn lift(&self, i: usize) -> i32 {
@@ -371,7 +375,10 @@ unsafe fn place(h: HWND) {
 
     let (x, y, w) = state(h, |s| (s.p.x, s.p.y, s.p.w));
     let area = panel_work(h, &rect(x, y, x + w, y + HEADER));
-    let Box2(x, y, right, bottom) = state(h, |s| s.p.frame(area, s.roll.height));
+    let Box2(x, y, right, bottom) = state(h, |s| {
+        s.up_now = s.p.opens_up(area);
+        s.p.frame(area, s.roll.height)
+    });
     let (w, height) = (right - x, bottom - y);
     SetWindowPos(
         h,
@@ -388,6 +395,24 @@ unsafe fn apply(h: HWND) {
     place(h);
     tools::sync_back(h);
 }
+/// Where a fence rests (`Panel::y`) so that its title bar does not move: the title bar stays where
+/// it is now and the body opens up from it when the fence is set to and there is room above,
+/// down otherwise. `r` is the fence's window now, `up` whether that window is laid out upward.
+fn rest_here(p: &Panel, up: bool, rolled: bool, r: RECT, area: Box2) -> i32 {
+    if p.panel.side != 0 {
+        return r.top;
+    }
+    let title = if up { r.bottom - HEADER } else { r.top };
+    if p.up_allowed() && p.room_above(title, area) {
+        (if rolled { title } else { title + HEADER - p.h })
+            .clamp(area.1, (area.3 - HEADER).max(area.1))
+    } else if rolled {
+        // A fence that was slid up to open at the bottom edge rolls back down onto the edge.
+        if up { title } else { rest_y(bx(r), area) }
+    } else {
+        top(title, p.h, area)
+    }
+}
 unsafe fn toggle(h: HWND, auto: bool) {
     let mut r = zeroed();
     GetWindowRect(h, &mut r);
@@ -397,17 +422,7 @@ unsafe fn toggle(h: HWND, auto: bool) {
         s.p.hover = auto && rolled;
         s.wait_leave = s.p.hover;
         s.p.rolled = rolled;
-        s.p.y = if s.p.panel.side != 0 {
-            r.top
-        } else if s.p.opens_up() {
-            // The bottom edge stays where it is: the title bar does not move.
-            let bottom = if rolled { r.bottom - HEADER } else { r.bottom - s.p.h };
-            bottom.clamp(area.1, (area.3 - HEADER).max(area.1))
-        } else if rolled {
-            rest_y(bx(r), area)
-        } else {
-            top(s.p.y, s.p.h, area)
-        };
+        s.p.y = rest_here(&s.p, s.up_now, rolled, r, area);
         s.roll = Roll::new(s.p.height(false));
     });
 }
@@ -567,6 +582,14 @@ unsafe fn paint(h: HWND) {
             if art.is_some() {
                 icon.folder = path.is_dir();
             }
+            // A picture of what is in the file, when it has one. Windows' cache answers at once;
+            // otherwise the icon stands in until a background thread has the picture.
+            if art.is_none() && requested > 0 && !state(h, |s| s.p.extra.no_thumbs) && thumbs::wanted(&path) {
+                match thumbs::cached(&path, requested) {
+                    Some(picture) => icon = picture,
+                    None => thumbs::request(h, path.clone(), requested),
+                }
+            }
             if IsWindow(h) != 0 {
                 state(h, |s| {
                     if s.cached_size == requested {
@@ -706,7 +729,7 @@ unsafe fn paint(h: HWND) {
             }
             // The resize grip is at the far end of the body: below it, or above it when the
             // fence opens upward.
-            if p.opens_up() {
+            if s.up_now {
                 fill(dc, rect(w - 17, HEADER + 7, w - 7, HEADER + 9), accent);
             } else {
                 fill(dc, rect(w - 17, b - 9, w - 7, b - 7), accent);
@@ -859,7 +882,7 @@ unsafe fn paint(h: HWND) {
     }
     // A fence that opens upward is laid out like any other, title bar on top. The title bar's
     // rows then go to the bottom of the window and the body's rows move up.
-    if side == 0 && b > HEADER && state(h, |s| s.p.opens_up()) {
+    if side == 0 && b > HEADER && state(h, |s| s.up_now) {
         std::slice::from_raw_parts_mut(ptr.cast::<u32>(), count).rotate_left((HEADER * w) as usize);
     }
     let size = SIZE {
@@ -1240,7 +1263,28 @@ unsafe fn menu_for(h: HWND, index: i32, file: Option<PathBuf>) {
         }),
         21 | 22 | 24 | 25 | 26 => tools::command(h, id, file),
         1 => toggle(h, false),
-        89 => state(h, |s| s.p.panel.up = !s.p.panel.up),
+        91 => {
+            // Pictures come or go for every file in the fence: load the icons again.
+            state(h, |s| {
+                s.p.extra.no_thumbs = !s.p.extra.no_thumbs;
+                s.cached_size = 0;
+            });
+            InvalidateRect(h, null(), 0);
+            save();
+        }
+        89 => {
+            // The title bar stays where it is; only the side the body opens on changes.
+            let mut r = zeroed();
+            GetWindowRect(h, &mut r);
+            let area = panel_work(h, &r);
+            state(h, |s| {
+                let up = s.up_now;
+                s.p.panel.up = !s.p.panel.up;
+                s.p.y = rest_here(&s.p, up, s.p.rolled, r, area);
+            });
+            apply(h);
+            save();
+        }
         3 => edit(h),
         13 => preferences::show(h),
         5 => launch(h, p.folder.unwrap()),
@@ -1817,13 +1861,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
                 !s.p.extra.locked
                     && s.roll.height == s.p.h
                     && pt.x >= s.p.w - 22
-                    && if s.p.opens_up() {
+                    && if s.up_now {
                         pt.y < 22
                     } else {
                         pt.y >= s.p.h - 22
                     }
             }) {
-                let corner = if state(h, |s| s.p.opens_up()) {
+                let corner = if state(h, |s| s.up_now) {
                     HTTOPRIGHT
                 } else {
                     HTBOTTOMRIGHT
@@ -1900,7 +1944,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
                             s.p.y = r.top;
                         }
                     }
-                    s.p.y = if s.p.opens_up() && s.p.rolled {
+                    s.p.y = if s.up_now && s.p.rolled {
                         (r.bottom - HEADER).clamp(area.1, (area.3 - HEADER).max(area.1))
                     } else if s.p.rolled && s.p.panel.side == 0 {
                         rest_y(bx(r), area)
@@ -1983,6 +2027,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
         }
         WM_KEYDOWN if w == VK_F2 as usize => edit(h),
         WM_DROPFILES | drops::RECEIVED => drops::consume(h, h, m, w, None),
+        thumbs::READY => thumbs::deliver(h),
         WM_CLOSE => PostQuitMessage(0),
         WM_DESTROY => {
             drops::revoke(h);
@@ -2080,6 +2125,7 @@ unsafe fn create_handle(mut p: Panel) -> Option<HWND> {
         busy: false,
         saved_style: None,
         wait_leave: false,
+        up_now: false,
     };
     s.refresh();
     WINDOWS.with(|v| v.borrow_mut().push((h, s)));

@@ -173,7 +173,69 @@ unsafe fn shell_bitmap(path: *const u16, size: i32) -> Option<Art> {
     let n = if size == 0 { f.side } else { size as usize };
     Some(Art::Pixels(raster::resize(f.pixels, f.side, f.side, n)))
 }
+/// The pixels of any 32 bit bitmap, whatever its shape (up to 1024 on a side), as 0xAARRGGBB.
+unsafe fn read_any(bmp: HBITMAP) -> Option<(Vec<u32>, usize, usize)> {
+    let mut meta: BITMAP = zeroed();
+    if GetObjectW(
+        bmp,
+        size_of::<BITMAP>() as i32,
+        (&mut meta as *mut BITMAP).cast(),
+    ) == 0
+        || meta.bmBitsPixel != 32
+    {
+        return None;
+    }
+    let (w, h) = (meta.bmWidth, meta.bmHeight);
+    if !(1..=1024).contains(&w) || !(1..=1024).contains(&h) {
+        return None;
+    }
+    let mut info: BITMAPINFO = zeroed();
+    info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+    info.bmiHeader.biWidth = w;
+    info.bmiHeader.biHeight = -h;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    let mut data = vec![0u32; (w * h) as usize];
+    let dc = CreateCompatibleDC(nil());
+    if dc.is_null() {
+        return None;
+    }
+    let got = GetDIBits(dc, bmp, 0, h as u32, data.as_mut_ptr().cast(), &mut info, DIB_RGB_COLORS);
+    DeleteDC(dc);
+    (got == h).then_some((data, w as usize, h as usize))
+}
+/// The picture the shell keeps of a file's contents (what Explorer shows in its large icon view),
+/// fitted into a square of `n`. With `cached` it only looks in the thumbnail cache and answers at
+/// once; without it the thumbnail handler for the file type may run, which can take a while.
+pub unsafe fn shell_thumbnail(path: &Path, n: i32, cached: bool) -> Option<Vec<u32>> {
+    let name = wide(path);
+    let mut obj = nil();
+    if SHCreateItemFromParsingName(name.as_ptr(), nil(), &IID, &mut obj) < 0 || obj.is_null() {
+        return None;
+    }
+    let table = &**(obj as *const *const ImageFactory);
+    let side = 256;
+    let mut bmp = nil();
+    let flags = SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK | if cached { SIIGBF_INCACHEONLY } else { 0 };
+    let hr = (table.get_image)(obj, SIZE { cx: side, cy: side }, flags, &mut bmp);
+    (table.release)(obj);
+    if bmp.is_null() {
+        return None;
+    }
+    let frame = if hr >= 0 { read_any(bmp) } else { None };
+    DeleteObject(bmp);
+    let (pixels, w, h) = frame?;
+    Some(raster::fit_square(pixels, w, h, n as usize))
+}
 impl Icon {
+    /// An icon made of finished pixels: `n` by `n` of them.
+    pub fn from_pixels(pixels: Vec<u32>) -> Self {
+        Self {
+            folder: false,
+            art: Art::Pixels(pixels),
+            scaled: Default::default(),
+        }
+    }
     pub unsafe fn load(path: &Path, size: i32) -> Self {
         let folder = path.is_dir();
         let p = wide(path);

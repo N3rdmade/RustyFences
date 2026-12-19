@@ -44,6 +44,45 @@ pub fn resize(mut data: Vec<u32>, w: usize, h: usize, n: usize) -> Vec<u32> {
     }
     scale_frame(&data, w, h, n, n)
 }
+/// A picture of any shape as an `n` by `n` icon: shrunk to fit, centred, and clear around it.
+/// `data` is `w` by `h` pixels as the shell or a decoder hands them over (0xAARRGGBB): opaque
+/// pictures sometimes arrive with every alpha at zero, and some arrive with straight alpha.
+pub fn fit_square(mut data: Vec<u32>, w: usize, h: usize, n: usize) -> Vec<u32> {
+    if n == 0 || w == 0 || h == 0 || data.len() != w * h {
+        return vec![0; n * n];
+    }
+    if data.iter().all(|&c| c >> 24 == 0) && data.iter().any(|&c| c != 0) {
+        for c in &mut data {
+            *c |= 0xff00_0000;
+        }
+    }
+    let straight = data.iter().any(|&c| {
+        let a = c >> 24;
+        a != 0 && [0, 8, 16].iter().any(|s| ((c >> s) & 255) > a + 1)
+    });
+    for c in &mut data {
+        let a = *c >> 24;
+        if a == 0 {
+            *c = 0
+        } else if straight && a != 255 {
+            let ch = |s: u32| (((*c >> s) & 255) * a + 127) / 255;
+            *c = (a << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0);
+        }
+    }
+    let (tw, th) = if w >= h {
+        (n, (h * n / w).max(1))
+    } else {
+        ((w * n / h).max(1), n)
+    };
+    let scaled = scale_frame(&data, w, h, tw, th);
+    let mut out = vec![0; n * n];
+    let (left, top) = ((n - tw) / 2, (n - th) / 2);
+    for y in 0..th {
+        out[(top + y) * n + left..(top + y) * n + left + tw]
+            .copy_from_slice(&scaled[y * tw..(y + 1) * tw]);
+    }
+    out
+}
 pub fn scale_frame(data: &[u32], w: usize, h: usize, n: usize, m: usize) -> Vec<u32> {
     if (w, h) == (n, m) {
         return data.to_vec();
@@ -98,6 +137,39 @@ pub fn composite(src: u32, dst: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pictures_fit_the_square_without_stretching() {
+        // 4 by 2, opaque: it fills the width and the middle two rows of a 4 by 4 icon.
+        let wide = vec![0xff102030; 8];
+        let icon = fit_square(wide, 4, 2, 4);
+        assert_eq!(icon.len(), 16);
+        assert!(icon[..4].iter().all(|&c| c == 0));
+        assert!(icon[12..].iter().all(|&c| c == 0));
+        assert!(icon[4..12].iter().all(|&c| c == 0xff102030));
+        // 2 by 4 goes the other way.
+        let tall = fit_square(vec![0xff102030; 8], 2, 4, 4);
+        for row in tall.chunks(4) {
+            assert_eq!(row, [0, 0xff102030, 0xff102030, 0]);
+        }
+    }
+    #[test]
+    fn thumbnails_with_no_alpha_become_opaque() {
+        let icon = fit_square(vec![0x00336699; 4], 2, 2, 2);
+        assert!(icon.iter().all(|&c| c == 0xff336699));
+        // A picture with nothing in it stays clear.
+        assert!(fit_square(vec![0; 4], 2, 2, 2).iter().all(|&c| c == 0));
+    }
+    #[test]
+    fn straight_alpha_is_premultiplied() {
+        let icon = fit_square(vec![0x80ff0000; 4], 2, 2, 2);
+        assert!(icon.iter().all(|&c| c == 0x80800000), "{icon:08x?}");
+    }
+    #[test]
+    fn bad_sizes_give_a_clear_square() {
+        assert!(fit_square(vec![1; 3], 2, 2, 4).iter().all(|&c| c == 0));
+        assert_eq!(fit_square(vec![], 0, 0, 4).len(), 16);
+        assert!(fit_square(vec![1], 1, 1, 0).is_empty());
+    }
     #[test]
     fn preserves_native_pixels() {
         let data = vec![0xff285152, 0x80800000, 0, 0xffffffff];
