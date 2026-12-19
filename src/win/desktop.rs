@@ -16,7 +16,7 @@ unsafe extern "system" fn overlay(h: HWND, msg: u32, w: usize, l: isize) -> isiz
             fill(dc, bounds, 0x0c1420);
             label(
                 dc,
-                "Drag to draw your new fence     •     Esc to cancel",
+                "Drag to draw your new fence. Icons inside the box go into it     •     Esc to cancel",
                 rect(0, 12, bounds.right, 56),
                 0xffffff,
                 true,
@@ -143,6 +143,8 @@ pub unsafe fn create_at(h: HWND, draw_first: bool) {
 }
 unsafe fn picker(h: HWND, pt: POINT, bounds: Option<Box2>) {
     let draw_first = bounds.is_some();
+    // Ask before the menu or the new fence covers the desktop icons.
+    let enclosed = bounds.map(|b| desktop_icons::inside(b)).unwrap_or_default();
     let mut menu = flyout::Menu::default();
     menu.add(100, "RustyFence", false);
     menu.add(103, "RustyFence · Gate…", false);
@@ -259,8 +261,17 @@ unsafe fn picker(h: HWND, pt: POINT, bounds: Option<Box2>) {
     p.h = p.h.min(a.3 - a.1);
     p.x = p.x.min(a.2 - p.w).max(a.0);
     p.y = p.y.min(a.3 - p.h).max(a.1);
-    create(p);
-    save()
+    let inside = POINT {
+        x: p.x + p.w / 2,
+        y: p.y + HEADER + 24,
+    };
+    let plain = choice == 100 && p.folder.is_none() && p.extra.kind == 0;
+    let Some(fence) = create_handle(p) else { return };
+    save();
+    // The icons the box was drawn around go in as if they had been dropped on the new fence.
+    if plain && !enclosed.is_empty() {
+        drops::apply_drop(fence, inside, enclosed, None);
+    }
 }
 pub unsafe fn dispatch(draw: bool) {
     dispatch_box(draw, None)

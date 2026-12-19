@@ -274,7 +274,7 @@ pub unsafe fn handle(h: HWND, id: i32) {
 pub unsafe fn coords(h: HWND, x: i32, y: i32) -> (i32, i32) {
     let mut r = zeroed();
     GetClientRect(h, &mut r);
-    state(h, |s| s.p.logical(x, y, r.right))
+    state(h, |s| s.p.logical(x, y, r.right, r.bottom))
 }
 pub unsafe fn side_image(
     dc: HDC,

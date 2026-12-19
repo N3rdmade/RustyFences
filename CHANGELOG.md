@@ -1,5 +1,13 @@
 # Release notes
 
+## 0.42.0-beta.3 (beta)
+
+Test build. Get it from Settings, About & updates, Update channel, Beta. Choose Stable there to go back to the working build.
+
+- **Open upward.** Right-click a fence and choose **Open upward**. The title bar stays where it is on the edge of the screen and the fence opens above it, so a fence along the bottom no longer slides up when it opens. Rolling it up closes it back onto the title bar. The resize grip moves to the top-right corner. It is a setting for each fence, and it is not offered for fences docked to a side edge or for launcher rings.
+- **Ctrl+drop to open with.** Hold **Ctrl** while dropping a file, or an icon from another fence or from within the same one, onto a program icon (an EXE, BAT, CMD, COM, script, or a shortcut that starts one) and the program opens with that file, like dropping it on the program in Explorer. The program icon lifts while you hold Ctrl over it and the pointer turns into a hand. Nothing is added to or moved in the fence. Without Ctrl, drops work as before.
+- **Draw a fence around icons.** When you draw a new fence with **Draw a fence…** (or by dragging a box on the desktop) and choose **RustyFence**, the desktop icons inside the box go into the new fence, as if you had dropped them on it. An icon counts when its middle is inside the box. Icons on the Public Desktop ask first, like any other drop of one.
+
 ## 0.42.0-beta.2 (beta)
 
 Test build. Get it from Settings, About & updates, Update channel, Beta. Choose Stable there to go back to the working build.

@@ -229,6 +229,9 @@ pub fn panel_menu(p: &crate::Panel, undo: bool, removable: bool) -> Menu {
             m.add(57, "Monitor theme  ›", false);
         }
         m.add(1, if p.rolled { "Keep open" } else { "Roll up" }, false);
+        if p.panel.side == 0 {
+            m.add(89, "Open upward", p.panel.up);
+        }
         m.add(64, "Hide background", p.extra.clear_body);
     }
     m.add(3, "Rename fence…", false);

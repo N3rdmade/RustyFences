@@ -5,7 +5,7 @@ use std::{
 };
 use windows_sys::{core::GUID, Win32::System::Ole::*};
 pub const RECEIVED: u32 = WM_APP + 171;
-thread_local! {static QUEUE:RefCell<Vec<(HWND,POINT,Vec<PathBuf>)>>=const{RefCell::new(Vec::new())};}
+thread_local! {static QUEUE:RefCell<Vec<(HWND,POINT,Vec<PathBuf>,bool)>>=const{RefCell::new(Vec::new())};}
 unsafe fn enabled(h: HWND) -> bool {
     WINDOWS.with(|v| {
         v.try_borrow().is_ok_and(|list| {
@@ -42,7 +42,18 @@ unsafe fn paths(hd: HDROP) -> Vec<PathBuf> {
     }
     out
 }
-pub unsafe fn apply_drop(h: HWND, mut pt: POINT, files: Vec<PathBuf>, route: Option<chain::Route>) {
+pub unsafe fn apply_drop(h: HWND, pt: POINT, files: Vec<PathBuf>, route: Option<chain::Route>) {
+    apply_drop_with(h, pt, files, route, false)
+}
+/// Takes dropped files into a fence. With `ctrl`, files dropped on a program icon are given to
+/// that program instead, and the fence stays as it is.
+pub unsafe fn apply_drop_with(
+    h: HWND,
+    mut pt: POINT,
+    files: Vec<PathBuf>,
+    route: Option<chain::Route>,
+    ctrl: bool,
+) {
     if files.is_empty() || !enabled(h) {
         return;
     }
@@ -51,6 +62,28 @@ pub unsafe fn apply_drop(h: HWND, mut pt: POINT, files: Vec<PathBuf>, route: Opt
     let slot = route.filter(|r| !r.manual).and_then(|r| r.slot(pt.x, pt.y));
     ScreenToClient(h, &mut pt);
     let (x, y) = stack::coords(h, pt.x, pt.y);
+    if ctrl {
+        let hovered = match (landing, slot) {
+            (Some(chain::Target::Item(i)), _) | (_, Some(i)) => Some(i),
+            _ => None,
+        };
+        let program = state(h, |s| {
+            let index = if s.p.extra.kind != 0 {
+                None
+            } else if s.p.extra.chain {
+                hovered
+            } else {
+                usize::try_from(s.hit(x, y)).ok()
+            };
+            index.and_then(|i| s.files.get(i).cloned())
+        })
+        .filter(|p| !files.contains(p) && open_with::accepts(p));
+        if let Some(program) = program {
+            open_with::start(h, &program, &files);
+            InvalidateRect(h, null(), 0);
+            return;
+        }
+    }
     let taken = keep::take(h, &files);
     if !enabled(h) {
         return;
@@ -119,15 +152,15 @@ pub unsafe fn consume(h: HWND, target: HWND, msg: u32, w: usize, route: Option<c
         ClientToScreen(target, &mut pt);
         let files = paths(hd);
         DragFinish(hd);
-        apply_drop(h, pt, files, route);
+        apply_drop_with(h, pt, files, route, GetAsyncKeyState(VK_CONTROL as i32) < 0);
     } else {
         let item = QUEUE.with(|q| {
             let mut q = q.borrow_mut();
             let i = q.iter().position(|v| v.0 == target)?;
             Some(q.remove(i))
         });
-        if let Some((_, pt, files)) = item {
-            apply_drop(h, pt, files, route)
+        if let Some((_, pt, files, ctrl)) = item {
+            apply_drop_with(h, pt, files, route, ctrl)
         }
     }
 }
@@ -256,7 +289,9 @@ unsafe extern "system" fn receive(
     }
     let h = (*t).h;
     if !files.is_empty() && PostMessageW(h, RECEIVED, 0, 0) != 0 {
-        QUEUE.with(|q| q.borrow_mut().push((h, POINT { x: p.x, y: p.y }, files)));
+        // Ctrl held at the drop (MK_CONTROL) means "open it with the program under the pointer".
+        let ctrl = k & 0x0008 != 0;
+        QUEUE.with(|q| q.borrow_mut().push((h, POINT { x: p.x, y: p.y }, files, ctrl)));
         *e = effect;
     }
     if let Some(v) = (*t).visual.take() {

@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 pub const SIZES: [i32; 5] = [32, 48, 64, 96, 128];
 pub fn suffix(path: &Path, ext: &str) -> bool {
     path.extension()
@@ -20,6 +20,40 @@ pub fn working_dir(path: &Path) -> Option<&Path> {
     } else {
         None
     }
+}
+/// Whether dropping files on this file starts it with those files as its arguments: programs
+/// and scripts. (A shortcut is checked by what it starts.)
+pub fn takes_files(path: &Path) -> bool {
+    ["exe", "com", "bat", "cmd", "vbs", "wsf", "jar", "py", "pyw"]
+        .iter()
+        .any(|ext| suffix(path, ext))
+}
+/// Files as the arguments of a command line: each in quotes, one space between.
+pub fn arguments(files: &[PathBuf]) -> String {
+    files
+        .iter()
+        .map(|f| {
+            let name = f.to_string_lossy().replace('"', "");
+            // A closing quote after a backslash would be read as part of the name.
+            format!("\"{}\"", name.trim_end_matches('\\'))
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+#[test]
+fn programs_take_files() {
+    for yes in ["a.exe", "C:/x/Tool.EXE", "run.bat", "go.CMD", "x.vbs", "a.com", "t.py"] {
+        assert!(takes_files(Path::new(yes)), "{yes}");
+    }
+    for no in ["a.txt", "photo.png", "Games", "a.lnk", "a.url", "exe", "a.exe.txt", "a.ps1"] {
+        assert!(!takes_files(Path::new(no)), "{no}");
+    }
+    assert_eq!(
+        arguments(&[PathBuf::from(r"C:\My Files\a b.txt"), PathBuf::from(r"D:\dir\")]),
+        r#""C:\My Files\a b.txt" "D:\dir""#
+    );
+    assert_eq!(arguments(&[PathBuf::from("we\"ird.txt")]), "\"weird.txt\"");
+    assert_eq!(arguments(&[]), "");
 }
 #[test]
 fn labels() {

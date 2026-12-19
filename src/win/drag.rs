@@ -1,4 +1,5 @@
 use super::*;
+use std::path::Path;
 use windows_sys::Win32::System::SystemInformation::GetTickCount64 as now;
 pub struct Press {
     capture: HWND,
@@ -12,6 +13,8 @@ pub struct Press {
     /// What the item is held over, when rings are arranged by hand.
     pub over: Option<chain::Target>,
     last_scroll: u64,
+    /// The program icon the item is held over with Ctrl down: the window and the icon.
+    open_on: Option<(HWND, usize)>,
 }
 pub unsafe fn begin(h: HWND, path: PathBuf, index: usize) {
     let mut origin = zeroed();
@@ -38,6 +41,7 @@ pub unsafe fn begin_at(h: HWND, capture: HWND, path: PathBuf, index: usize, orig
             slot: 0,
             over: None,
             last_scroll: 0,
+            open_on: None,
         });
     });
     if capture == h {
@@ -165,6 +169,69 @@ unsafe fn target(pt: POINT) -> HWND {
             .map_or(nil(), |(k, _)| *k)
     })
 }
+/// The program under the pointer, if the item being dragged would be opened with it when
+/// dropped with Ctrl held: its place in `dest` and its path.
+unsafe fn program_under(
+    h: HWND,
+    dest: HWND,
+    pt: POINT,
+    dragged: &Path,
+    over: Option<chain::Target>,
+) -> Option<(PathBuf, usize)> {
+    if dest.is_null() || IsWindow(dest) == 0 {
+        return None;
+    }
+    let mut q = pt;
+    ScreenToClient(dest, &mut q);
+    (q.x, q.y) = stack::coords(dest, q.x, q.y);
+    let (path, index) = state(dest, |s| {
+        if s.p.extra.kind != 0 {
+            return None;
+        }
+        let index = if s.p.extra.chain {
+            match over {
+                Some(chain::Target::Item(i)) if dest == h => i,
+                _ => return None,
+            }
+        } else {
+            usize::try_from(s.hit(q.x, q.y)).ok()?
+        };
+        Some((s.files.get(index)?.clone(), index))
+    })?;
+    (path != dragged && open_with::accepts(&path)).then_some((path, index))
+}
+/// Lifts the icon an item is held over (and puts the last one down), like pointing at it.
+unsafe fn point_at(h: HWND, now_on: Option<(HWND, usize)>) {
+    let before = state(h, |s| s.press.as_ref().and_then(|d| d.open_on));
+    if before == now_on {
+        return;
+    }
+    if let Some((k, i)) = before.filter(|(k, _)| IsWindow(*k) != 0) {
+        state(k, |s| {
+            if s.hot == i as i32 {
+                s.prev_hot = s.hot;
+                s.hot = -1;
+                s.hover_start = now();
+            }
+        });
+        SetTimer(k, 3, 16, None);
+        InvalidateRect(k, null(), 0);
+    }
+    if let Some((k, i)) = now_on {
+        state(k, |s| {
+            s.prev_hot = s.hot;
+            s.hot = i as i32;
+            s.hover_start = now();
+        });
+        SetTimer(k, 3, 16, None);
+        InvalidateRect(k, null(), 0);
+    }
+    state(h, |s| {
+        if let Some(d) = s.press.as_mut() {
+            d.open_on = now_on;
+        }
+    });
+}
 pub unsafe fn update(h: HWND) {
     let mut pt = zeroed();
     GetCursorPos(&mut pt);
@@ -242,14 +309,27 @@ pub unsafe fn update_at(h: HWND, pt: POINT) {
     if prev != dest && prev != h {
         preview(prev, Mode::Home)
     }
+    // With Ctrl down over a program, the item is not going to be placed: it will be opened
+    // with the program. Nothing moves out of the way, and the program lifts to show it.
+    let program = if GetAsyncKeyState(VK_CONTROL as i32) < 0 {
+        program_under(h, dest, pt, &path, over)
+    } else {
+        None
+    };
+    point_at(h, program.as_ref().map(|(_, i)| (dest, *i)));
     let t = now();
     let mut scrolled = false;
     let mut slot = 0;
-    if dest != h {
+    if program.is_some() {
+        preview(h, Mode::Home);
+        if dest != h {
+            preview(dest, Mode::Home);
+        }
+    } else if dest != h {
         // Arranged by hand, the other icons stay where they are while one is carried away.
         preview(h, if by_hand { Mode::Lift(index) } else { Mode::Away(index) })
     }
-    if !dest.is_null() {
+    if !dest.is_null() && program.is_none() {
         let mut q = pt;
         ScreenToClient(dest, &mut q);
         (q.x, q.y) = stack::coords(dest, q.x, q.y);
@@ -319,7 +399,13 @@ pub unsafe fn update_at(h: HWND, pt: POINT) {
     );
     SetCursor(LoadCursorW(
         nil(),
-        if dest.is_null() { IDC_NO } else { IDC_SIZEALL },
+        if dest.is_null() {
+            IDC_NO
+        } else if program.is_some() {
+            IDC_HAND
+        } else {
+            IDC_SIZEALL
+        },
     ));
 }
 pub unsafe fn finish(h: HWND, commit: bool) {
@@ -339,6 +425,28 @@ pub unsafe fn finish(h: HWND, commit: bool) {
         s.hot = -1;
     });
     InvalidateRect(h, null(), 0);
+    if let Some((k, i)) = d.open_on.filter(|(k, _)| IsWindow(*k) != 0) {
+        state(k, |s| {
+            if s.hot == i as i32 {
+                s.hot = -1;
+            }
+        });
+        InvalidateRect(k, null(), 0);
+    }
+    // Dropped on a program with Ctrl held: open the item with it, and change nothing else.
+    if commit && d.moving && GetAsyncKeyState(VK_CONTROL as i32) < 0 {
+        let mut pt = zeroed();
+        GetCursorPos(&mut pt);
+        let over = state(h, |s| s.strip).and_then(|r| r.target(pt.x, pt.y));
+        if let Some((program, _)) = program_under(h, d.target, pt, &d.path, over) {
+            preview(h, Mode::Home);
+            if d.target != h {
+                preview(d.target, Mode::Home);
+            }
+            open_with::start(h, &program, &[d.path.clone()]);
+            return;
+        }
+    }
     if !commit
         || (d.moving
             && !d.target.is_null()

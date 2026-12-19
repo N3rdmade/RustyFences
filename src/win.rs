@@ -4,6 +4,7 @@ use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 mod desk_items;
 mod keep;
 mod desktop;
+mod desktop_icons;
 mod drag;
 mod drop_surface;
 mod drops;
@@ -22,6 +23,7 @@ mod shell_drop;
 mod stack;
 mod startup;
 mod icon_picker;
+mod open_with;
 mod sync;
 mod tools;
 mod updates;
@@ -397,6 +399,10 @@ unsafe fn toggle(h: HWND, auto: bool) {
         s.p.rolled = rolled;
         s.p.y = if s.p.panel.side != 0 {
             r.top
+        } else if s.p.opens_up() {
+            // The bottom edge stays where it is: the title bar does not move.
+            let bottom = if rolled { r.bottom - HEADER } else { r.bottom - s.p.h };
+            bottom.clamp(area.1, (area.3 - HEADER).max(area.1))
         } else if rolled {
             rest_y(bx(r), area)
         } else {
@@ -698,7 +704,13 @@ unsafe fn paint(h: HWND) {
                 let top = HEADER + 8 + s.scroll * (b - HEADER - 44) / max;
                 fill(dc, rect(w - 6, top, w - 3, top + 28), accent)
             }
-            fill(dc, rect(w - 17, b - 9, w - 7, b - 7), accent);
+            // The resize grip is at the far end of the body: below it, or above it when the
+            // fence opens upward.
+            if p.opens_up() {
+                fill(dc, rect(w - 17, HEADER + 7, w - 7, HEADER + 9), accent);
+            } else {
+                fill(dc, rect(w - 17, b - 9, w - 7, b - 7), accent);
+            }
         });
 
         RestoreDC(dc, saved);
@@ -844,6 +856,11 @@ unsafe fn paint(h: HWND) {
                 });
             }
         }
+    }
+    // A fence that opens upward is laid out like any other, title bar on top. The title bar's
+    // rows then go to the bottom of the window and the body's rows move up.
+    if side == 0 && b > HEADER && state(h, |s| s.p.opens_up()) {
+        std::slice::from_raw_parts_mut(ptr.cast::<u32>(), count).rotate_left((HEADER * w) as usize);
     }
     let size = SIZE {
         cx: physical_w,
@@ -1223,6 +1240,7 @@ unsafe fn menu_for(h: HWND, index: i32, file: Option<PathBuf>) {
         }),
         21 | 22 | 24 | 25 | 26 => tools::command(h, id, file),
         1 => toggle(h, false),
+        89 => state(h, |s| s.p.panel.up = !s.p.panel.up),
         3 => edit(h),
         13 => preferences::show(h),
         5 => launch(h, p.folder.unwrap()),
@@ -1799,9 +1817,18 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
                 !s.p.extra.locked
                     && s.roll.height == s.p.h
                     && pt.x >= s.p.w - 22
-                    && pt.y >= s.p.h - 22
+                    && if s.p.opens_up() {
+                        pt.y < 22
+                    } else {
+                        pt.y >= s.p.h - 22
+                    }
             }) {
-                return HTBOTTOMRIGHT as isize;
+                let corner = if state(h, |s| s.p.opens_up()) {
+                    HTTOPRIGHT
+                } else {
+                    HTBOTTOMRIGHT
+                };
+                return corner as isize;
             }
             return HTCLIENT as isize;
         }
@@ -1873,7 +1900,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
                             s.p.y = r.top;
                         }
                     }
-                    s.p.y = if s.p.rolled && s.p.panel.side == 0 {
+                    s.p.y = if s.p.opens_up() && s.p.rolled {
+                        (r.bottom - HEADER).clamp(area.1, (area.3 - HEADER).max(area.1))
+                    } else if s.p.rolled && s.p.panel.side == 0 {
                         rest_y(bx(r), area)
                     } else {
                         r.top

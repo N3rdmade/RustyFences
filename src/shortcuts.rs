@@ -117,21 +117,15 @@ fn layout_moves() {
     assert!(moved(&old, &new).is_none());
 }
 
-// Resolve only unambiguous desktop shortcuts on a matching RustyFiles grid.
-// Shared icons may never enter OLE or change position on a single display.
-pub fn shortcut_at(
-    data: &[u8],
-    resolution: (i32, i32),
-    work_width: i32,
-    x: i32,
-    y: i32,
-) -> Option<String> {
+/// A desktop icon's cell on a RustyFiles grid: its id and (left, top, right, bottom).
+type Cell = (String, (i64, i64, i64, i64));
+fn cells(data: &[u8], resolution: (i32, i32), work_width: i32) -> Option<Vec<Cell>> {
     let v: serde_json::Value = serde_json::from_slice(data).ok()?;
     if v["version"] != 1 || v["auto_arrange"] == true || work_width <= 0 {
         return None;
     }
     let prefix = format!("{}x{}@", resolution.0, resolution.1);
-    let mut hits = std::collections::BTreeSet::new();
+    let mut out = vec![];
     for monitor in v["layouts"].as_object()?.values() {
         for (key, map) in monitor.as_object()? {
             let Some(pct) = key
@@ -168,18 +162,111 @@ pub fn shortcut_at(
                 let dy = cell["dy"].as_i64().unwrap_or(0).clamp(-4096, 4096);
                 let top = row * pitch("y") as i64 + dy;
                 let edge = |c: i64| c * work_width as i64 / cols as i64 + dx;
-                if (edge(col)..edge(col + 1)).contains(&(x as i64))
-                    && (top..top + pitch("y") as i64).contains(&(y as i64))
-                {
-                    hits.insert(id.clone());
-                }
+                out.push((id.clone(), (edge(col), top, edge(col + 1), top + pitch("y") as i64)));
             }
+        }
+    }
+    Some(out)
+}
+// Resolve only unambiguous desktop shortcuts on a matching RustyFiles grid.
+// Shared icons may never enter OLE or change position on a single display.
+pub fn shortcut_at(
+    data: &[u8],
+    resolution: (i32, i32),
+    work_width: i32,
+    x: i32,
+    y: i32,
+) -> Option<String> {
+    let (x, y) = (x as i64, y as i64);
+    let mut hits = std::collections::BTreeSet::new();
+    for (id, (left, top, right, bottom)) in cells(data, resolution, work_width)? {
+        if (left..right).contains(&x) && (top..bottom).contains(&y) {
+            hits.insert(id);
         }
     }
     if hits.len() != 1 {
         return None;
     }
     hits.pop_first().filter(|k| desktop_id(k))
+}
+/// The desktop icons on a RustyFiles grid whose middle lies inside `bounds` (left, top, right,
+/// bottom, measured like `shortcut_at`'s point), in the order the desktop lists them: down each
+/// column, then across. An icon the grid places in several spots counts only when every one of
+/// them is inside.
+pub fn shortcuts_in(
+    data: &[u8],
+    resolution: (i32, i32),
+    work_width: i32,
+    bounds: (i32, i32, i32, i32),
+) -> Vec<String> {
+    let Some(cells) = cells(data, resolution, work_width) else {
+        return vec![];
+    };
+    let inside = |(left, top, right, bottom): (i64, i64, i64, i64)| {
+        let (x, y) = ((left + right) / 2, (top + bottom) / 2);
+        (bounds.0 as i64..=bounds.2 as i64).contains(&x)
+            && (bounds.1 as i64..=bounds.3 as i64).contains(&y)
+    };
+    let mut found: Vec<(&String, (i64, i64))> = vec![];
+    for (id, cell) in &cells {
+        if !desktop_id(id) || found.iter().any(|(k, _)| *k == id) {
+            continue;
+        }
+        if cells.iter().filter(|(k, _)| k == id).all(|(_, c)| inside(*c)) {
+            found.push((id, (cell.0, cell.1)));
+        }
+    }
+    found.sort_by_key(|&(id, (x, y))| (x, y, id.clone()));
+    found.into_iter().map(|(id, _)| id.clone()).collect()
+}
+/// Icons whose cell, measured from its top-left corner (`cell` wide and high), has its middle
+/// inside `bounds` (left, top, right, bottom), in the order the desktop lists them.
+pub fn within<T: Clone>(
+    bounds: (i32, i32, i32, i32),
+    cell: (i32, i32),
+    icons: &[(T, (i32, i32))],
+) -> Vec<T> {
+    let (w, h) = (cell.0.max(1), cell.1.max(1));
+    let mut found: Vec<_> = icons
+        .iter()
+        .filter(|(_, (x, y))| {
+            let (mx, my) = (x + w / 2, y + h / 2);
+            (bounds.0..=bounds.2).contains(&mx) && (bounds.1..=bounds.3).contains(&my)
+        })
+        .collect();
+    found.sort_by_key(|(_, (x, y))| (x.div_euclid(w), *y, *x));
+    found.into_iter().map(|(item, _)| item.clone()).collect()
+}
+#[test]
+fn icons_in_a_drawn_box() {
+    let src = br#"{"version":1,"layouts":{"display":{"1920x1080@100":{"items":{
+        "u:a.lnk":{"col":0,"row":0},"u:b.lnk":{"col":0,"row":1},"u:c.lnk":{"col":1,"row":0},
+        "p:d.lnk":{"col":5,"row":5},"u:desktop.ini":{"col":0,"row":2}}}}}}"#;
+    // 75 pixel pitch on a 1920 wide work area: 25 columns, each a little under 77 wide.
+    let one = shortcut_at(src, (1920, 1080), 1920, 30, 30);
+    assert_eq!(one.as_deref(), Some("u:a.lnk"));
+    let all = shortcuts_in(src, (1920, 1080), 1920, (0, 0, 400, 400));
+    assert_eq!(all, ["u:a.lnk", "u:b.lnk", "u:c.lnk"]);
+    // A box that only reaches the first icon's middle takes just that one.
+    assert_eq!(shortcuts_in(src, (1920, 1080), 1920, (0, 0, 45, 45)), ["u:a.lnk"]);
+    // Touching an icon's edge without reaching its middle takes nothing.
+    assert!(shortcuts_in(src, (1920, 1080), 1920, (0, 0, 10, 10)).is_empty());
+    assert!(shortcuts_in(b"not json", (1920, 1080), 1920, (0, 0, 400, 400)).is_empty());
+    assert!(shortcuts_in(src, (800, 600), 1920, (0, 0, 400, 400)).is_empty());
+}
+#[test]
+fn icons_by_position() {
+    let icons = [
+        ("c", (80, 0)),
+        ("b", (0, 80)),
+        ("a", (0, 0)),
+        ("far", (400, 400)),
+        ("edge", (-60, 0)),
+    ];
+    assert_eq!(within((0, 0, 200, 200), (75, 75), &icons), ["a", "b", "c"]);
+    assert_eq!(within((0, 0, 40, 40), (75, 75), &icons), ["a"]);
+    assert_eq!(within((0, 0, 200, 200), (0, 0), &icons), ["a", "b", "c"]);
+    assert!(within((500, 500, 600, 600), (75, 75), &icons).is_empty());
 }
 #[test]
 fn shared_grid() {
