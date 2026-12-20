@@ -1,6 +1,6 @@
 {
-  "version": "0.42.0-testing.1",
-  "sha256": "25d1f0fb759833207d41b27452e2f0894b36c6b173a25e1d35a6650c78f09c09",
-  "bytes": 5174241,
-  "notes": "RustyFences 0.42.0-testing.1. See CHANGELOG.md for what changed."
+  "version": "0.42.0-testing.2",
+  "sha256": "154eca8c0091021fd2dfaad4eb9aff3f448bc185f93c056fa56f10fd8de2fdae",
+  "bytes": 5177546,
+  "notes": "RustyFences 0.42.0-testing.2. See CHANGELOG.md for what changed."
 }
