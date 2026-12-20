@@ -70,9 +70,18 @@
       if (button) {button.click();return 'started';}
     }
   }
-  if (request.platform === 'Steam' && sameProduct && titleMatches(document)) {
-    // Steam is manual. Only an explicit owned acknowledgement on the product is recorded.
-    if (document.querySelector('#game_area_already_owned') && /in your steam library/i.test(document.querySelector('#game_area_already_owned').innerText)) return 'owned';
+  if (request.platform === 'Steam' && current.origin === 'https://store.steampowered.com' && target.origin === current.origin) {
+    // Steam can append a localized slug to the app URL after navigating or signing in.
+    const app = u => u.pathname.match(/^\/app\/(\d+)(?:\/|$)/)?.[1];
+    if (!app(target) || app(current) !== app(target) || !expected) return 'waiting';
+    const banners = document.querySelectorAll('#game_area_already_owned, .game_area_already_owned, .game_area_already_owned_ctn, .already_in_library, .game_area_owned, .game_area_already_owned_content');
+    for (const banner of banners) {
+      if (!visible(banner) || banner.closest('.user_reviews,.review_box,.game_description_snippet,#game_area_description')) continue;
+      const text = clean(banner.innerText);
+      const match = text.match(/^(?:in library\s*)?(.+?)\s+is (?:already )?in your steam library\b/);
+      if (match && norm(match[1]) === expected) return 'owned';
+      if (titleMatches(document) && /^(?:in library\s*)?(?:this (?:game|product) is (?:already )?)?in your steam library[.!]?$/.test(text)) return 'owned';
+    }
   }
   return 'waiting';
 })(/*REQUEST*/)

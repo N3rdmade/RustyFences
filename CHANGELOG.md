@@ -1,3 +1,6 @@
+## 0.42.0-testing.6
+- Recognize Steam library banners on redirected app pages, save ownership to History and continue the queue.
+
 ## 0.42.0-testing.5
 - Preserve catalog prices across duplicate offers and cache available values for older claims.
 
