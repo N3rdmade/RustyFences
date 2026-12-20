@@ -1152,7 +1152,7 @@ impl Ui {
                 } else if p.extra.kind == crate::loot::KIND {
                     label(dc, "RustyLoot · Current / upcoming / claim history",
                         rect(230, 146, 792, 185), TEXT, false, false);
-                    label(dc, "Offers refresh automatically. Open the store to claim, then mark claimed.",
+                    label(dc, "Connect the browser companion to sync store offers and confirmed claims.",
                         rect(230, 188, 792, 226), DIM, false, false);
                 } else {
                     self.row(

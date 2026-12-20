@@ -14,11 +14,17 @@ pub struct Offer {
     pub ends: String,
     pub upcoming: bool,
     pub membership: bool,
+    #[serde(default)]
+    pub image: String,
+    #[serde(default)]
+    pub owned: bool,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Claim {
     pub offer: Offer,
     pub recorded_at: String,
+    #[serde(default)]
+    pub confirmed: bool,
 }
 fn field<'a>(v: &'a Value, k: &str) -> &'a str {
     v[k].as_str().unwrap_or("").trim()
@@ -38,38 +44,7 @@ pub fn safe_url(s: &str) -> bool {
         | "gog.com" | "gaming.amazon.com" | "luna.amazon.com" | "www.indiegala.com"
         | "freebies.indiegala.com" | "www.gamerpower.com" | "www.gamerpower.net"
         | "gamerpower.com" | "gamerpower.net" | "itch.io" | "www.microsoft.com"
-        | "www.xbox.com" | "www.humblebundle.com")
-}
-fn platform(s: &str) -> Option<&'static str> {
-    let s = s.to_ascii_lowercase();
-    if s.contains("epic") { Some("Epic") }
-    else if s.contains("steam") { Some("Steam") }
-    else if s.contains("gog") { Some("GOG") }
-    else if s.contains("prime") || s.contains("amazon") { Some("Prime Gaming") }
-    else if s.contains("indiegala") { Some("IndieGala") }
-    else if s.contains("itch.io") { Some("itch.io") }
-    else if s.contains("microsoft") { Some("Microsoft") }
-    else if s.contains("humble") { Some("Humble") }
-    else if s.contains("pc") { Some("PC") }
-    else { None }
-}
-pub fn parse_gamerpower(v: &Value) -> Option<Vec<Offer>> {
-    let entries = v.as_array()?;
-    Some(entries.iter().filter_map(|g| {
-        if !field(g, "type").eq_ignore_ascii_case("game") ||
-            !field(g, "status").eq_ignore_ascii_case("active") { return None; }
-        let title = clean(field(g, "title"));
-        let lower = title.to_lowercase();
-        if title.is_empty() || ["free weekend", "free trial", " demo", " dlc", "beta access"]
-            .iter().any(|t| lower.contains(t)) { return None; }
-        let platform = platform(field(g, "platforms"))?;
-        let url = ["open_giveaway_url", "open_giveaway"].iter().map(|k| field(g, k))
-            .find(|u| safe_url(u))?;
-        Some(Offer { id: format!("gp:{}", g["id"].as_u64()?), title,
-            platform: platform.into(), url: url.into(), worth: clean(field(g, "worth")),
-            starts: String::new(), ends: clean(field(g, "end_date")), upcoming: false,
-            membership: platform == "Prime Gaming" })
-    }).collect())
+        | "www.xbox.com" | "www.humblebundle.com" | "gaming.amazon.co.uk" | "gaming.amazon.de" | "luna.amazon.co.uk" | "luna.amazon.de" | "luna.amazon.ca")
 }
 // Epic publishes UTC timestamps, including its announced future promotion windows.
 // 'now' is a UTC ISO timestamp, whose first 19 characters compare chronologically.
@@ -106,7 +81,8 @@ pub fn parse_epic(v: &Value, now: &str) -> Option<Vec<Offer>> {
                     let offer = Offer { id: format!("epic:{id}"), title: title.clone(),
                         platform: "Epic".into(), url: url.clone(),
                         worth: clean(field(&price["fmtPrice"], "originalPrice")),
-                        starts: start.to_owned(), ends: end.to_owned(), upcoming, membership: false };
+                        starts: start.to_owned(), ends: end.to_owned(), upcoming, membership: false,
+                        image: epic_image(g), owned: false };
                     if !offers.iter().any(|old: &Offer| old.id == offer.id && old.upcoming == upcoming) {
                         offers.push(offer);
                     }
@@ -115,6 +91,47 @@ pub fn parse_epic(v: &Value, now: &str) -> Option<Vec<Offer>> {
         }
     }
     Some(offers)
+}
+fn epic_image(game: &Value) -> String {
+    let Some(images) = game["keyImages"].as_array() else { return String::new() };
+    ["OfferImageWide", "DieselStoreFrontWide", "Thumbnail", "OfferImageTall"]
+        .iter().find_map(|kind| images.iter().find(|i| field(i, "type") == *kind)
+            .map(|i| field(i, "url")).filter(|url| image_url(url).is_some()))
+        .unwrap_or("").to_string()
+}
+pub fn image_url(s: &str) -> Option<(&str, &str)> {
+    if s.len() > 2048 || s.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\\') {
+        return None;
+    }
+    let (host, path) = s.strip_prefix("https://")?.split_once('/')?;
+    let allowed = ["epicgames.com", "steamstatic.com", "gog-statics.com",
+        "media-amazon.com", "ssl-images-amazon.com", "indiegala.com"]
+        .iter().any(|d| host == *d || host.strip_suffix(*d).is_some_and(|p| p.ends_with('.')));
+    if !allowed || host.contains('@') || host.contains(':') || host.contains('%') { return None; }
+    Some((host, path))
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Snapshot {
+    pub updated: String,
+    pub checked: String,
+    pub busy: bool,
+    pub auto_claim: bool,
+    pub games: Vec<Offer>,
+    pub claims: Vec<Claim>,
+}
+impl Snapshot {
+    pub fn validate(&mut self) {
+        fn good(o: &Offer) -> bool {
+            !o.title.trim().is_empty() && o.title.len() <= 512 && o.id.len() <= 2048 &&
+                matches!(o.platform.as_str(), "Epic" | "Steam" | "GOG" | "Prime Gaming" | "IndieGala") &&
+                (o.url.is_empty() || safe_url(&o.url))
+        }
+        self.games.retain(|o| good(o) && !o.url.is_empty());
+        self.games.truncate(250);
+        self.claims.retain(|c| good(&c.offer) && c.confirmed);
+        self.claims.truncate(2000);
+    }
 }
 fn title_key(s: &str) -> String {
     s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
@@ -125,7 +142,7 @@ pub fn same(a: &Offer, b: &Offer) -> bool {
 pub fn merge(epic: &[Offer], other: &[Offer]) -> Vec<Offer> {
     let mut out = epic.to_vec();
     for offer in other {
-        if !out.iter().any(|o| !o.upcoming && same(o, offer)) {
+        if !out.iter().any(|o| o.upcoming == offer.upcoming && same(o, offer)) {
             out.push(offer.clone());
         }
     }
@@ -143,15 +160,6 @@ mod tests {
             "https://www.gog.com\\evil/x", "https://www.gog.com/a b"] {
             assert!(!safe_url(u), "{u}");
         }
-    }
-    #[test]
-    fn game_only() {
-        let mut a = json!({"id":1,"title":"An adventure","type":"Game","status":"Active",
-            "platforms":"PC, Steam","open_giveaway_url":"https://store.steampowered.com/app/1"});
-        assert_eq!(parse_gamerpower(&json!([a.clone()])).unwrap()[0].platform, "Steam");
-        a["type"] = json!("Loot");
-        assert!(parse_gamerpower(&json!([a])).unwrap().is_empty());
-        assert!(parse_gamerpower(&json!({"error":"offline"})).is_none());
     }
     #[test]
     fn epic_windows_and_price() {
