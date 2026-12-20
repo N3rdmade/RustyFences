@@ -1,3 +1,6 @@
+## 0.42.0-testing.3
+- Recognize compact Epic free checkouts in WebView2 frames after per-queue approval. Recheck ownership at the launcher prompt and advance when confirmed.
+
 ## 0.42.0-testing.2
 - Check US Epic promotions and publisher offers independently. Refresh on giveaway rollover.
 

@@ -64,6 +64,8 @@ namespace RustyLoot {
         readonly Label heading=new Label(), status=new Label(), address=new Label();
         readonly Button next=new Button(), record=new Button(), external=new Button(), verify=new Button();
         readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer();
+        readonly List<CoreWebView2Frame> frames=new List<CoreWebView2Frame>();
+        bool allowFree=false, rechecked=false;
         readonly string script; int index=0; bool started=false,submitted=false,busy=false,loading=true;
         Game game {get {return index<request.games.Length?request.games[index]:null;}}
         string page {get {return game!=null?game.url:Program.Homes[request.login];}}
@@ -84,7 +86,7 @@ namespace RustyLoot {
             foreach(var b in new[]{record,verify,external,next})bar.Controls.Add(b);
             record.Visible=verify.Visible=game!=null;
             web.Dock=DockStyle.Fill; Controls.Add(web);Controls.Add(bar);Controls.Add(top);
-            timer.Interval=1100;timer.Tick+=async(s,e)=>await Poll();
+            timer.Interval=500;timer.Tick+=async(s,e)=>await Poll();
             FormClosed+=(s,e)=>{timer.Stop();web.Dispose();};
             Shown+=async(s,e)=>await Init(); RefreshHeading();
         }
@@ -105,6 +107,17 @@ namespace RustyLoot {
                 core.NewWindowRequested+=(s,e)=>{e.Handled=true;if(Program.Https(e.Uri))core.Navigate(e.Uri);};
                 core.PermissionRequested+=(s,e)=>e.State=CoreWebView2PermissionState.Deny;
                 core.DownloadStarting+=(s,e)=>e.Cancel=true;
+                core.FrameCreated+=(s,e)=>{
+                    var frame=e.Frame;
+                    frames.Add(frame);
+                    frame.Destroyed+=(sender,args)=>frames.Remove(frame);
+                };
+                if(request.games.Any(g=>g.platform=="Epic")){
+                    allowFree=MessageBox.Show(this,"Automatically select Add to library for the following verified $0.00 Epic games?\n\n"+
+                        String.Join("\n",request.games.Where(g=>g.platform=="Epic").Select(g=>g.title))+
+                        "\n\nEpic says this certifies you are over 18, authorized to use the payment method and agree to the applicable End User License Agreement. Select No to review and click each one yourself.",
+                        "RustyLoot • Epic free checkout",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
+                }
                 Navigate(); timer.Start();
             }catch(Exception){status.Text="WebView2 could not start. Use Open normal browser, or install Microsoft Edge WebView2 Runtime."; address.Text="https://developer.microsoft.com/microsoft-edge/webview2/";}
         }
@@ -119,10 +132,27 @@ namespace RustyLoot {
                 !(u.Host=="store.epicgames.com"||u.Host=="www.epicgames.com"||u.Host=="payment-website-pci.ol.epicgames.com"||u.Host=="www.gog.com"||u.Host=="store.steampowered.com"))return;
             busy=true;int current=index;
             try{
-                string arg=Program.Json.Serialize(new{title=game.title,url=game.url,platform=game.platform,started,submitted});
+                string arg=Program.Json.Serialize(new{title=game.title,url=game.url,platform=game.platform,started,submitted,allowFree});
                 string raw=await web.CoreWebView2.ExecuteScriptAsync(script.Replace("/*REQUEST*/",arg));
                 if(IsDisposed||current!=index)return;
                 string result=Program.Json.Deserialize<string>(raw);
+                if(result=="waiting" && game.platform=="Epic" && started && u.Host=="store.epicgames.com" &&
+                    u.AbsolutePath.TrimEnd('/')==new Uri(game.url).AbsolutePath.TrimEnd('/')){
+                    foreach(var frame in frames.ToArray()){
+                        if(current!=index || IsDisposed || loading)return;
+                        try {
+                            string response=await frame.ExecuteScriptAsync(script.Replace("/*REQUEST*/",arg));
+                            if(current!=index||IsDisposed)return;
+                            string state=Program.Json.Deserialize<string>(response);
+                            if(state=="submitted"||state=="recheck"){result=state;break;}
+                        } catch(Exception){continue;}
+                    }
+                }
+                if(result=="recheck" && !rechecked){
+                    rechecked=true;submitted=true;
+                    status.Text="Checking your library before continuing…";
+                    Navigate();return;
+                }
                 if(result=="started"){started=true;status.Text="Claim started. Complete any sign-in, verification or checkout required by the store.";}
                 else if(result=="submitted"){submitted=true;status.Text="Zero-total offer submitted. Waiting for confirmed ownership.";}
                 else if(result=="owned"){Record(true);}
@@ -141,7 +171,7 @@ namespace RustyLoot {
         }
         void Advance(){
             if(game==null||index+1>=request.games.Length){Close();return;}
-            index++;started=false;submitted=false;RefreshHeading();Navigate();
+            index++;frames.Clear();started=false;submitted=false;rechecked=false;RefreshHeading();Navigate();
         }
     }
 }

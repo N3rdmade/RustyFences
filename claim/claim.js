@@ -27,27 +27,36 @@
         }
       }
     }
-    // Checkout is a separate surface. Only its own total row, exact requested title,
-    // and free-only button can authorize a single automatic action. Otherwise stop.
-    if (request.started && !request.submitted) {
-      const docs = [document];
-      for (const frame of document.querySelectorAll('iframe')) {
-        try { if (frame.contentDocument) docs.push(frame.contentDocument); } catch (_) {}
-      }
-      for (const d of docs) {
-        let u; try {u = new URL(d.location.href);} catch (_) {continue;}
-        if (!['store.epicgames.com','www.epicgames.com','payment-website-pci.ol.epicgames.com'].includes(u.host) ||
-            !/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:checkout|purchase)(?:\/|$)/i.test(u.pathname)) continue;
-        if (!expected || !norm(d.body && d.body.innerText).includes(expected)) continue;
-        const buttons = Array.from(d.querySelectorAll('button')).filter(visible);
-        if (buttons.some(b => /^(place order|pay|buy now|purchase|confirm purchase)$/.test(buttonLabel(b)))) continue;
-        const free = buttons.filter(b => buttonLabel(b) === 'add to library');
-        if (free.length !== 1) continue;
-        const totals = Array.from(d.querySelectorAll('span,div,dt,strong')).filter(x => visible(x) && x.children.length === 0 && /^(order total|total)$/i.test((x.innerText||'').trim()));
-        if (totals.length !== 1) continue;
-        const totalRow = clean(totals[0].parentElement.innerText);
-        if (!/^(order total|total)\s*(?:usd\s*)?\$0\.00$/.test(totalRow)) continue;
-        free[0].click();return 'submitted';
+    const path = /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:checkout|purchase)(?:\/|$)/i;
+    const checkout = ['store.epicgames.com','www.epicgames.com','payment-website-pci.ol.epicgames.com'].includes(current.host) && path.test(current.pathname);
+    const product = sameProduct && /\/(p|bundle)\//.test(current.pathname);
+    if (!product && !checkout) return 'waiting';
+    const page = clean(document.body?.innerText);
+    if (request.started && page.includes('is epic games launcher installed?') &&
+        page.includes('epic games launcher') && (page.includes('get launcher') || page.includes("it's installed"))) {
+      return 'recheck';
+    }
+    if (request.started && !request.submitted && request.allowFree) {
+      const roots = checkout ? [document.body] : [...document.querySelectorAll('[role="dialog"],dialog[open],[aria-modal="true"]')];
+      for (const root of roots) {
+        if (!visible(root)) continue;
+        const body = root.innerText || '';
+        const lines = body.split(/\n/).map(clean).filter(Boolean);
+        const title = lines.indexOf(clean(request.title));
+        if (title < 0 || !expected || lines.lastIndexOf(clean(request.title)) !== title) continue;
+        const buttons = [...root.querySelectorAll('button')].filter(visible);
+        const free = buttons.filter(b => buttonLabel(b)==='add to library');
+        if (free.length!==1 || buttons.some(b=>/^(place order|pay|buy now|purchase|confirm purchase)\b/.test(buttonLabel(b)))) continue;
+        const zero = /^(?:usd\s*)?\$0\.00$/;
+        const amounts = body.match(/(?:[$€£¥]\s*[\d.,]+|\b[A-Z]{3}\s+[\d.,]+|[\d.,]+\s*(?:USD|EUR|GBP)\b)/g)||[];
+        if (!amounts.length || amounts.some(x=>!zero.test(clean(x)))) continue;
+        const totals=lines.filter(l=>/^(?:order )?total\b/.test(l));
+        const compact = !totals.length && amounts.length===1 && zero.test(lines[title+1]||'') &&
+          clean(body).includes('this is free. add it to your library to get started.');
+        const standard = totals.length===1 && /^(?:order )?total\s*(?:usd\s*)?\$0\.00$/.test(
+          totals[0].endsWith('total') ? totals[0]+' '+lines[lines.indexOf(totals[0])+1] : totals[0]);
+        if (!(compact || standard) || !free[0].isConnected || !visible(free[0])) continue;
+        free[0].click(); return 'submitted';
       }
     }
   }
