@@ -1,3 +1,6 @@
+## 0.42.0-testing.7
+- Add GOG zero-price catalog, keep permanent freebies separate from Claim All and clarify Steam manual claims.
+
 ## 0.42.0-testing.6
 - Recognize Steam library banners on redirected app pages, save ownership to History and continue the queue.
 

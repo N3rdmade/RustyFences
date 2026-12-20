@@ -37,7 +37,7 @@ namespace RustyLoot {
             return (g.platform == "Epic" && u.Host == "store.epicgames.com" &&
                     (u.AbsolutePath.StartsWith("/en-US/p/") || u.AbsolutePath.StartsWith("/en-US/bundle/") || u.AbsolutePath == "/en-US/free-games")) ||
                    (g.platform == "Steam" && u.Host == "store.steampowered.com" && System.Text.RegularExpressions.Regex.IsMatch(u.AbsolutePath, @"^/app/\d+/?$")) ||
-                   (g.platform == "GOG" && u.Host == "www.gog.com" && u.AbsolutePath == "/en/");
+                   (g.platform == "GOG" && u.Host == "www.gog.com" && (u.AbsolutePath == "/en/" || System.Text.RegularExpressions.Regex.IsMatch(u.AbsolutePath, @"^/en/game/[a-zA-Z0-9_-]+$")));
         }
         internal static bool Https(string url) { Uri u; return Uri.TryCreate(url,UriKind.Absolute,out u) && u.Scheme=="https" && u.UserInfo.Length==0 && u.IsDefaultPort; }
         [STAThread] static void Main(string[] args) {
@@ -96,7 +96,7 @@ namespace RustyLoot {
             b.BackColor=Color.FromArgb(45,57,72);b.Click+=(s,e)=>a();}
         void RefreshHeading(){
             heading.Text=game!=null?game.title+"  ·  "+game.platform+"  ("+(index+1)+"/"+request.games.Length+")":"Manage "+request.login+" account";
-            status.Text=game!=null?"Sign in if needed. Automatic steps require a verified free offer.":"Sign in normally here, then close this window. Your browser profile is kept locally.";
+            status.Text=game!=null && game.platform=="Steam"?"Select Add to Account on Steam. RustyLoot checks ownership and continues automatically.":game!=null && game.platform=="GOG" && game.url.Contains("/game/")?"Claim on GOG, then choose Record claimed once it appears in your library.":game!=null?"Sign in if needed. Automatic steps require a verified free offer.":"Sign in normally here, then close this window. Your browser profile is kept locally.";
         }
         async Task Init(){
             try{
