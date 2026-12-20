@@ -119,7 +119,8 @@ mod tests {
     #[test]
     fn compare() {
         let stable = |v: &str| build(v, Channel::Stable).unwrap();
-        assert!(!stable(CURRENT).offered(CURRENT, false));
+        let channel = if version(CURRENT).unwrap().is_beta() { Channel::Beta } else { Channel::Stable };
+        assert!(!build(CURRENT, channel).unwrap().offered(CURRENT, false));
         assert!(!stable("0.9.0").offered(CURRENT, false));
         assert!(stable("1.0.0").offered(CURRENT, false));
         assert!(version("0.100.0") > version("0.99.1"));
