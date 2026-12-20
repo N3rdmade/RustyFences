@@ -276,6 +276,7 @@ fn gog_banner_only(){
 
 #[test]
 fn epic_publisher_and_featured_prices(){
+    use serde_json::json;
     let wrap=|g: Value|json!({"data":{"Catalog":{"searchStore":{"elements":[g]}}}});
     let mut g=json!({"id":"test","title":"Game","offerType":"BASE_GAME","productSlug":"game","price":{"totalPrice":{"originalPrice":1000,"discountPrice":0},"lineOffers":[{"appliedRules":[{"endDate":"2026-12-25T16:00:00Z"}]}]}});
     let count=|x:Value|parse_epic(&wrap(x),"2026-12-20T16:00:00").unwrap().len();
