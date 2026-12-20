@@ -1,3 +1,6 @@
+## 0.42.0-testing.5
+- Preserve catalog prices across duplicate offers and cache available values for older claims.
+
 ## 0.42.0-testing.4
 - Steam game and DLC discovery, store-filtered history clearing, USD values, and automatic continuation after verification failures.
 

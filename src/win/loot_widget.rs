@@ -181,6 +181,7 @@ pub struct Loot{
     next:u64,
     next_history:u64,
     history:Vec<Claim>,
+    prices:HashMap<String,String>,
     cleared:Vec<(String,String)>,
     failed:Vec<String>,
     offset:usize,
@@ -220,6 +221,7 @@ impl Loot {
         if self.feeds[0].games.iter().any(|o|timestamp(if o.upcoming{&o.starts}else{&o.ends}).is_some_and(|t|t<=unix_now()&&t>self.feeds[0].checked)) && self.next>now+RETRY {self.next=0;}
         if !self.loaded{
             self.loaded=true;
+            self.prices=fs::read(directory().join("values.json")).ok().and_then(|v|serde_json::from_slice(&v).ok()).unwrap_or_default();
             for i in 0..4 {
                 if let Ok(data)=fs::read(feed_file(i)){
                     if data.len()<2*1024*1024{
@@ -245,9 +247,13 @@ impl Loot {
                 match rx.try_recv(){
                     Ok((i,Some(games)))=>{
                         let mut s=Snapshot{games,..Default::default()};s.validate();
+                        for o in &s.games{
+                            if !o.upcoming && loot::cents(&o.worth).is_some(){self.prices.entry(o.id.clone()).or_insert_with(||o.worth.clone());}
+                        }
                         self.feeds[i]=Feed{checked:unix_now(),games:s.games};
                         self.failures[i]=false;
                         if fs::create_dir_all(directory()).is_ok(){
+                            if let Ok(data)=serde_json::to_vec(&self.prices){let _=fs::write(directory().join("values.json"),data);}
                             if let Ok(data)=serde_json::to_vec(&self.feeds[i]){let _=fs::write(feed_file(i),data);}
                         }
                         self.remaining=self.remaining.saturating_sub(1);changed=true;
@@ -294,6 +300,7 @@ impl Loot {
         out.retain(|c|!self.cleared.iter().any(|(id,t)|id==&c.offer.id && &c.recorded_at<=t));
         for c in &mut out{
             if loot::cents(&c.offer.worth).is_none(){
+                if let Some(price)=self.prices.get(&c.offer.id){c.offer.worth=price.clone();continue;}
                 if let Some(o)=self.feeds.iter().flat_map(|f|&f.games).find(|o|loot::same(o,&c.offer)&&loot::cents(&o.worth).is_some()){c.offer.worth=o.worth.clone();}
             }
         }
@@ -305,7 +312,7 @@ impl Loot {
         dedup
     }
     fn offers(&self,upcoming:bool)->Vec<Offer>{
-        let mut out=Vec::new();
+        let mut out:Vec<Offer>=Vec::new();
         for f in &self.feeds{
             // Never offer an indefinite Steam listing after its cache is stale.
             if f.checked==0||unix_now().saturating_sub(f.checked)>3600{continue}
@@ -314,7 +321,9 @@ impl Loot {
                 if timestamp(&o.ends).is_some_and(|t|t<=unix_now()){continue}
                 if o.upcoming && active {continue} // refresh before presenting as available
                 if o.upcoming!=upcoming||(!upcoming&&!active){continue}
-                if !out.iter().any(|v|loot::same(v,o)){out.push(o.clone());}
+                if let Some(existing)=out.iter_mut().find(|v|loot::same(*v,o)){
+                    if loot::cents(&existing.worth).is_none() && loot::cents(&o.worth).is_some(){existing.worth=o.worth.clone();}
+                }else{out.push(o.clone());}
             }
         }
         out.sort_by_key(|o|(o.platform!="Epic",if upcoming{o.starts.clone()}else if o.ends.is_empty(){"9999".into()}else{o.ends.clone()},o.title.clone()));out
@@ -554,4 +563,20 @@ fn live_store_sources(){
         let result=fetch_store(i);
         eprintln!("RustyLoot {}: {}",["Epic","Steam","GOG","Epic search"][i],match result{Some(g)=>format!("{} qualifying offers: {:?}",g.len(),g.iter().map(|o|(&o.title,&o.worth)).collect::<Vec<_>>()),None=>"feed unavailable".into()});
     }
+}
+
+#[test]
+fn duplicate_and_filtered_history(){
+    let mut a=Loot::default();let p=Panel::default();
+    let game=Offer{id:"epic:a".into(),title:"A".into(),platform:"Epic".into(),..Default::default()};
+    let mut priced=game.clone();priced.worth=loot::dollars(1999);
+    a.feeds[0]=Feed{checked:unix_now(),games:vec![game.clone()]};
+    a.feeds[3]=Feed{checked:unix_now(),games:vec![priced.clone()]};
+    assert_eq!(a.offers(false),vec![priced.clone()]);
+    a.history.push(Claim{offer:game,recorded_at:"2026-12-20".into(),confirmed:true});
+    assert!(a.list(&p).is_empty());
+    a.tab=2;a.store=2;assert!(a.list(&p).is_empty());
+    a.store=1;assert_eq!(a.list(&p),vec![priced]);
+    a.cleared.push(("epic:a".into(),"2026-12-20".into()));
+    assert!(a.list(&p).is_empty());a.tab=0;assert_eq!(a.list(&p).len(),1);
 }
