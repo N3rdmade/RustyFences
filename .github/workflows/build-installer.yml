@@ -9,7 +9,7 @@ name: Build installer
 
 on:
   push:
-    branches: [main, beta, shortcut-fix]
+    branches: [main, beta, shortcut-fix, rustyloot-preview]
   workflow_dispatch:
 
 permissions:
@@ -24,6 +24,37 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Check out pinned Free Game Claimer source
+        uses: actions/checkout@v4
+        with:
+          repository: spin311/epic-free-games-claim
+          ref: 75e32ba03bbbc0fe599dc6e7c5ecbe9fc04d7b07
+          path: upstream-claimer
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Build separately licensed RustyLoot browser companion
+        shell: pwsh
+        run: |
+          python companion/patch.py upstream-claimer
+          if ($LASTEXITCODE -ne 0) { throw "Companion patch failed" }
+          git -C upstream-claimer add -A
+          $tree = git -C upstream-claimer write-tree
+          $zip = Join-Path $PWD "RustyLootCompanion-source.zip"
+          git -C upstream-claimer archive --format=zip --output="$zip" $tree
+          if ($LASTEXITCODE -ne 0) { throw "Companion source archive failed" }
+          Push-Location upstream-claimer/wxt-dev-wxt
+          npm ci
+          if ($LASTEXITCODE -ne 0) { throw "Companion dependencies failed" }
+          npm run build
+          if ($LASTEXITCODE -ne 0) { throw "Companion build failed" }
+          Pop-Location
+          python companion/package.py upstream-claimer RustyLootCompanion
+          if ($LASTEXITCODE -ne 0) { throw "Companion packaging failed" }
 
       - name: Test
         run: cargo test --locked
@@ -45,6 +76,7 @@ jobs:
           $nsi = $nsi -replace '0\.41(?!\.)', $short
           Set-Content setup.nsi $nsi -Encoding utf8
           Copy-Item target\release\RustyFences.exe .
+          Copy-Item target\release\RustyLootBridge.exe .
           $make = (Get-Command makensis -ErrorAction SilentlyContinue).Source
           if (-not $make) { $make = "${env:ProgramFiles(x86)}\NSIS\makensis.exe" }
           if (-not (Test-Path $make)) {
@@ -57,6 +89,9 @@ jobs:
           New-Item -ItemType Directory dist -Force | Out-Null
           Move-Item "RustyFences-$short-Setup.exe" "dist\$name"
           Copy-Item target\release\RustyFences.exe dist\RustyFences.exe
+          Copy-Item target\release\RustyLootBridge.exe dist\RustyLootBridge.exe
+          Copy-Item RustyLootCompanion-source.zip dist\RustyLootCompanion-source.zip
+          Compress-Archive -Path RustyLootCompanion -DestinationPath dist\RustyLootCompanion.zip
           Get-FileHash dist\* -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } | Set-Content dist\SHA256SUMS.txt
           "VERSION=$v" | Out-File -Append $env:GITHUB_ENV -Encoding utf8
           "INSTALLER=$name" | Out-File -Append $env:GITHUB_ENV -Encoding utf8
@@ -89,3 +124,4 @@ jobs:
           git add -f "downloads/$env:INSTALLER" latest.json
           git commit -m "Publish RustyFences $env:VERSION installer"
           git push origin "HEAD:$env:GITHUB_REF_NAME"
+

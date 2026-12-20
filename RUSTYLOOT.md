@@ -1,0 +1,15 @@
+# RustyLoot 0.41.19-beta.2
+
+Create **RustyLoot · Free games** from the ordinary fence menu. The fence shows cover cards, current/announced upcoming offers, a cyclic store filter, and ownership-confirmed claim history. The direct Epic feed works without a browser. Regular sale listings from GamerPower are no longer used. Steam's companion list requires an explicit zero price and 100% discount; verify whether an offer is permanent on the storefront. Steam claims are manual.
+
+## Connect the optional browser companion (Chrome or Edge)
+1. Install the preview using the full Windows installer. Select **Browser setup** on the fence to register the local native messaging host (current user only).
+2. In Chrome open chrome://extensions, or in Edge open edge://extensions. Enable Developer mode, choose **Load unpacked**, and select the RustyLootCompanion directory shown by the fence.
+3. Open RustyLoot Companion in the browser and sign in to your chosen stores normally. Enable the stores/permissions in its settings. By default it is list-only, with an hourly check interval. Enable claiming explicitly where allowed, or keep list-only and claim from store links.
+4. The helper sends offer and confirmed-ownership records to RustyLoot once a minute and on completion of checks. Use **Check now** on the fence to request a browser check when the companion is connected. The browser must remain running. Its own settings determine whether a check claims or only lists. CAPTCHA/MFA and sign-in may require your attention. No account credentials, browser cookies, redemption codes or payment data are transferred to the fence.
+
+Unpacked developer-mode installation is required for this preview; it is not a signed extension-store release. Do not install a second copy of the original extension alongside it if both are set to claim. The full installer includes the bridge and companion; the artifact also contains the separately licensed complete modified companion source archive. The browser helper is independent of the native application and communicates through a bounded native messaging JSON protocol. No background network listener or shell automation is installed.
+
+The companion is a modified GPL-3.0 build of [Free Game Claimer by Svit Spindler](https://github.com/spin311/epic-free-games-claim), pinned to upstream commit 75e32ba03bbbc0fe599dc6e7c5ecbe9fc04d7b07. Its underlying architecture and store claim logic remain subject to storefront terms, available promotions and checkout verification. The RustyLoot native UI and host are independently authored. The modified complete source is distributed with the build, including the original GPL license and attribution. We disable automated Steam claims and the Steam-key wheel; other storefronts are opt-in. No CAPTCHA bypass is implemented.
+
+The list may not cover every offer and a store can change its page, region, price or promotion before a claim. Always verify a zero total at checkout. History includes the extension's positively confirmed/previously owned results, not necessarily newly acquired games. Legacy manually marked history is retained and labelled as recorded, not verified.
