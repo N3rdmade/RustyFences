@@ -66,6 +66,8 @@ namespace RustyLoot {
         readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer();
         readonly List<CoreWebView2Frame> frames=new List<CoreWebView2Frame>();
         bool allowFree=false, rechecked=false;
+        DateTime deadline, retryAt;
+        bool recording=false;
         readonly string script; int index=0; bool started=false,submitted=false,busy=false,loading=true;
         Game game {get {return index<request.games.Length?request.games[index]:null;}}
         string page {get {return game!=null?game.url:Program.Homes[request.login];}}
@@ -81,7 +83,7 @@ namespace RustyLoot {
             status.Dock=DockStyle.Fill; status.ForeColor=Color.FromArgb(220,227,238); address.Dock=DockStyle.Fill;address.ForeColor=Color.FromArgb(160,178,205);
             top.Controls.Add(heading,0,0);top.Controls.Add(status,0,1);top.Controls.Add(address,0,2);
             var bar=new FlowLayoutPanel {Dock=DockStyle.Bottom,Height=55,Padding=new Padding(8),BackColor=Color.FromArgb(28,35,48),WrapContents=true};
-            SetupButton(record,"Record claimed",()=>Record(false)); SetupButton(next,"Skip / close",()=>Advance());
+            SetupButton(record,"Record claimed",()=>Record(false)); SetupButton(next,"Skip / close",()=>Fail());
             SetupButton(verify,"Check ownership",()=>Navigate()); SetupButton(external,"Open normal browser",()=>OpenBrowser());
             foreach(var b in new[]{record,verify,external,next})bar.Controls.Add(b);
             record.Visible=verify.Visible=game!=null;
@@ -118,7 +120,7 @@ namespace RustyLoot {
                         "\n\nEpic says this certifies you are over 18, authorized to use the payment method and agree to the applicable End User License Agreement. Select No to review and click each one yourself.",
                         "RustyLoot • Epic free checkout",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
                 }
-                Navigate(); timer.Start();
+                ResetDeadline(); Navigate(); timer.Start();
             }catch(Exception){status.Text="WebView2 could not start. Use Open normal browser, or install Microsoft Edge WebView2 Runtime."; address.Text="https://developer.microsoft.com/microsoft-edge/webview2/";}
         }
         void Navigate(){if(web.CoreWebView2!=null){loading=true;web.CoreWebView2.Navigate(page);}}
@@ -126,7 +128,28 @@ namespace RustyLoot {
             try{Process.Start(new ProcessStartInfo(page){UseShellExecute=true});status.Text="Complete the claim in your browser. Return here and record it after confirming ownership.";}
             catch(Exception){status.Text="Could not open the system browser.";}
         }
+        void ResetDeadline(){
+            deadline=DateTime.UtcNow.AddSeconds(game!=null && game.platform=="Steam"?120:90);
+            retryAt=DateTime.MaxValue;
+        }
+        void Flag(bool failed){
+            var path=Path.Combine(Program.Data,"failed.json");
+            var ids=File.Exists(path)?Program.Json.Deserialize<List<string>>(File.ReadAllText(path)):new List<string>();
+            ids.RemoveAll(id=>id==game.id);
+            if(failed)ids.Add(game.id);
+            File.WriteAllText(path,Program.Json.Serialize(ids));
+        }
+        void Fail(){
+            if(game==null){Close();return;}
+            try{Flag(true);}catch{MessageBox.Show("Unable to save retry status. This offer will stay available.","RustyLoot");}
+            Advance();
+        }
         async Task Poll(){
+            if(game==null||recording||IsDisposed)return;
+            if(DateTime.UtcNow>=deadline || !Program.Valid(game)){Fail();return;}
+            if(!busy && !loading && DateTime.UtcNow>=retryAt){
+                retryAt=DateTime.MaxValue;rechecked=true;Navigate();return;
+            }
             if(game==null||busy||loading||web.CoreWebView2==null||IsDisposed||!Program.Valid(game))return;
             Uri u; if(!Uri.TryCreate(web.CoreWebView2.Source,UriKind.Absolute,out u) ||
                 !(u.Host=="store.epicgames.com"||u.Host=="www.epicgames.com"||u.Host=="payment-website-pci.ol.epicgames.com"||u.Host=="www.gog.com"||u.Host=="store.steampowered.com"))return;
@@ -134,7 +157,7 @@ namespace RustyLoot {
             try{
                 string arg=Program.Json.Serialize(new{title=game.title,url=game.url,platform=game.platform,started,submitted,allowFree});
                 string raw=await web.CoreWebView2.ExecuteScriptAsync(script.Replace("/*REQUEST*/",arg));
-                if(IsDisposed||current!=index)return;
+                if(IsDisposed||current!=index||recording)return;
                 string result=Program.Json.Deserialize<string>(raw);
                 if(result=="waiting" && game.platform=="Epic" && started && u.Host=="store.epicgames.com" &&
                     u.AbsolutePath.TrimEnd('/')==new Uri(game.url).AbsolutePath.TrimEnd('/')){
@@ -142,36 +165,39 @@ namespace RustyLoot {
                         if(current!=index || IsDisposed || loading)return;
                         try {
                             string response=await frame.ExecuteScriptAsync(script.Replace("/*REQUEST*/",arg));
-                            if(current!=index||IsDisposed)return;
+                            if(current!=index||IsDisposed||recording)return;
                             string state=Program.Json.Deserialize<string>(response);
                             if(state=="submitted"||state=="recheck"){result=state;break;}
                         } catch(Exception){continue;}
                     }
                 }
                 if(result=="recheck" && !rechecked){
-                    rechecked=true;submitted=true;
+                    rechecked=true;submitted=true;retryAt=DateTime.MaxValue;deadline=DateTime.UtcNow.AddSeconds(25);
                     status.Text="Checking your library before continuing…";
                     Navigate();return;
                 }
                 if(result=="started"){started=true;status.Text="Claim started. Complete any sign-in, verification or checkout required by the store.";}
-                else if(result=="submitted"){submitted=true;status.Text="Zero-total offer submitted. Waiting for confirmed ownership.";}
+                else if(result=="submitted"){submitted=true;deadline=DateTime.UtcNow.AddSeconds(45);retryAt=DateTime.UtcNow.AddSeconds(20);status.Text="Zero-total offer submitted. Waiting for confirmed ownership.";}
                 else if(result=="owned"){Record(true);}
             }catch(Exception){}finally{busy=false;}
         }
         void Record(bool confirmed){
             if(game==null)return;
-            if(!confirmed && MessageBox.Show("Have you verified that this exact game is permanently in your library and was free?\n\nThis will be labelled Recorded, not automatically verified.","Record claim",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+            recording=true;timer.Stop();
+            if(!confirmed && MessageBox.Show("Have you verified that this exact game is permanently in your library and was free?\n\nThis will be labelled Recorded, not automatically verified.","Record claim",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes){recording=false;timer.Start();return;}
             try{
                 string dir=Path.Combine(Program.Data,"history");Directory.CreateDirectory(dir);
                 string path=Path.Combine(dir,Guid.NewGuid().ToString("N")+".json");
                 File.WriteAllText(path+".tmp",Program.Json.Serialize(new{offer=game,recorded_at=DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"),confirmed}));
                 File.Move(path+".tmp",path);
+                try{Flag(false);}catch{}
+                recording=false;timer.Start();
                 Advance();
-            }catch(Exception ex){status.Text="Could not save claim: "+ex.Message;}
+            }catch(Exception ex){recording=false;timer.Start();MessageBox.Show("History write failed. The offer will remain available. "+ex.Message,"RustyLoot");Fail();}
         }
         void Advance(){
             if(game==null||index+1>=request.games.Length){Close();return;}
-            index++;frames.Clear();started=false;submitted=false;rechecked=false;RefreshHeading();Navigate();
+            index++;frames.Clear();started=false;submitted=false;rechecked=false;ResetDeadline();RefreshHeading();Navigate();
         }
     }
 }

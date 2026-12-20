@@ -78,7 +78,7 @@ pub fn parse_epic(v: &Value, now: &str) -> Option<Vec<Offer>> {
                 .map(|rule|field(rule,"endDate")).filter(|end|end.get(..19).is_some_and(|t|t>now)).min();
             if let Some(end)=end {
                 offers.push(Offer{id:format!("epic:{id}"),title:title.clone(),platform:"Epic".into(),url:url.clone(),
-                    worth:clean(field(&price["fmtPrice"],"originalPrice")),ends:end.into(),image:epic_image(g),..Default::default()});
+                    worth:epic_value(price),ends:end.into(),image:epic_image(g),..Default::default()});
             }
         }
         for (key, upcoming) in [("promotionalOffers", false), ("upcomingPromotionalOffers", true)] {
@@ -96,7 +96,7 @@ pub fn parse_epic(v: &Value, now: &str) -> Option<Vec<Offer>> {
                     } else if a > now || (!normal && promo["discountSetting"]["discountPercentage"].as_u64()!=Some(0)) || matches!(field(g,"offerType"),"DLC"|"ADD_ON"|"DEMO") || slug.is_empty() || price["discountPrice"].as_u64() != Some(0) {continue}
                     let offer = Offer { id: format!("epic:{id}"), title: title.clone(),
                         platform: "Epic".into(), url: url.clone(),
-                        worth: clean(field(&price["fmtPrice"], "originalPrice")),
+                        worth: epic_value(price),
                         starts: start.to_owned(), ends: end.to_owned(), upcoming, membership: false,
                         image: epic_image(g), owned: false };
                     if !offers.iter().any(|old: &Offer| old.id == offer.id && old.upcoming == upcoming) {
@@ -210,11 +210,11 @@ fn tag_text<'a>(html: &'a str, class: &str) -> Option<&'a str> {
     let rest=html[i..].split_once('>')?.1;
     Some(rest.split_once('<')?.0.trim())
 }
-/// Only full games in the actual 100%-off, zero-final-price search results.
+/// Games and DLC in the actual 100%-off, zero-final-price search results.
 pub fn parse_steam(html: &str) -> Option<Vec<Offer>> {
     if !html.contains("search_result_container") {return None}
     let mut out=Vec::new();
-    for piece in html.split("<a ").skip(1) {
+    for piece in html.split("<a").skip(1) {
         let Some((tag,body))=piece.split_once('>') else{continue};
         if !attr(tag,"class").is_some_and(|s|s.split_whitespace().any(|x|x=="search_result_row")) {continue}
         let row=body.split("</a>").next().unwrap_or("");
@@ -225,7 +225,7 @@ pub fn parse_steam(html: &str) -> Option<Vec<Offer>> {
         let Some(title)=tag_text(row,"title") else{continue};
         let title=clean(&entities(title));if title.is_empty(){continue}
         let worth=tag_text(row,"discount_original_price").map(entities).unwrap_or_default();
-        if worth.is_empty() {continue}
+        
         let image= row.split("<img").nth(1).and_then(|s|s.split('>').next()).and_then(|s|attr(s,"src"))
           .map(|s|entities(s.split('?').next().unwrap_or("")).replace("capsule_sm_120.jpg","header.jpg")).filter(|s|image_url(s).is_some()).unwrap_or_default();
         out.push(Offer{id:format!("steam:{id}"),title,platform:"Steam".into(),url:format!("https://store.steampowered.com/app/{id}/"),worth,image,..Default::default()});
@@ -291,4 +291,24 @@ fn epic_publisher_and_featured_prices(){
     assert_eq!(count(g.clone()),0);
     g["promotions"]=json!({"promotionalOffers":[{"promotionalOffers":[{"startDate":"2026-12-20T15:00:00Z","endDate":"2026-12-21T16:00:00Z","discountSetting":{"discountPercentage":0}}]}]});
     assert_eq!(count(g),1);
+}
+
+pub fn cents(raw:&str)->Option<u64>{
+ let val=raw.trim().strip_prefix('$')?.replace(',',"");
+ let (whole,frac)=val.split_once('.').unwrap_or((&val,"00"));
+ if frac.len()!=2 || !frac.bytes().all(|v|v.is_ascii_digit()){return None}
+ let n=whole.parse::<u64>().ok()?.checked_mul(100)?.checked_add(frac.parse().ok()?)?;
+ (n>0 && n<100000000).then_some(n)
+}
+pub fn dollars(n:u64)->String{format!("${}.{:02}",n/100,n%100)}
+fn epic_value(p:&Value)->String{
+ let raw=field(&p["fmtPrice"],"originalPrice");
+ if let Some(n)=cents(raw){return dollars(n)}
+ if !matches!(field(p,"currencyCode"),""|"USD"){return String::new()}
+ p["originalPrice"].as_u64().filter(|v|*v>0).map(dollars).unwrap_or_default()
+}
+#[test]
+fn usd_values(){
+ assert_eq!(epic_value(&serde_json::json!({"originalPrice":3999})),"$39.99");
+ assert_eq!(cents("$1,029.09"),Some(102909));assert_eq!(cents("Free"),None);
 }

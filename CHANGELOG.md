@@ -1,3 +1,6 @@
+## 0.42.0-testing.4
+- Steam game and DLC discovery, store-filtered history clearing, USD values, and automatic continuation after verification failures.
+
 ## 0.42.0-testing.3
 - Recognize compact Epic free checkouts in WebView2 frames after per-queue approval. Recheck ownership at the launcher prompt and advance when confirmed.
 

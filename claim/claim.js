@@ -4,7 +4,7 @@
 (function (request) {
   const clean = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
   const norm = s => clean(s).replace(/[^\p{L}\p{N}]/gu, '');
-  const expected = norm(request.title);
+  const expected = norm(request.title.replace(/^DLC · /,""));
   const target = new URL(request.url);
   const current = new URL(location.href);
   const visible = e => e && e.getClientRects().length > 0 && !e.disabled && e.getAttribute('aria-disabled') !== 'true';

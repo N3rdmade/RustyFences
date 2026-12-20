@@ -129,20 +129,42 @@ fn fetch_store(i:usize)->Option<Vec<Offer>>{
         0=>fetch_epic(),
         3=>epic_search(),
         1=>{
-            let data=net::get("store.steampowered.com","/search/?sort_by=Price_ASC&maxprice=free&category1=998&specials=1&ndl=1&cc=us&l=english",4*1024*1024,true).ok()?;
-            let html=String::from_utf8_lossy(&data);
-            let list=loot::parse_steam(&html)?;
             let mut result=Vec::new();
-            for offer in list.into_iter().take(25){
-                let Some(path)=offer.url.strip_prefix("https://store.steampowered.com")else{continue};
-                let raw=net::get("store.steampowered.com",&format!("{path}?cc=us&l=english"),4*1024*1024,true).ok()?;
-                if loot::steam_permanent(&String::from_utf8_lossy(&raw)){result.push(offer)}
+            let mut ok=false;
+            for category in [998,21] {
+                let query=format!("/search/?sort_by=Price_ASC&maxprice=free&category1={category}&specials=1&ndl=1&cc=us&l=english");
+                let Ok(data)=net::get("store.steampowered.com",&query,4*1024*1024,true) else{continue};
+                let Some(list)=loot::parse_steam(&String::from_utf8_lossy(&data))else{continue};
+                ok=true;
+                #[cfg(test)] eprintln!("Steam category {category}: {} candidates",list.len());
+                for mut offer in list.into_iter().take(40){
+                    let Some(path)=offer.url.strip_prefix("https://store.steampowered.com")else{continue};
+                    let Ok(raw)=net::get("store.steampowered.com",&format!("{path}?cc=us&l=english"),4*1024*1024,true)else{continue};
+                    let html=String::from_utf8_lossy(&raw);
+                    if !loot::steam_permanent(&html){continue}
+                    if category==21 {offer.title=format!("DLC · {}",offer.title);}
+                    if !result.iter().any(|o:&Offer|o.id==offer.id){result.push(offer)}
+                }
             }
+            if !ok{return None}
             Some(result)
         },
         2=>{
             let data=net::get("www.gog.com","/en/",12*1024*1024,true).ok()?;
-            loot::parse_gog(&String::from_utf8_lossy(&data),&utc_now())
+            let mut games=loot::parse_gog(&String::from_utf8_lossy(&data),&utc_now())?;
+            for game in &mut games {
+                let slug=game.id.trim_start_matches("gog:");
+                if slug.bytes().all(|c|c.is_ascii_alphanumeric()||c==b'_'||c==b'-'){
+                    if let Ok(raw)=net::get("catalog.gog.com",&format!("/v1/catalog?countryCode=US&currencyCode=USD&locale=en-US&query={}",slug.replace('_',"%20")),3*1024*1024,true){
+                        if let Ok(v)=serde_json::from_slice::<Value>(&raw){
+                            if let Some(product)=v["products"].as_array().and_then(|items|items.iter().find(|x|x["slug"]==slug)){
+                                if let Some(n)=product["price"]["base"].as_str().and_then(loot::cents){game.worth=loot::dollars(n);}
+                            }
+                        }
+                    }
+                }
+            }
+            Some(games)
         },
         _=>None
     }
@@ -159,9 +181,14 @@ pub struct Loot{
     next:u64,
     next_history:u64,
     history:Vec<Claim>,
+    cleared:Vec<(String,String)>,
+    failed:Vec<String>,
     offset:usize,
     tab:usize,
     store:usize,
+}
+fn cleared_entries()->Vec<(String,String)>{
+    fs::read(directory().join("cleared.json")).ok().and_then(|v|serde_json::from_slice(&v).ok()).unwrap_or_default()
 }
 fn read_history()->Vec<Claim>{
     let mut history=Vec::new();
@@ -206,6 +233,10 @@ impl Loot {
         }
         if now>=self.next_history{
             self.next_history=now+3000;
+            let cleared=cleared_entries();
+            if self.cleared!=cleared{self.cleared=cleared;changed=true;}
+            let failed:Vec<String>=fs::read(directory().join("failed.json")).ok().and_then(|v|serde_json::from_slice(&v).ok()).unwrap_or_default();
+            if self.failed!=failed{self.failed=failed;changed=true;}
             let history=read_history();
             if history!=self.history{self.history=history;changed=true;}
         }
@@ -260,6 +291,12 @@ impl Loot {
     fn history(&self,p:&Panel)->Vec<Claim>{
         let mut out=self.history.clone();
         for c in &p.extra.loot_claims{if !out.iter().any(|v|loot::same(&v.offer,&c.offer)){out.push(c.clone());}}
+        out.retain(|c|!self.cleared.iter().any(|(id,t)|id==&c.offer.id && &c.recorded_at<=t));
+        for c in &mut out{
+            if loot::cents(&c.offer.worth).is_none(){
+                if let Some(o)=self.feeds.iter().flat_map(|f|&f.games).find(|o|loot::same(o,&c.offer)&&loot::cents(&o.worth).is_some()){c.offer.worth=o.worth.clone();}
+            }
+        }
         out.sort_by(|a,b|b.recorded_at.cmp(&a.recorded_at));
         let mut dedup:Vec<Claim>=Vec::new();
         for c in out {if let Some(existing)=dedup.iter_mut().find(|v|loot::same(&v.offer,&c.offer)){
@@ -329,6 +366,12 @@ fn card_positions(a:&Loot,p:&Panel,b:i32,list:&[Offer])->Vec<(usize,RECT,bool)>{
     }
     out
 }
+fn value_label(o:&Offer,history:bool)->String{
+    match loot::cents(&o.worth){
+        Some(n)=>format!("Value {}{}",loot::dollars(n),if history{""}else{" – FREE"}),
+        None=>if history{"Value unavailable".into()}else{"FREE".into()}
+    }
+}
 pub unsafe fn draw(dc:HDC,s:&State,b:i32,fg:u32,accent:u32){
     let p=&s.p;let a=&s.widget.loot;let w=p.w;
     let palette=tools::palette(s,GetTickCount64());
@@ -351,8 +394,8 @@ pub unsafe fn draw(dc:HDC,s:&State,b:i32,fg:u32,accent:u32){
         text_px(dc,t,r,if i==a.tab{fg}else{muted},if w<330{12}else{14},i==a.tab,true,false);
     }
     if a.tab==2{
-        let history=a.history(p);let total: f64=history.iter().filter_map(|c|c.offer.worth.trim_start_matches('$').parse::<f64>().ok()).sum();
-        text_px(dc,&format!("{} claimed  ·  ${total:.2} known value",history.len()),rect(12,HEADER+64,w-10,TOP-2),green,14,true,false,false);
+        text_px(dc,&format!("{}  ▾",STORES[a.store]),rect(13,HEADER+63,w/2,TOP-2),fg,14,true,false,false);
+        text_px(dc,"Clear history",rect(w-111,HEADER+63,w-10,TOP-2),0xf09393,13,true,true,false);
     }else{
         text_px(dc,&format!("{}  ▾",STORES[a.store]),rect(13,HEADER+63,w/2,TOP-2),fg,14,true,false,false);
         text_px(dc,if a.tab==0{"✓ Free to keep"}else{"Upcoming giveaways"},rect(w/2,HEADER+63,w-10,TOP-2),if a.tab==0{green}else{blue},13,true,true,false);
@@ -375,9 +418,9 @@ pub unsafe fn draw(dc:HDC,s:&State,b:i32,fg:u32,accent:u32){
             let y=r.top+ih;
             text_px(dc,&o.title,rect(r.left+12,y+5,r.right-112,y+34),fg,19,true,false,false);
             text_px(dc,store(o),rect(r.right-112,y+5,r.right-9,y+34),store_color(o),12,true,true,false);
-            text_px(dc,&countdown(&o.ends,false),rect(r.left+12,y+34,r.right-143,y+57),muted,13,false,false,false);
-            text_px(dc,&o.worth,rect(r.right-141,y+34,r.right-65,y+57),muted,13,false,true,true);
-            text_px(dc,"FREE",rect(r.right-64,y+34,r.right-10,y+57),green,17,true,true,false);
+            let detail=if a.failed.contains(&o.id){"Unverified · retry".into()}else{countdown(&o.ends,false)};
+            text_px(dc,&detail,rect(r.left+12,y+34,r.right-158,y+57),muted,12,false,false,false);
+            text_px(dc,&value_label(o,false),rect(r.right-159,y+34,r.right-8,y+57),green,13,true,true,false);
             rect(r.left+12,r.bottom-42,r.right-12,r.bottom-10)
         }else{
             let iw=(w/3).clamp(76,132);
@@ -387,11 +430,12 @@ pub unsafe fn draw(dc:HDC,s:&State,b:i32,fg:u32,accent:u32){
             let detail=if a.tab==2{format!("{} · {}",store(o),claim.and_then(|c|c.recorded_at.get(..10)).unwrap_or(""))}
               else{format!("{} · {}",store(o),countdown(if o.upcoming{&o.starts}else{&o.ends},o.upcoming))};
             text_px(dc,&detail,rect(x,r.top+29,r.right-8,r.top+52),muted,12,false,false,false);
-            if a.tab==0{
-                if w>=355 {text_px(dc,&o.worth,rect(x,r.top+54,r.right-150,r.bottom-7),muted,12,false,false,true);}
-                text_px(dc,"FREE",rect((r.right-147).max(x),r.top+54,r.right-72,r.bottom-7),green,14,true,true,false);
+            if a.tab!=1{
+                let value=value_label(o,a.tab==2);
+                text_px(dc,&value,rect(x,r.top+53,r.right-8,r.top+72),green,13,true,false,false);
             }
-            rect(r.right-if a.tab==2{108}else{72},r.bottom-35,r.right-8,r.bottom-7)
+            if a.failed.contains(&o.id)&&a.tab==0{text_px(dc,"Unverified",rect(x,r.top+71,r.right-75,r.bottom),muted,11,false,false,false);}
+            rect(r.right-if a.tab==2{98}else{72},r.bottom-24,r.right-8,r.bottom-2)
         };
         let (label,color,bg)=if a.tab==2{(if claim.is_some_and(|c|c.confirmed){"✓ Claimed"}else{"Recorded"},green,mix(card,green,15))}
             else if a.tab==1{("Details",blue,mix(card,blue,18))}
@@ -405,7 +449,11 @@ pub unsafe fn draw(dc:HDC,s:&State,b:i32,fg:u32,accent:u32){
         text_px(dc,"Claim all available games",r,green,15,true,true,false);
     }
     if b>HEADER+32{
-        let msg=if a.rx.is_some(){format!("Checking stores…  {}",a.remaining)}
+        let msg=if a.tab==2{
+            let prices:Vec<_>=list.iter().filter_map(|o|loot::cents(&o.worth)).collect();
+            let total=loot::dollars(prices.iter().sum());
+            if prices.len()==list.len(){format!("{} claims · Value {total}",list.len())}else{format!("{} claims · {total} known · {} unpriced",list.len(),list.len()-prices.len())}
+        }else if a.rx.is_some(){format!("Checking stores…  {}",a.remaining)}
             else if a.failures.iter().any(|x|*x){let names=(0..4).filter(|i|a.failures[*i]).map(|i|["Epic","Steam","GOG","Epic search"][i]).collect::<Vec<_>>().join(", ");format!("Unavailable: {names} · ↻ to retry")}
             else if let Some(t)=a.feeds.iter().map(|f|f.checked).filter(|t|*t>0).min(){format!("✓ Checked {} min ago · US catalog",unix_now().saturating_sub(t)/60)}else{"Waiting for store checks".into()};
         text_px(dc,&msg,rect(12,b-29,w-12,b-5),muted,12,false,true,false);
@@ -442,7 +490,7 @@ unsafe fn settings(h:HWND){
     }
 }
 pub unsafe fn click(h:HWND,x:i32,y:i32){
-    enum Action{None,Settings,Filter,Games(Vec<Offer>),Details(String)}
+    enum Action{None,Settings,Filter,Clear(usize,Vec<Claim>),Games(Vec<Offer>),Details(String)}
     let action=state(h,|s|{
         let w=s.p.w;let b=s.roll.height;let a=&mut s.widget.loot;
         if y<HEADER+30{
@@ -451,9 +499,13 @@ pub unsafe fn click(h:HWND,x:i32,y:i32){
             return Action::None
         }
         if y<HEADER+62{
-            let step=((w-20)/3).max(1);a.tab=((x-10).max(0)/step).min(2) as usize;a.offset=0;return Action::None
+            let step=((w-20)/3).max(1);a.tab=((x-10).max(0)/step).min(2) as usize;a.offset=0;a.store=0;return Action::None
         }
-        if y<TOP { return if x<w/2&&a.tab!=2{Action::Filter}else{Action::None} }
+        if y<TOP {
+            if x<w/2{return Action::Filter}
+            if a.tab==2 && x>=w-111 {return Action::Clear(a.store,a.history(&s.p).into_iter().filter(|c|a.store==0||c.offer.platform==STORES[a.store]).collect())}
+            return Action::None
+        }
         let list=a.list(&s.p);
         if a.tab==0&&y>=b-FOOT&&y<b-30{
             if list.is_empty(){return Action::None}
@@ -471,6 +523,17 @@ pub unsafe fn click(h:HWND,x:i32,y:i32){
     match action{
         Action::None=>(),
         Action::Settings=>settings(h),
+        Action::Clear(filter,entries)=>{
+            if entries.is_empty(){return}
+            let prompt=format!("Clear {} claim records for {}? Active offers will return to Available. Your store libraries are unchanged.",entries.len(),STORES[filter]);
+            if MessageBoxW(h,wide(prompt).as_ptr(),wide("RustyLoot").as_ptr(),MB_YESNO|MB_DEFBUTTON2)!=IDYES{return}
+            let mut old=cleared_entries();
+            for c in entries{old.push((c.offer.id,c.recorded_at));}
+            let tmp=directory().join("clear.tmp");
+            let _=fs::create_dir_all(directory());
+            if fs::write(&tmp,serde_json::to_vec(&old).unwrap()).and_then(|_|fs::rename(tmp,directory().join("cleared.json"))).is_err(){alert(h,"Could not clear history.");return}
+            state(h,|s|{s.widget.loot.cleared=old;s.widget.loot.offset=0;});
+        },
         Action::Filter=>{
             let selected=state(h,|s|s.widget.loot.store);
             let mut menu=flyout::Menu::default();
@@ -489,6 +552,6 @@ pub unsafe fn click(h:HWND,x:i32,y:i32){
 fn live_store_sources(){
     for i in 0..4{
         let result=fetch_store(i);
-        eprintln!("RustyLoot {}: {}",["Epic","Steam","GOG","Epic search"][i],match result{Some(g)=>format!("{} qualifying offers: {:?}",g.len(),g.iter().map(|o|&o.title).collect::<Vec<_>>()),None=>"feed unavailable".into()});
+        eprintln!("RustyLoot {}: {}",["Epic","Steam","GOG","Epic search"][i],match result{Some(g)=>format!("{} qualifying offers: {:?}",g.len(),g.iter().map(|o|(&o.title,&o.worth)).collect::<Vec<_>>()),None=>"feed unavailable".into()});
     }
 }
