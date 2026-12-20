@@ -62,6 +62,7 @@ fn start(kind: u8) -> Worker {
 }
 #[derive(Default)]
 pub struct Widget {
+    pub loot: loot_widget::Loot,
     worker: Option<Worker>,
     pub next: u64,
     pending: bool,
@@ -89,6 +90,7 @@ impl Widget {
     }
     pub fn tick(&mut self, p: &Panel) -> bool {
         let kind = p.extra.kind;
+        if kind == crate::loot::KIND { return self.loot.tick(); }
         if kind != 1 {
             return false;
         }
@@ -426,3 +428,4 @@ pub fn tile_color(i: usize, fg: u32) -> u32 {
         [0x6bd3ff, 0xb9a2ff, 0x5de0b8, 0xffb863, 0xfe8ba5][i % 5]
     }
 }
+

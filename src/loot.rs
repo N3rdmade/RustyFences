@@ -1,0 +1,262 @@
+// RustyLoot's public, read-only offer models. No account or checkout access.
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+pub const KIND: u8 = 3;
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Offer {
+    pub id: String,
+    pub title: String,
+    pub platform: String,
+    pub url: String,
+    pub worth: String,
+    pub starts: String,
+    pub ends: String,
+    pub upcoming: bool,
+    pub membership: bool,
+    #[serde(default)]
+    pub image: String,
+    #[serde(default)]
+    pub owned: bool,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Claim {
+    pub offer: Offer,
+    pub recorded_at: String,
+    #[serde(default)]
+    pub confirmed: bool,
+}
+fn field<'a>(v: &'a Value, k: &str) -> &'a str {
+    v[k].as_str().unwrap_or("").trim()
+}
+fn clean(s: &str) -> String {
+    s.chars().filter(|c| !c.is_control()).take(180).collect()
+}
+// Only open HTTPS pages on known giveaway/store domains. No arbitrary protocol,
+// credentials, executable command, port, or backslash can enter the shell.
+pub fn safe_url(s: &str) -> bool {
+    if s.len() > 2048 || s.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\\') {
+        return false;
+    }
+    let Some(rest) = s.strip_prefix("https://") else { return false };
+    let host = rest.split('/').next().unwrap_or("");
+    matches!(host, "store.epicgames.com" | "store.steampowered.com" | "www.gog.com"
+        | "gog.com" | "gaming.amazon.com" | "luna.amazon.com" | "www.indiegala.com"
+        | "freebies.indiegala.com" | "www.gamerpower.com" | "www.gamerpower.net"
+        | "gamerpower.com" | "gamerpower.net" | "itch.io" | "www.microsoft.com"
+        | "www.xbox.com" | "www.humblebundle.com" | "gaming.amazon.co.uk" | "gaming.amazon.de" | "luna.amazon.co.uk" | "luna.amazon.de" | "luna.amazon.ca")
+}
+// Epic publishes UTC timestamps, including its announced future promotion windows.
+// 'now' is a UTC ISO timestamp, whose first 19 characters compare chronologically.
+pub fn parse_epic(v: &Value, now: &str) -> Option<Vec<Offer>> {
+    let entries = v["data"]["Catalog"]["searchStore"]["elements"].as_array()?;
+    let mut offers = Vec::new();
+    for g in entries {
+        let title = clean(field(g, "title"));
+        let id = field(g, "id");
+        if title.is_empty() || id.is_empty() { continue; }
+        let price = &g["price"]["totalPrice"];
+        let original = price["originalPrice"].as_u64().unwrap_or(0);
+
+        let slug = [g["catalogNs"]["mappings"].as_array(), g["offerMappings"].as_array()]
+            .into_iter().flatten().flatten().map(|m| field(m, "pageSlug"))
+            .chain(std::iter::once(field(g,"productSlug")))
+            .map(|s| s.trim_matches('/').split('/').next().unwrap_or(""))
+            .find(|s| !s.is_empty() && *s != "home" && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+            .unwrap_or("");
+        let route=if g["categories"].as_array().is_some_and(|a|a.iter().any(|v| field(v,"path")=="bundles")){"bundle"}else{"p"};
+        let url = if !slug.is_empty() && slug.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+            format!("https://store.epicgames.com/en-US/{route}/{slug}")
+        } else { "https://store.epicgames.com/en-US/free-games".into() };
+        for (key, upcoming) in [("promotionalOffers", false), ("upcomingPromotionalOffers", true)] {
+            let Some(groups) = g["promotions"][key].as_array() else {continue};
+            for group in groups {
+                let Some(promos) = group["promotionalOffers"].as_array() else {continue};
+                for promo in promos {
+                    let start = field(promo, "startDate");
+                    let end = field(promo, "endDate");
+                    let (Some(a), Some(b)) = (start.get(..19), end.get(..19)) else {continue};
+                    if promo["discountSetting"]["discountPercentage"].as_u64() != Some(0) ||
+                        b <= now || a >= b {continue}
+                    if upcoming {
+                        if a <= now {continue}
+                    } else if a > now || original == 0 || price["discountPrice"].as_u64() != Some(0) {continue}
+                    let offer = Offer { id: format!("epic:{id}"), title: title.clone(),
+                        platform: "Epic".into(), url: url.clone(),
+                        worth: clean(field(&price["fmtPrice"], "originalPrice")),
+                        starts: start.to_owned(), ends: end.to_owned(), upcoming, membership: false,
+                        image: epic_image(g), owned: false };
+                    if !offers.iter().any(|old: &Offer| old.id == offer.id && old.upcoming == upcoming) {
+                        offers.push(offer);
+                    }
+                }
+            }
+        }
+    }
+    Some(offers)
+}
+fn epic_image(game: &Value) -> String {
+    let Some(images) = game["keyImages"].as_array() else { return String::new() };
+    ["OfferImageWide", "DieselStoreFrontWide", "VaultClosed", "Thumbnail", "OfferImageTall"]
+        .iter().find_map(|kind| images.iter().find(|i| field(i, "type") == *kind)
+            .map(|i| field(i, "url")).filter(|url| image_url(url).is_some()))
+        .unwrap_or("").to_string()
+}
+pub fn image_url(s: &str) -> Option<(&str, &str)> {
+    if s.len() > 2048 || s.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\\') {
+        return None;
+    }
+    let (host, path) = s.strip_prefix("https://")?.split_once('/')?;
+    let allowed = ["epicgames.com", "unrealengine.com", "steamstatic.com", "gog-statics.com",
+        "media-amazon.com", "ssl-images-amazon.com", "indiegala.com"]
+        .iter().any(|d| host == *d || host.strip_suffix(*d).is_some_and(|p| p.ends_with('.')));
+    if !allowed || host.contains('@') || host.contains(':') || host.contains('%') { return None; }
+    Some((host, path))
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Snapshot {
+    pub updated: String,
+    pub checked: String,
+    pub busy: bool,
+    pub auto_claim: bool,
+    pub games: Vec<Offer>,
+    pub claims: Vec<Claim>,
+}
+impl Snapshot {
+    pub fn validate(&mut self) {
+        fn good(o: &Offer) -> bool {
+            !o.title.trim().is_empty() && o.title.len() <= 512 && o.id.len() <= 2048 &&
+                matches!(o.platform.as_str(), "Epic" | "Steam" | "GOG" | "Prime Gaming" | "IndieGala") &&
+                (o.url.is_empty() || safe_url(&o.url))
+        }
+        self.games.retain(|o| good(o) && !o.url.is_empty());
+        self.games.truncate(250);
+        self.claims.retain(|c| good(&c.offer));
+        self.claims.truncate(2000);
+    }
+}
+fn title_key(s: &str) -> String {
+    s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
+}
+pub fn same(a: &Offer, b: &Offer) -> bool {
+    a.id == b.id || (a.platform == b.platform && title_key(&a.title) == title_key(&b.title))
+}
+pub fn merge(epic: &[Offer], other: &[Offer]) -> Vec<Offer> {
+    let mut out = epic.to_vec();
+    for offer in other {
+        if !out.iter().any(|o| o.upcoming == offer.upcoming && same(o, offer)) {
+            out.push(offer.clone());
+        }
+    }
+    out
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn blocks_unknown_or_tricky_urls() {
+        assert!(safe_url("https://store.steampowered.com/app/12/test"));
+        for u in ["http://www.gog.com/game/x", "https://www.gog.com.evil/x",
+            "https://www.gog.com@evil/x", "https://www.gog.com:443/x", "file:///a.exe",
+            "https://www.gog.com\\evil/x", "https://www.gog.com/a b"] {
+            assert!(!safe_url(u), "{u}");
+        }
+    }
+    #[test]
+    fn epic_windows_and_price() {
+        let mut game = json!({"title":"Adventure","id":"a","productSlug":"adventure",
+            "price":{"totalPrice":{"originalPrice":2000,"discountPrice":0}},
+            "promotions":{"promotionalOffers":[{"promotionalOffers":[{"startDate":"2026-01-01T00:00:00Z",
+                "endDate":"2026-01-08T00:00:00Z","discountSetting":{"discountPercentage":0}}]}],
+                "upcomingPromotionalOffers":[{"promotionalOffers":[{"startDate":"2026-01-08T00:00:00Z",
+                "endDate":"2026-01-15T00:00:00Z","discountSetting":{"discountPercentage":0}}]}]}});
+        let wrap = |g: Value| json!({"data":{"Catalog":{"searchStore":{"elements":[g]}}}});
+        let a = parse_epic(&wrap(game.clone()), "2026-01-03T00:00:00").unwrap();
+        assert_eq!(a.len(),2);
+        assert!(!a[0].upcoming && a[1].upcoming);
+        game["price"]["totalPrice"]["discountPrice"] = json!(100);
+        assert_eq!(parse_epic(&wrap(game), "2026-01-03T00:00:00").unwrap().len(),1);
+    }
+}
+
+// Source adapters independently implemented from public store pages, informed by
+// spin311/website's MIT-licensed free-games adapters. See RUSTYLOOT-SOURCES.md.
+fn entities(s: &str) -> String {
+    s.replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'")
+        .replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", " ")
+}
+fn attr<'a>(tag: &'a str, key: &str) -> Option<&'a str> {
+    let pattern=format!("{key}=\"");
+    let value=tag.split_once(&pattern)?.1;
+    value.split_once('"').map(|v|v.0)
+}
+fn tag_text<'a>(html: &'a str, class: &str) -> Option<&'a str> {
+    let i=html.find(&format!("class=\"{class}\""))?;
+    let rest=html[i..].split_once('>')?.1;
+    Some(rest.split_once('<')?.0.trim())
+}
+/// Only full games in the actual 100%-off, zero-final-price search results.
+pub fn parse_steam(html: &str) -> Option<Vec<Offer>> {
+    if !html.contains("search_result_container") {return None}
+    let mut out=Vec::new();
+    for piece in html.split("<a ").skip(1) {
+        let Some((tag,body))=piece.split_once('>') else{continue};
+        if !attr(tag,"class").is_some_and(|s|s.split_whitespace().any(|x|x=="search_result_row")) {continue}
+        let row=body.split("</a>").next().unwrap_or("");
+        let Some(discount)=row.split('<').find(|t|t.contains("search_discount_block")&&t.contains("data-discount="))else{continue};
+        let discount=discount.split('>').next().unwrap_or("");
+        if attr(discount,"data-discount")!=Some("100")||attr(discount,"data-price-final")!=Some("0"){continue}
+        let Some(id)=attr(tag,"data-ds-appid").filter(|s|!s.is_empty()&&s.bytes().all(|c|c.is_ascii_digit()))else{continue};
+        let Some(title)=tag_text(row,"title") else{continue};
+        let title=clean(&entities(title));if title.is_empty(){continue}
+        let worth=tag_text(row,"discount_original_price").map(entities).unwrap_or_default();
+        if worth.is_empty() {continue}
+        let image= row.split("<img").nth(1).and_then(|s|s.split('>').next()).and_then(|s|attr(s,"src"))
+          .map(|s|entities(s.split('?').next().unwrap_or("")).replace("capsule_sm_120.jpg","header.jpg")).filter(|s|image_url(s).is_some()).unwrap_or_default();
+        out.push(Offer{id:format!("steam:{id}"),title,platform:"Steam".into(),url:format!("https://store.steampowered.com/app/{id}/"),worth,image,..Default::default()});
+    }
+    Some(out)
+}
+/// Free weekends and demos are never included as free-to-keep. Require an explicit
+/// permanent-offer message on the product page before displaying a Steam candidate.
+pub fn steam_permanent(html:&str)->bool {
+    let lower=html.to_ascii_lowercase();
+    lower.contains("free to keep") || lower.contains("keep this game forever") ||
+        lower.contains("keep the game forever") || lower.contains("keep it forever") ||
+        lower.contains("free to keep if")
+}
+pub fn parse_gog(html:&str, now:&str)->Option<Vec<Offer>> {
+    let script=html.split("id=\"gogcom-store-state\"").nth(1)?.split_once('>')?.1.split_once("</script>")?.0;
+    let state:Value=serde_json::from_str(script).ok()?;
+    let map=state.as_object()?;
+    let sections=map.iter().find(|(k,_)|k.split('?').next().unwrap_or("").contains("/v1/pages/")&&!k.split('?').next().unwrap_or("").contains("/sections/"))?.1["body"]["sections"].as_array()?;
+    let Some(section)=sections.iter().find(|x|field(x,"sectionType")=="GIVEAWAY_SECTION")else{return Some(vec![])};
+    let id=field(section,"sectionId");if id.is_empty(){return None}
+    let suffix=format!("/sections/{id}");
+    let properties=&map.iter().find(|(k,_)|k.split('?').next().unwrap_or("").ends_with(&suffix))?.1["body"]["properties"];
+    let product=&properties["product"];
+    if !product.is_object(){return Some(vec![])}
+    let slug=field(product,"slug");
+    let title=clean(field(product,"title"));
+    let title=if title.is_empty(){slug.replace('_'," ").replace('-'," ")}else{title};
+    if title.is_empty(){return None}
+    let end=field(properties,"endDate");
+    if !end.is_empty() && end.get(..19).is_none_or(|date|date<=now){return Some(vec![])}
+    let image=["coverHorizontal","image"].iter().map(|k|field(product,k)).find(|x|image_url(x).is_some()).unwrap_or("");
+    Some(vec![Offer{id:format!("gog:{}",if slug.is_empty(){&title}else{slug}),title,platform:"GOG".into(),url:"https://www.gog.com/en/".into(),ends:end.into(),image:image.into(),..Default::default()}])
+}
+#[test]
+fn steam_rejects_sales_and_requires_permanent_offer() {
+    let row=|discount:&str,price:&str,app:&str|format!(r#"<a class="search_result_row" data-ds-appid="{app}"><span class="title">Game</span><div class="search_discount_block" data-discount="{discount}" data-price-final="{price}"><div class="discount_original_price">$10.00</div></div></a>"#);
+    let html=format!("search_result_container {} {} {}",row("80","200","10"),row("100","0","11"),row("100","0","12,13"));
+    let list=parse_steam(&html).unwrap();
+    assert_eq!(list.len(),1);assert_eq!(list[0].id,"steam:11");
+    assert!(!steam_permanent("Free weekend through Sunday"));
+    assert!(steam_permanent("Free to keep"));
+}
+#[test]
+fn gog_banner_only(){
+    assert_eq!(parse_gog(r#"<script id="gogcom-store-state">{"https://www.gog.com/v1/pages/home":{"body":{"sections":[]}}}</script>"#,"2026-12-20T00:00:00").unwrap().len(),0);
+}

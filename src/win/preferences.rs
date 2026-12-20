@@ -1150,6 +1150,8 @@ impl Ui {
                     self.chip(dc, rect(230, 213, 410, 249), 80, "Choose folder…", false);
                     self.chip(dc, rect(420, 213, 584, 249), 81, "Unlink folder", false);
                     self.chip(dc, rect(594, 213, 792, 249), 82, "Show hidden items", false);
+                } else if p.extra.kind == crate::loot::KIND {
+                    label(dc, "RustyLoot settings are in the gear on the fence.", rect(230, 150, 790, 208), DIM, false, false);
                 } else {
                     self.row(
                         dc,

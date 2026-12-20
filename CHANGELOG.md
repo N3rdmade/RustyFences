@@ -1,3 +1,7 @@
+## 0.42.0-testing.1
+- RustyLoot artwork-first free-to-keep fence, direct Epic, Steam and GOG feeds, upcoming offers, and persistent claim records.
+- Integrated on-demand WebView2 claim window, no extension setup. Steam is manual; Epic/GOG use conservative opt-in click automation with ownership checks and manual fallback.
+
 ## 0.42.0-beta.6
 - Add a separate Testing update channel in About & updates, isolated from Stable and Beta.
 

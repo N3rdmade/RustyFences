@@ -1,0 +1,147 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace RustyLoot {
+    public class Game {
+        public string id {get;set;} public string title {get;set;} public string platform {get;set;}
+        public string url {get;set;} public string worth {get;set;} public string starts {get;set;} public string ends {get;set;}
+        public string image {get;set;} public bool upcoming {get;set;} public bool membership {get;set;} public bool owned {get;set;}
+    }
+    public class ClaimRequest { public Game[] games {get;set;} public string login {get;set;} }
+    static class Program {
+        internal static string Data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RustyFences", "RustyLoot");
+        internal static string Profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RustyFences", "RustyLootProfile");
+        internal static JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 2*1024*1024 };
+        internal static Dictionary<string,string> Homes = new Dictionary<string,string> {
+            {"Epic","https://store.epicgames.com/en-US/"}, {"Steam","https://store.steampowered.com/"}, {"GOG","https://www.gog.com/en/"} };
+        internal static bool Valid(Game g) {
+            Uri u;
+            if (g == null || g.upcoming || g.membership || g.owned || String.IsNullOrWhiteSpace(g.title) ||
+                g.title.Length > 512 || String.IsNullOrEmpty(g.id) || !Uri.TryCreate(g.url,UriKind.Absolute,out u) ||
+                u.Scheme != "https" || !u.IsDefaultPort || u.UserInfo.Length != 0) return false;
+            if (!String.IsNullOrEmpty(g.ends)) {
+                DateTimeOffset end;
+                if (!DateTimeOffset.TryParse(g.ends,out end) || end <= DateTimeOffset.UtcNow) return false;
+            }
+            return (g.platform == "Epic" && u.Host == "store.epicgames.com" &&
+                    (u.AbsolutePath.StartsWith("/en-US/p/") || u.AbsolutePath.StartsWith("/en-US/bundle/") || u.AbsolutePath == "/en-US/free-games")) ||
+                   (g.platform == "Steam" && u.Host == "store.steampowered.com" && System.Text.RegularExpressions.Regex.IsMatch(u.AbsolutePath, @"^/app/\d+/?$")) ||
+                   (g.platform == "GOG" && u.Host == "www.gog.com" && u.AbsolutePath == "/en/");
+        }
+        internal static bool Https(string url) { Uri u; return Uri.TryCreate(url,UriKind.Absolute,out u) && u.Scheme=="https" && u.UserInfo.Length==0 && u.IsDefaultPort; }
+        [STAThread] static void Main(string[] args) {
+            Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
+            try {
+                if (args.Length!=1) return;
+                string path=Path.GetFullPath(args[0]), root=Path.GetFullPath(Path.Combine(Data,"requests"))+Path.DirectorySeparatorChar;
+                if (!path.StartsWith(root,StringComparison.OrdinalIgnoreCase)|| Path.GetExtension(path)!=".json" || new FileInfo(path).Length>2*1024*1024) return;
+                ClaimRequest req=Json.Deserialize<ClaimRequest>(File.ReadAllText(path)); File.Delete(path);
+                if(req==null) return;
+                bool first;
+                using(var mutex=new Mutex(true,@"Local\RustyLootClaimWindow",out first)){
+                    if(!first){MessageBox.Show("A RustyLoot claim window is already open.","RustyLoot");return;}
+                    req.games=(req.games??new Game[0]).Where(Valid).Take(50).ToArray();
+                    if(req.games.Length==0 && (req.login==null || !Homes.ContainsKey(req.login))) {
+                        MessageBox.Show("This offer is no longer available. Refresh RustyLoot and try again.","RustyLoot");return;}
+                    Application.Run(new ClaimForm(req));
+                }
+            } catch(Exception ex) { MessageBox.Show("Could not open RustyLoot: "+ex.Message,"RustyLoot"); }
+        }
+    }
+    sealed class ClaimForm : Form {
+        readonly ClaimRequest request; readonly WebView2 web=new WebView2();
+        readonly Label heading=new Label(), status=new Label(), address=new Label();
+        readonly Button next=new Button(), record=new Button(), external=new Button(), verify=new Button();
+        readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer();
+        readonly string script; int index=0; bool started=false,submitted=false,busy=false,loading=true;
+        Game game {get {return index<request.games.Length?request.games[index]:null;}}
+        string page {get {return game!=null?game.url:Program.Homes[request.login];}}
+        public ClaimForm(ClaimRequest req) {
+            request=req;
+            using(Stream st=Assembly.GetExecutingAssembly().GetManifestResourceStream("RustyLoot.claim.js"))
+            using(var rd=new StreamReader(st))script=rd.ReadToEnd();
+            Text="RustyLoot • Claim window"; Width=900; Height=760; MinimumSize=new Size(600,460);
+            StartPosition=FormStartPosition.CenterScreen; BackColor=Color.FromArgb(16,20,29); ForeColor=Color.White;
+            Font=new Font("Segoe UI",10);
+            var top=new TableLayoutPanel {Dock=DockStyle.Top,Height=110,ColumnCount=1,RowCount=3,Padding=new Padding(12)};
+            heading.Dock=DockStyle.Fill; heading.Font=new Font("Segoe UI Semibold",14); heading.ForeColor=Color.FromArgb(119,227,171);
+            status.Dock=DockStyle.Fill; status.ForeColor=Color.FromArgb(220,227,238); address.Dock=DockStyle.Fill;address.ForeColor=Color.FromArgb(160,178,205);
+            top.Controls.Add(heading,0,0);top.Controls.Add(status,0,1);top.Controls.Add(address,0,2);
+            var bar=new FlowLayoutPanel {Dock=DockStyle.Bottom,Height=55,Padding=new Padding(8),BackColor=Color.FromArgb(28,35,48),WrapContents=true};
+            SetupButton(record,"Record claimed",()=>Record(false)); SetupButton(next,"Skip / close",()=>Advance());
+            SetupButton(verify,"Check ownership",()=>Navigate()); SetupButton(external,"Open normal browser",()=>OpenBrowser());
+            foreach(var b in new[]{record,verify,external,next})bar.Controls.Add(b);
+            record.Visible=verify.Visible=game!=null;
+            web.Dock=DockStyle.Fill; Controls.Add(web);Controls.Add(bar);Controls.Add(top);
+            timer.Interval=1100;timer.Tick+=async(s,e)=>await Poll();
+            FormClosed+=(s,e)=>{timer.Stop();web.Dispose();};
+            Shown+=async(s,e)=>await Init(); RefreshHeading();
+        }
+        void SetupButton(Button b,string text,Action a){b.AutoSize=true;b.Height=30;b.Text=text;b.FlatStyle=FlatStyle.Flat;b.ForeColor=Color.White;
+            b.BackColor=Color.FromArgb(45,57,72);b.Click+=(s,e)=>a();}
+        void RefreshHeading(){
+            heading.Text=game!=null?game.title+"  ·  "+game.platform+"  ("+(index+1)+"/"+request.games.Length+")":"Manage "+request.login+" account";
+            status.Text=game!=null?"Sign in if needed. Automatic steps require a verified free offer.":"Sign in normally here, then close this window. Your browser profile is kept locally.";
+        }
+        async Task Init(){
+            try{
+                var env=await CoreWebView2Environment.CreateAsync(null,Program.Profile);
+                await web.EnsureCoreWebView2Async(env);
+                var core=web.CoreWebView2;
+                core.Settings.AreDevToolsEnabled=false;core.Settings.IsWebMessageEnabled=false;core.Settings.AreHostObjectsAllowed=false;
+                core.NavigationStarting+=(s,e)=>{if(!Program.Https(e.Uri)) e.Cancel=true; else {loading=true; Uri u=new Uri(e.Uri);address.Text=u.GetLeftPart(UriPartial.Authority);}};
+                core.NavigationCompleted+=(s,e)=>{loading=false; if(!e.IsSuccess)status.Text="Page did not load. Try the normal browser or check ownership again.";};
+                core.NewWindowRequested+=(s,e)=>{e.Handled=true;if(Program.Https(e.Uri))core.Navigate(e.Uri);};
+                core.PermissionRequested+=(s,e)=>e.State=CoreWebView2PermissionState.Deny;
+                core.DownloadStarting+=(s,e)=>e.Cancel=true;
+                Navigate(); timer.Start();
+            }catch(Exception){status.Text="WebView2 could not start. Use Open normal browser, or install Microsoft Edge WebView2 Runtime."; address.Text="https://developer.microsoft.com/microsoft-edge/webview2/";}
+        }
+        void Navigate(){if(web.CoreWebView2!=null){loading=true;web.CoreWebView2.Navigate(page);}}
+        void OpenBrowser(){
+            try{Process.Start(new ProcessStartInfo(page){UseShellExecute=true});status.Text="Complete the claim in your browser. Return here and record it after confirming ownership.";}
+            catch(Exception){status.Text="Could not open the system browser.";}
+        }
+        async Task Poll(){
+            if(game==null||busy||loading||web.CoreWebView2==null||IsDisposed||!Program.Valid(game))return;
+            Uri u; if(!Uri.TryCreate(web.CoreWebView2.Source,UriKind.Absolute,out u) ||
+                !(u.Host=="store.epicgames.com"||u.Host=="www.epicgames.com"||u.Host=="payment-website-pci.ol.epicgames.com"||u.Host=="www.gog.com"||u.Host=="store.steampowered.com"))return;
+            busy=true;int current=index;
+            try{
+                string arg=Program.Json.Serialize(new{title=game.title,url=game.url,platform=game.platform,started,submitted});
+                string raw=await web.CoreWebView2.ExecuteScriptAsync(script.Replace("/*REQUEST*/",arg));
+                if(IsDisposed||current!=index)return;
+                string result=Program.Json.Deserialize<string>(raw);
+                if(result=="started"){started=true;status.Text="Claim started. Complete any sign-in, verification or checkout required by the store.";}
+                else if(result=="submitted"){submitted=true;status.Text="Zero-total offer submitted. Waiting for confirmed ownership.";}
+                else if(result=="owned"){Record(true);}
+            }catch(Exception){}finally{busy=false;}
+        }
+        void Record(bool confirmed){
+            if(game==null)return;
+            if(!confirmed && MessageBox.Show("Have you verified that this exact game is permanently in your library and was free?\n\nThis will be labelled Recorded, not automatically verified.","Record claim",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+            try{
+                string dir=Path.Combine(Program.Data,"history");Directory.CreateDirectory(dir);
+                string path=Path.Combine(dir,Guid.NewGuid().ToString("N")+".json");
+                File.WriteAllText(path+".tmp",Program.Json.Serialize(new{offer=game,recorded_at=DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"),confirmed}));
+                File.Move(path+".tmp",path);
+                Advance();
+            }catch(Exception ex){status.Text="Could not save claim: "+ex.Message;}
+        }
+        void Advance(){
+            if(game==null||index+1>=request.games.Length){Close();return;}
+            index++;started=false;submitted=false;RefreshHeading();Navigate();
+        }
+    }
+}

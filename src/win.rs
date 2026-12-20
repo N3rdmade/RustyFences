@@ -29,6 +29,7 @@ mod sync;
 mod tools;
 mod updates;
 mod widgets;
+mod loot_widget;
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -746,7 +747,7 @@ unsafe fn paint(h: HWND) {
                 accent
             };
             if p.extra.kind != 0 {
-                widgets::draw(dc, s, b, fg, accent);
+                if p.extra.kind == crate::loot::KIND { loot_widget::draw(dc, s, b, fg, accent); } else { widgets::draw(dc, s, b, fg, accent); }
                 return;
             }
             if s.files.is_empty() && !matches!(s.glide.mode, glide::Mode::Gap(..)) {
@@ -1915,6 +1916,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             }
             if state(h, |s| s.p.extra.kind != 0) {
                 state(h, |s| {
+                    if s.p.extra.kind == crate::loot::KIND { s.widget.loot.scroll(&s.p, dir); return; }
                     s.widget.scroll(dir);
                     if s.p.extra.graph == 8 {
                         s.widget.offset =
@@ -2069,6 +2071,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             end_edit(h, true);
             if y < HEADER && stack::hit(h, x) {
                 return 0;
+            }
+            if y >= HEADER && state(h, |s| s.p.extra.kind == crate::loot::KIND) {
+                loot_widget::click(h, x, y); return 0;
             }
             if y >= HEADER && state(h, |s| s.p.extra.kind != 0) {
                 if let Some(i) = state(h, |s| widgets::hit(s, x, y)) {
@@ -2389,3 +2394,4 @@ pub unsafe fn run() {
     }
     CloseHandle(mutex);
 }
+

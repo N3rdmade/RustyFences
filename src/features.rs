@@ -4,6 +4,7 @@ use std::path::Path;
 #[serde(default)]
 pub struct Extras {
     pub kind: u8,
+    pub loot_claims: Vec<crate::loot::Claim>,
     pub labels: Vec<(PathBuf, String)>,
     pub desktop_pins: Vec<PathBuf>,
     pub graph: u8,
@@ -534,3 +535,4 @@ fn stacked_pins_stay_in_use() {
     p.in_use(&mut out);
     assert_eq!(out, [PathBuf::from("Tab.lnk")]);
 }
+

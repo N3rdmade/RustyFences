@@ -152,6 +152,7 @@ unsafe fn picker(h: HWND, pt: POINT, bounds: Option<Box2>) {
     menu.add(102, "RustyFence · ChainLink", false);
     menu.add(105, "RustyFence · Games", false);
     menu.add(106, "RustyFence · Steam", false);
+    menu.add(107, "RustyLoot · Free games", false);
     if !draw_first {
         menu.divider();
         menu.add(104, "Draw a fence…", false);
@@ -161,7 +162,7 @@ unsafe fn picker(h: HWND, pt: POINT, bounds: Option<Box2>) {
         create_at(h, true);
         return;
     }
-    if !matches!(choice, 105 | 106) && !(100..=103).contains(&choice) {
+    if !matches!(choice, 105 | 106 | 107) && !(100..=103).contains(&choice) {
         return;
     }
     let mut p = Panel::default();
@@ -210,6 +211,13 @@ unsafe fn picker(h: HWND, pt: POINT, bounds: Option<Box2>) {
         p.extra.chain = true;
         p.size = 64;
         p.extra.acrylic = false;
+    } else if choice == 107 {
+        p.extra.kind = crate::loot::KIND;
+        p.title = "RustyLoot".into();
+        p.w = 450; p.h = 780; p.hover = false; p.rolled = false;
+        p.panel.glass=false; p.extra.acrylic=false; p.black_body=false; p.transparency=0; p.radius=16;
+        p.opt.source=0; p.opt.snapshot=Some(style::Colors{bg:0x10141d,bar:0x10141d,accent:0x77e3ab,fg:0xf4f6fb,..Default::default()});
+        p.body_transparency = Some(0); p.opt.follow_alpha = false;
     } else if choice > 100 {
         p.extra.kind = (choice - 100) as u8;
         p.title = "RustyFence · Monitor".into();
@@ -297,3 +305,4 @@ pub unsafe fn dispatch_box(draw: bool, bounds: Option<Box2>) {
         state(h, |s| s.busy = false);
     }
 }
+
