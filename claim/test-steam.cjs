@@ -13,3 +13,5 @@ assert.equal(run(owned,'/app/1234/'),'waiting');
 assert.equal(run(owned,undefined,true),'waiting');
 assert.equal(run(owned.replace('Example Express','Another Game')),'waiting');
 assert.equal(run('Add to library'),'waiting');
+
+assert.equal(run('IN LIBRARY\nAlready in your Steam library.'),'owned');

@@ -80,6 +80,7 @@
       const text = clean(banner.innerText);
       const match = text.match(/^(?:in library\s*)?(.+?)\s+is (?:already )?in your steam library\b/);
       if (match && norm(match[1]) === expected) return 'owned';
+      if (!match && /\balready in your steam library\b/.test(text)) return 'owned';
       if (titleMatches(document) && /^(?:in library\s*)?(?:this (?:game|product) is (?:already )?)?in your steam library[.!]?$/.test(text)) return 'owned';
     }
   }
