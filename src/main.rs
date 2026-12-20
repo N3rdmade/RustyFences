@@ -9,6 +9,7 @@ mod flyout;
 mod glide;
 mod items;
 mod layout;
+mod loot;
 mod motion;
 mod raster;
 mod rings;
@@ -377,3 +378,4 @@ fn old_layout_centers_once() {
     p.normalize();
     assert!(!p.centered);
 }
+

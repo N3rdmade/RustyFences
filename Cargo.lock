@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "RustyFences"
-version = "0.41.18"
+version = "0.41.19-beta.1"
 dependencies = [
  "base64",
  "png",
@@ -520,3 +520,4 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
