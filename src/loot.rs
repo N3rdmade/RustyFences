@@ -313,26 +313,3 @@ fn usd_values(){
  assert_eq!(cents("$1,029.09"),Some(102909));assert_eq!(cents("Free"),None);
 }
 
-pub fn gog_catalog(v:&Value)->Option<Vec<Offer>>{
-    let mut games=Vec::new();
-    for product in v["products"].as_array()?{
-        let slug=field(product,"slug");
-        let title=clean(field(product,"title"));
-        if slug.is_empty() || !slug.bytes().all(|c|c.is_ascii_alphanumeric()||c==b'_'||c==b'-') || title.is_empty(){continue}
-        if !matches!(field(product,"productType"),"game"|"GAME"|"Game") || title.to_lowercase().contains("demo"){continue}
-        let price=&product["price"];
-        let final_price=field(price,"final").to_ascii_lowercase();
-        if !matches!(final_price.as_str(),"free"|"$0.00"|"0.00"|"0"|"free!"|"gratis") && price["final"].as_u64()!=Some(0){continue}
-        let worth=cents(field(price,"base")).map(dollars).unwrap_or_default();
-        let image=["coverHorizontal","coverVertical"].iter().map(|k|field(product,k)).find(|url|image_url(url).is_some()).unwrap_or_default();
-        games.push(Offer{id:format!("gog:{slug}"),platform:"GOG".into(),title,worth,image:image.into(),
-            url:format!("https://www.gog.com/en/game/{slug}"),..Default::default()});
-    }
-    Some(games)
-}
-#[test]
-fn catalog_excludes_sales_and_demos(){
- let row=|name:&str,price:&str|serde_json::json!({"title":name,"slug":"example","productType":"game","price":{"final":price}});
- let data=serde_json::json!({"products":[row("Example","Free"),row("Example Demo","Free"),row("Sale","$1.99")]});
- assert_eq!(gog_catalog(&data).unwrap().len(),1);
-}

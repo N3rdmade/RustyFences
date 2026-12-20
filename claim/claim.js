@@ -60,7 +60,7 @@
       }
     }
   }
-  if (request.platform === 'GOG' && current.host === 'www.gog.com' && target.pathname === '/en/' && sameProduct) {
+  if (request.platform === 'GOG' && current.host === 'www.gog.com' && sameProduct) {
     const sections = Array.from(document.querySelectorAll('[class*="giveaway" i],[data-testid*="giveaway" i]'));
     for (const el of sections) {
       if (!visible(el) || !norm(el.innerText).includes(expected) || el.innerText.length > 1000) continue;
@@ -86,3 +86,4 @@
   }
   return 'waiting';
 })(/*REQUEST*/)
+

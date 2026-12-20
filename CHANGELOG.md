@@ -1,3 +1,6 @@
+## 0.42.0-testing.8
+- Remove the GOG free catalog. Keep featured giveaways and existing claim history.
+
 ## 0.42.0-testing.7
 - Add GOG zero-price catalog, keep permanent freebies separate from Claim All and clarify Steam manual claims.
 

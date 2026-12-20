@@ -120,7 +120,7 @@ unsafe fn draw_art(dc:HDC,art:&Art,x:i32,y:i32,w:i32,h:i32){
         art.pixels.as_ptr().cast(),&info,DIB_RGB_COLORS,SRCCOPY);
 }
 
-const STORES:[&str;5]=["All stores","Epic","Steam","GOG","GOG · Free catalog"];
+const STORES:[&str;4]=["All stores","Epic","Steam","GOG"];
 #[derive(Clone,Default,serde::Serialize,serde::Deserialize)]
 struct Feed {checked:u64, games:Vec<Offer>}
 fn feed_file(i:usize)->PathBuf{directory().join(format!("feed-{i}.json"))}
@@ -128,19 +128,6 @@ fn fetch_store(i:usize)->Option<Vec<Offer>>{
     match i{
         0=>fetch_epic(),
         3=>epic_search(),
-        4=>{
-            let mut all=Vec::new();
-            for page in 1..=8{
-                let path=format!("/v1/catalog?countryCode=US&currencyCode=USD&locale=en-US&price=between:0,0&productType=in:game&limit=48&page={page}");
-                let raw=net::get("catalog.gog.com",&path,6*1024*1024,true).ok()?;
-                let v:Value=serde_json::from_slice(&raw).ok()?;
-                #[cfg(test)] if page==1 {let first=&v["products"][0];eprintln!("GOG metadata {:?} {:?} {:?}",first["price"],first["productType"],v["pages"]);}
-                let games=loot::gog_catalog(&v)?;
-                all=loot::merge(&all,&games);
-                if page>=v["pages"].as_u64().unwrap_or(1){break}
-            }
-            Some(all)
-        },
         1=>{
             let mut result=Vec::new();
             let mut ok=false;
@@ -184,11 +171,11 @@ fn fetch_store(i:usize)->Option<Vec<Offer>>{
 }
 #[derive(Default)]
 pub struct Loot{
-    feeds:[Feed;5],
+    feeds:[Feed;4],
     loaded:bool,
     rx:Option<Receiver<(usize,Option<Vec<Offer>>)>>,
     remaining:usize,
-    failures:[bool;5],
+    failures:[bool;4],
     art_rx:Option<Receiver<(String,Option<Art>)>>,
     art:HashMap<String,Option<Art>>,
     next:u64,
@@ -235,7 +222,7 @@ impl Loot {
         if !self.loaded{
             self.loaded=true;
             self.prices=fs::read(directory().join("values.json")).ok().and_then(|v|serde_json::from_slice(&v).ok()).unwrap_or_default();
-            for i in 0..5 {
+            for i in 0..4 {
                 if let Ok(data)=fs::read(feed_file(i)){
                     if data.len()<2*1024*1024{
                         if let Ok(mut feed)=serde_json::from_slice::<Feed>(&data){
@@ -282,7 +269,7 @@ impl Loot {
         }
         if self.rx.is_none()&&now>=self.next{
             let(tx,rx)=mpsc::channel();self.remaining=0;
-            for i in 0..5{
+            for i in 0..4{
                 let tx=tx.clone();
                 if std::thread::Builder::new().name(format!("rustyloot-store-{i}")).spawn(move||{let _=tx.send((i,fetch_store(i)));}).is_ok(){self.remaining+=1;}
                 else{self.failures[i]=true;}
@@ -297,7 +284,7 @@ impl Loot {
             }
         }
         if self.art_rx.is_none(){
-            let images=self.feeds[..4].iter().flat_map(|f|f.games.iter()).chain(self.history.iter().take(30).map(|c|&c.offer)).chain(self.feeds[4].games.iter().skip(self.offset).take(if self.store==4{8}else{0}));
+            let images=self.feeds.iter().flat_map(|f|f.games.iter()).chain(self.history.iter().take(30).map(|c|&c.offer));
             if let Some(o)=images.filter(|o|loot::image_url(&o.image).is_some()).find(|o|!self.art.contains_key(&o.image)){
                 let url=o.image.clone();let(tx,rx)=mpsc::channel();
                 if self.art.len()>90{return changed;}
@@ -326,12 +313,10 @@ impl Loot {
     }
     fn offers(&self,upcoming:bool)->Vec<Offer>{
         let mut out:Vec<Offer>=Vec::new();
-        for (idx,f) in self.feeds.iter().enumerate(){
+        for f in &self.feeds{
             // Never offer an indefinite Steam listing after its cache is stale.
             if f.checked==0||unix_now().saturating_sub(f.checked)>3600{continue}
             for o in &f.games{
-                if idx==4 && self.store!=4 && loot::cents(&o.worth).is_none(){continue}
-                if self.store==4 && idx!=4{continue}
                 let active=timestamp(&o.starts).map_or(true,|t|t<=unix_now());
                 if timestamp(&o.ends).is_some_and(|t|t<=unix_now()){continue}
                 if o.upcoming && active {continue} // refresh before presenting as available
@@ -350,7 +335,7 @@ impl Loot {
             if self.tab==0{list.retain(|o|!history.iter().any(|c|loot::same(o,&c.offer)));}
             list
         };
-        if self.store!=0 && self.store!=4{items.retain(|o|o.platform==STORES[self.store]);}items
+        if self.store!=0{items.retain(|o|o.platform==STORES[self.store]);}items
     }
     pub fn scroll(&mut self,p:&Panel,delta:i32){self.offset=(self.offset as i32-delta).clamp(0,self.list(p).len().saturating_sub(1) as i32) as usize;}
 }
@@ -470,7 +455,7 @@ pub unsafe fn draw(dc:HDC,s:&State,b:i32,fg:u32,accent:u32){
     if a.tab==0&&b>=TOP+FOOT{
         let r=rect(10,b-FOOT+4,w-10,b-32);
         rounded(dc,r,mix(card,green,18),13);
-        text_px(dc,if a.store==4{"Browse free games on GOG"}else{"Claim all available games"},r,green,15,true,true,false);
+        text_px(dc,"Claim all available games",r,green,15,true,true,false);
     }
     if b>HEADER+32{
         let msg=if a.tab==2{
@@ -478,7 +463,7 @@ pub unsafe fn draw(dc:HDC,s:&State,b:i32,fg:u32,accent:u32){
             let total=loot::dollars(prices.iter().sum());
             if prices.len()==list.len(){format!("{} claims · Value {total}",list.len())}else{format!("{} claims · {total} known · {} unpriced",list.len(),list.len()-prices.len())}
         }else if a.rx.is_some(){format!("Checking stores…  {}",a.remaining)}
-            else if a.failures.iter().any(|x|*x){let names=(0..5).filter(|i|a.failures[*i]).map(|i|["Epic","Steam","GOG","Epic search","GOG catalog"][i]).collect::<Vec<_>>().join(", ");format!("Unavailable: {names} · ↻ to retry")}
+            else if a.failures.iter().any(|x|*x){let names=(0..4).filter(|i|a.failures[*i]).map(|i|["Epic","Steam","GOG","Epic search"][i]).collect::<Vec<_>>().join(", ");format!("Unavailable: {names} · ↻ to retry")}
             else if let Some(t)=a.feeds.iter().map(|f|f.checked).filter(|t|*t>0).min(){format!("✓ Checked {} min ago · US catalog",unix_now().saturating_sub(t)/60)}else{"Waiting for store checks".into()};
         text_px(dc,&msg,rect(12,b-29,w-12,b-5),muted,12,false,true,false);
     }
@@ -533,7 +518,6 @@ pub unsafe fn click(h:HWND,x:i32,y:i32){
         let list=a.list(&s.p);
         if a.tab==0&&y>=b-FOOT&&y<b-30{
             if list.is_empty(){return Action::None}
-            if a.store==4{return Action::Details("https://www.gog.com/en/games?price=between:0,0".into())}
             return Action::Games(list);
         }
         for(i,r,_)in card_positions(a,&s.p,b,&list){
@@ -562,9 +546,9 @@ pub unsafe fn click(h:HWND,x:i32,y:i32){
         Action::Filter=>{
             let selected=state(h,|s|s.widget.loot.store);
             let mut menu=flyout::Menu::default();
-            for (i,name) in STORES.iter().take(if state(h,|s|s.widget.loot.tab)==0{5}else{4}).enumerate(){menu.add(100+i as i32,*name,i==selected);}
+            for (i,name) in STORES.iter().enumerate(){menu.add(100+i as i32,*name,i==selected);}
             let choice=tools::popup(h,menu);
-            if (100..105).contains(&choice){state(h,|s|{s.widget.loot.store=(choice-100)as usize;s.widget.loot.offset=0;});}
+            if (100..104).contains(&choice){state(h,|s|{s.widget.loot.store=(choice-100)as usize;s.widget.loot.offset=0;});}
         },
         Action::Games(games)=>launch_claim(h,games,None),
         Action::Details(url)=>{let _=ShellExecuteW(h,wide("open").as_ptr(),wide(url).as_ptr(),null(),null(),SW_SHOWNORMAL);}
@@ -575,9 +559,9 @@ pub unsafe fn click(h:HWND,x:i32,y:i32){
 #[test]
 #[ignore = "live storefront request; run explicitly, not in offline unit tests"]
 fn live_store_sources(){
-    for i in 0..5{
+    for i in 0..4{
         let result=fetch_store(i);
-        eprintln!("RustyLoot {}: {}",["Epic","Steam","GOG","Epic search","GOG catalog"][i],match result{Some(g)=>format!("{} qualifying offers: {:?}",g.len(),g.iter().map(|o|(&o.title,&o.worth)).collect::<Vec<_>>()),None=>"feed unavailable".into()});
+        eprintln!("RustyLoot {}: {}",["Epic","Steam","GOG","Epic search"][i],match result{Some(g)=>format!("{} qualifying offers: {:?}",g.len(),g.iter().map(|o|(&o.title,&o.worth)).collect::<Vec<_>>()),None=>"feed unavailable".into()});
     }
 }
 
@@ -596,3 +580,4 @@ fn duplicate_and_filtered_history(){
     a.cleared.push(("epic:a".into(),"2026-12-20".into()));
     assert!(a.list(&p).is_empty());a.tab=0;assert_eq!(a.list(&p).len(),1);
 }
+
