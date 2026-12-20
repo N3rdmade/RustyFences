@@ -9,7 +9,7 @@ name: Build installer
 
 on:
   push:
-    branches: [main, beta, shortcut-fix]
+    branches: [main, beta, testing, shortcut-fix]
   workflow_dispatch:
 
 permissions:
@@ -67,7 +67,7 @@ jobs:
           path: dist/*
 
       - name: Publish for in-app updates
-        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta'
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/testing'
         shell: pwsh
         run: |
           if (Test-Path "downloads\$env:INSTALLER") {
@@ -89,3 +89,4 @@ jobs:
           git add -f "downloads/$env:INSTALLER" latest.json
           git commit -m "Publish RustyFences $env:VERSION installer"
           git push origin "HEAD:$env:GITHUB_REF_NAME"
+

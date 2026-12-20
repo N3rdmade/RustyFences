@@ -436,16 +436,17 @@ impl Ui {
                 // that is older than the one running, so a beta can always be undone.
                 round(dc, rect(220, 305, 800, 349), CARD, 7);
                 label(dc, "Update channel", rect(235, 310, 450, 344), TEXT, false, false);
-                let beta = updates::channel() == crate::release::Channel::Beta;
-                self.chip(dc, rect(470, 311, 623, 343), 705, "Stable", !beta);
-                self.chip(dc, rect(631, 311, 784, 343), 706, "Beta", beta);
+                use crate::release::Channel;
+                let channel = updates::channel();
+                self.chip(dc, rect(450, 311, 555, 343), 705, "Stable", channel == Channel::Stable);
+                self.chip(dc, rect(563, 311, 668, 343), 706, "Beta", channel == Channel::Beta);
+                self.chip(dc, rect(676, 311, 784, 343), 707, "Testing", channel == Channel::Testing);
                 label(
                     dc,
-                    &if beta {
-                        "Beta builds have new features still being tested. Choose Stable to go back to the working build."
-                            .to_string()
-                    } else {
-                        updates::notes()
+                    &match channel {
+                        Channel::Testing => "Testing builds are experimental. Choose Beta or Stable to return.".to_string(),
+                        Channel::Beta => "Beta builds contain features still being tested. Choose Testing for experimental previews.".to_string(),
+                        Channel::Stable => updates::notes(),
                     },
                     rect(230, 356, 792, 394),
                     DIM,
@@ -1378,7 +1379,7 @@ unsafe fn change(win: HWND, h: HWND, id: i32, x: i32) {
         InvalidateRect(win, null(), 0);
         return;
     }
-    if (700..=706).contains(&id) {
+    if (700..=707).contains(&id) {
         match id {
             700 => {
                 if updates::ready() {
@@ -1391,6 +1392,7 @@ unsafe fn change(win: HWND, h: HWND, id: i32, x: i32) {
             702 | 703 => updates::toggle(),
             705 => updates::switch_to(crate::release::Channel::Stable),
             706 => updates::switch_to(crate::release::Channel::Beta),
+            707 => updates::switch_to(crate::release::Channel::Testing),
             _ => {
                 rusty::configure(win);
             }
@@ -2535,3 +2537,4 @@ unsafe fn install_chain(h: HWND) {
 fn data_to_json(v: &[serde_json::Value]) -> String {
     serde_json::to_string(v).unwrap_or_default()
 }
+

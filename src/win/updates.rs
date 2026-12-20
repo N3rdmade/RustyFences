@@ -109,6 +109,7 @@ fn channel_file() -> PathBuf {
 fn saved_channel() -> Channel {
     match fs::read_to_string(channel_file()) {
         Ok(v) if v.trim() == "beta" => Channel::Beta,
+        Ok(v) if v.trim() == "testing" => Channel::Testing,
         _ => Channel::Stable,
     }
 }
@@ -119,8 +120,8 @@ pub fn channel() -> Channel {
 /// This is how someone returns to the working build from a beta.
 pub fn switch_to(channel: Channel) {
     let file = channel_file();
-    let saved = if channel == Channel::Beta {
-        fs::create_dir_all(file.parent().unwrap()).and_then(|_| fs::write(&file, b"beta"))
+    let saved = if channel != Channel::Stable {
+        fs::create_dir_all(file.parent().unwrap()).and_then(|_| fs::write(&file, channel.name()))
     } else {
         fs::remove_file(&file).or_else(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
@@ -216,7 +217,8 @@ pub fn start(action: &str) {
             return;
         }
         d.automatic = action == "auto";
-        d.switching = action == "switch";
+        d.switching = action == "switch" || crate::release::version(CURRENT).is_some_and(|v|
+            match d.channel { Channel::Testing => !v.is_testing(), Channel::Beta => v.is_testing(), Channel::Stable => v.is_beta() || v.is_testing() });
         let channel = d.channel;
         d.status = format!("Checking GitHub for the {} build…", channel.name());
         d.next = Some(Instant::now() + Duration::from_secs(86400));
@@ -318,3 +320,4 @@ pub unsafe fn website(h: HWND) {
         alert(h, url)
     }
 }
+

@@ -1,3 +1,6 @@
+## 0.42.0-beta.6
+- Add a separate Testing update channel in About & updates, isolated from Stable and Beta.
+
 # Release notes
 
 ## 0.42.0-beta.5 (beta)
@@ -220,3 +223,4 @@ Arranging by hand is now its own layout, completely separate from the automatic 
 - Added an automatic updates switch in About & updates. Manual checks remain available.
 - Removed the GitHub CLI and sign-in requirement for updates.
 - Added installer size and SHA-256 checks before installation.
+

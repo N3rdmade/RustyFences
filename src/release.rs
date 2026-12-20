@@ -7,24 +7,28 @@ pub enum Channel {
     #[default]
     Stable,
     Beta,
+    Testing,
 }
 impl Channel {
     pub fn root(self) -> &'static str {
         match self {
             Channel::Stable => "/N3rdmade/RustyFences/main",
             Channel::Beta => "/N3rdmade/RustyFences/beta",
+            Channel::Testing => "/N3rdmade/RustyFences/testing",
         }
     }
     pub fn branch(self) -> &'static str {
         match self {
             Channel::Stable => "main",
             Channel::Beta => "beta",
+            Channel::Testing => "testing",
         }
     }
     pub fn name(self) -> &'static str {
         match self {
             Channel::Stable => "stable",
             Channel::Beta => "beta",
+            Channel::Testing => "testing",
         }
     }
 }
@@ -39,13 +43,15 @@ pub struct Release {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Version {
     numbers: [u32; 3],
-    /// `u32::MAX` for a release, so betas of the same numbers come first.
-    beta: u32,
+    // Testing precedes beta, which precedes a stable build of the same version.
+    stage: u8,
+    sequence: u32,
 }
 impl Version {
     pub fn is_beta(self) -> bool {
-        self.beta != u32::MAX
+        self.stage == 1
     }
+    pub fn is_testing(self) -> bool { self.stage == 0 }
 }
 fn digits(part: &str) -> Option<u32> {
     if part.is_empty()
@@ -58,16 +64,17 @@ fn digits(part: &str) -> Option<u32> {
     part.parse().ok()
 }
 pub fn version(s: &str) -> Option<Version> {
-    let (core, beta) = match s.split_once("-beta.") {
-        Some((core, n)) => (core, digits(n).filter(|n| *n > 0)?),
-        None => (s, u32::MAX),
-    };
+    let (core, stage, sequence) = if let Some((core, n)) = s.split_once("-testing.") {
+        (core, 0, digits(n).filter(|n| *n > 0)?)
+    } else if let Some((core, n)) = s.split_once("-beta.") {
+        (core, 1, digits(n).filter(|n| *n > 0)?)
+    } else { (s, 2, 0) };
     let mut parts = core.split('.');
     let mut numbers = [0; 3];
     for value in &mut numbers {
         *value = digits(parts.next()?)?;
     }
-    parts.next().is_none().then_some(Version { numbers, beta })
+    parts.next().is_none().then_some(Version { numbers, stage, sequence })
 }
 impl Release {
     /// Reads a release feed. The stable feed may never carry a beta build.
@@ -77,6 +84,7 @@ impl Release {
             return Err("Invalid update information.");
         };
         if (v.is_beta() && channel == Channel::Stable)
+            || (v.is_testing() != (channel == Channel::Testing))
             || r.sha256.len() != 64
             || !r.sha256.bytes().all(|v| v.is_ascii_hexdigit())
             || !(1024..=MAX).contains(&r.bytes)
@@ -161,6 +169,18 @@ mod tests {
         assert!(build("0.42.0", Channel::Beta).is_ok());
     }
     #[test]
+    fn testing_is_isolated_and_switchable() {
+        let t = "0.42.0-testing.1";
+        assert!(build(t, Channel::Stable).is_err());
+        assert!(build(t, Channel::Beta).is_err());
+        assert!(build("0.42.0-beta.6", Channel::Testing).is_err());
+        let r = build(t, Channel::Testing).unwrap();
+        assert!(r.offered("0.42.0-beta.6", true));
+        assert!(!r.offered("0.42.0-beta.6", false));
+        assert!(build("0.42.0-testing.2", Channel::Testing).unwrap().offered(t, false));
+        assert_eq!(r.path(Channel::Testing), "/N3rdmade/RustyFences/testing/downloads/RustyFences-0.42.0-testing.1-Setup.exe");
+    }
+    #[test]
     fn invalid() {
         for v in [
             "0.2", "../bad", "1.0.0/other", "1..3", "1.2.3.4", "01.2.3", "0.42.0-beta.0",
@@ -189,3 +209,4 @@ mod tests {
         );
     }
 }
+
