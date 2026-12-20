@@ -54,6 +54,7 @@ pub fn parse_epic(v: &Value, now: &str) -> Option<Vec<Offer>> {
     for g in entries {
         let title = clean(field(g, "title"));
         let id = field(g, "id");
+        if g["countriesBlacklist"].as_array().is_some_and(|a|a.iter().any(|v|v=="US")) {continue}
         if title.is_empty() || id.is_empty() { continue; }
         let price = &g["price"]["totalPrice"];
         let original = price["originalPrice"].as_u64().unwrap_or(0);
@@ -68,6 +69,18 @@ pub fn parse_epic(v: &Value, now: &str) -> Option<Vec<Offer>> {
         let url = if !slug.is_empty() && slug.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
             format!("https://store.epicgames.com/en-US/{route}/{slug}")
         } else { "https://store.epicgames.com/en-US/free-games".into() };
+        let total_zero=price["discountPrice"].as_u64()==Some(0);
+        let normal=original>0;
+        if normal && total_zero && matches!(field(g,"offerType"),"BASE_GAME"|"BUNDLE")
+            && !slug.is_empty() && !slug.ends_with("-mobile") && !slug.ends_with("-ios") && !slug.ends_with("-android") {
+            let end=g["price"]["lineOffers"].as_array().into_iter().flatten()
+                .flat_map(|line|line["appliedRules"].as_array().into_iter().flatten())
+                .map(|rule|field(rule,"endDate")).filter(|end|end.get(..19).is_some_and(|t|t>now)).min();
+            if let Some(end)=end {
+                offers.push(Offer{id:format!("epic:{id}"),title:title.clone(),platform:"Epic".into(),url:url.clone(),
+                    worth:clean(field(&price["fmtPrice"],"originalPrice")),ends:end.into(),image:epic_image(g),..Default::default()});
+            }
+        }
         for (key, upcoming) in [("promotionalOffers", false), ("upcomingPromotionalOffers", true)] {
             let Some(groups) = g["promotions"][key].as_array() else {continue};
             for group in groups {
@@ -76,11 +89,11 @@ pub fn parse_epic(v: &Value, now: &str) -> Option<Vec<Offer>> {
                     let start = field(promo, "startDate");
                     let end = field(promo, "endDate");
                     let (Some(a), Some(b)) = (start.get(..19), end.get(..19)) else {continue};
-                    if promo["discountSetting"]["discountPercentage"].as_u64() != Some(0) ||
+                    if (upcoming && promo["discountSetting"]["discountPercentage"].as_u64() != Some(0)) ||
                         b <= now || a >= b {continue}
                     if upcoming {
                         if a <= now {continue}
-                    } else if a > now || original == 0 || price["discountPrice"].as_u64() != Some(0) {continue}
+                    } else if a > now || (!normal && promo["discountSetting"]["discountPercentage"].as_u64()!=Some(0)) || matches!(field(g,"offerType"),"DLC"|"ADD_ON"|"DEMO") || slug.is_empty() || price["discountPrice"].as_u64() != Some(0) {continue}
                     let offer = Offer { id: format!("epic:{id}"), title: title.clone(),
                         platform: "Epic".into(), url: url.clone(),
                         worth: clean(field(&price["fmtPrice"], "originalPrice")),
@@ -259,4 +272,22 @@ fn steam_rejects_sales_and_requires_permanent_offer() {
 #[test]
 fn gog_banner_only(){
     assert_eq!(parse_gog(r#"<script id="gogcom-store-state">{"https://www.gog.com/v1/pages/home":{"body":{"sections":[]}}}</script>"#,"2026-12-20T00:00:00").unwrap().len(),0);
+}
+
+#[test]
+fn epic_publisher_and_featured_prices(){
+    let wrap=|g: Value|json!({"data":{"Catalog":{"searchStore":{"elements":[g]}}}});
+    let mut g=json!({"id":"test","title":"Game","offerType":"BASE_GAME","productSlug":"game","price":{"totalPrice":{"originalPrice":1000,"discountPrice":0},"lineOffers":[{"appliedRules":[{"endDate":"2026-12-25T16:00:00Z"}]}]}});
+    let count=|x:Value|parse_epic(&wrap(x),"2026-12-20T16:00:00").unwrap().len();
+    assert_eq!(count(g.clone()),1);
+    g["price"]["totalPrice"]["discountPrice"]=json!(99);
+    assert_eq!(count(g.clone()),0);
+    g["price"]["totalPrice"]["discountPrice"]=json!(0);
+    g["offerType"]=json!("DLC");
+    assert_eq!(count(g.clone()),0);
+    g["offerType"]=json!("BASE_GAME");
+    g["price"]["totalPrice"]["originalPrice"]=json!(0);
+    assert_eq!(count(g.clone()),0);
+    g["promotions"]=json!({"promotionalOffers":[{"promotionalOffers":[{"startDate":"2026-12-20T15:00:00Z","endDate":"2026-12-21T16:00:00Z","discountSetting":{"discountPercentage":0}}]}]});
+    assert_eq!(count(g),1);
 }

@@ -1,3 +1,6 @@
+## 0.42.0-testing.2
+- Check US Epic promotions and publisher offers independently. Refresh on giveaway rollover.
+
 ## 0.42.0-testing.1
 - RustyLoot artwork-first free-to-keep fence, direct Epic, Steam and GOG feeds, upcoming offers, and persistent claim records.
 - Integrated on-demand WebView2 claim window, no extension setup. Steam is manual; Epic/GOG use conservative opt-in click automation with ownership checks and manual fallback.

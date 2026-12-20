@@ -36,11 +36,27 @@ fn countdown(date:&str,upcoming:bool)->String{
     let value=if left>=86400{format!("{}d {}h",left/86400,(left%86400)/3600)}else if left>=3600{format!("{}h {}m",left/3600,(left%3600)/60)}else{format!("{}m",left/60)};
     format!("{} {}",if upcoming{"Starts in"}else{"Ends in"},value)
 }
-fn fetch_epic()->Option<Vec<Offer>>{
-    let data=net::get("store-site-backend-static-ipv4.ak.epicgames.com","/freeGamesPromotions?locale=en-US",8*1024*1024,true)
-        .or_else(|_|net::get("store-site-backend-static.ak.epicgames.com","/freeGamesPromotions?locale=en-US",8*1024*1024,true)).ok()?;
+fn epic_source(host:&str,path:&str)->Option<Vec<Offer>>{
+    let data=net::get(host,path,8*1024*1024,true).ok()?;
     let v:Value=serde_json::from_slice(&data).ok()?;
-    loot::parse_epic(&v,&utc_now())
+    let mut games=loot::parse_epic(&v,&utc_now())?;
+    if host=="store.epicgames.com"{games.retain(|o|v["data"]["Catalog"]["searchStore"]["elements"].as_array().unwrap().iter().any(|g| matches!(g["offerType"].as_str(),Some("BASE_GAME"|"BUNDLE")) && g["price"]["totalPrice"]["originalPrice"].as_u64().unwrap_or(0)>0 && g["id"].as_str().is_some_and(|id|o.id==format!("epic:{id}"))));}
+    #[cfg(test)]
+    eprintln!("Epic source {}: {:?}",host,games.iter().map(|o|(&o.title,o.upcoming)).collect::<Vec<_>>());
+    Some(games)
+}
+fn fetch_epic()->Option<Vec<Offer>>{
+    let host="store-site-backend-static-ipv4.ak.epicgames.com";
+    let mut games=epic_source(host,"/freeGamesPromotions?locale=en-US&country=US&allowCountries=US");
+    if !games.as_ref().is_some_and(|g|g.iter().any(|o|!o.upcoming)){
+        if let Some(extra)=epic_source(host,"/freeGamesPromotions?locale=en-US"){
+            games=Some(loot::merge(&extra,games.as_deref().unwrap_or_default()));
+        }
+    }
+    games
+}
+fn epic_search()->Option<Vec<Offer>>{
+    epic_source("store.epicgames.com","/graphql?query=query%20%7B%20Catalog%20%7B%20searchStore%28country%3A%22US%22%2ConSale%3Atrue%2CpriceRange%3A%22%5B0%2C%200%5D%22%2Ccount%3A40%2Cstart%3A0%2CsortBy%3A%22currentPrice%22%2CsortDir%3A%22ASC%22%29%7B%20elements%20%7B%20id%20title%20offerType%20productSlug%20countriesBlacklist%20categories%20%7B%20path%20%7D%20catalogNs%20%7B%20mappings%28pageType%3A%22productHome%22%29%7BpageSlug%7D%20%7D%20offerMappings%20%7BpageSlug%7D%20keyImages%20%7Btype%20url%7D%20price%28country%3A%22US%22%29%7BtotalPrice%7BoriginalPrice%20discountPrice%20fmtPrice%7BoriginalPrice%7D%7D%20lineOffers%7BappliedRules%7BendDate%7D%7D%7D%20promotions%7BpromotionalOffers%7BpromotionalOffers%7BstartDate%20endDate%20discountSetting%7BdiscountPercentage%7D%7D%7D%7D%20%7D%20%7D%20%7D%20%7D")
 }
 #[derive(Clone)]
 struct Art { w:u32,h:u32,pixels:Vec<u8> }
@@ -111,6 +127,7 @@ fn feed_file(i:usize)->PathBuf{directory().join(format!("feed-{i}.json"))}
 fn fetch_store(i:usize)->Option<Vec<Offer>>{
     match i{
         0=>fetch_epic(),
+        3=>epic_search(),
         1=>{
             let data=net::get("store.steampowered.com","/search/?sort_by=Price_ASC&maxprice=free&category1=998&specials=1&ndl=1&cc=us&l=english",4*1024*1024,true).ok()?;
             let html=String::from_utf8_lossy(&data);
@@ -132,11 +149,11 @@ fn fetch_store(i:usize)->Option<Vec<Offer>>{
 }
 #[derive(Default)]
 pub struct Loot{
-    feeds:[Feed;3],
+    feeds:[Feed;4],
     loaded:bool,
     rx:Option<Receiver<(usize,Option<Vec<Offer>>)>>,
     remaining:usize,
-    failures:[bool;3],
+    failures:[bool;4],
     art_rx:Option<Receiver<(String,Option<Art>)>>,
     art:HashMap<String,Option<Art>>,
     next:u64,
@@ -173,9 +190,10 @@ impl Loot {
     pub fn tick(&mut self)->bool{
         let now=unsafe{GetTickCount64()};
         let mut changed=false;
+        if self.feeds[0].games.iter().any(|o|timestamp(if o.upcoming{&o.starts}else{&o.ends}).is_some_and(|t|t<=unix_now()&&t>self.feeds[0].checked)) && self.next>now+RETRY {self.next=0;}
         if !self.loaded{
             self.loaded=true;
-            for i in 0..3 {
+            for i in 0..4 {
                 if let Ok(data)=fs::read(feed_file(i)){
                     if data.len()<2*1024*1024{
                         if let Ok(mut feed)=serde_json::from_slice::<Feed>(&data){
@@ -214,7 +232,7 @@ impl Loot {
         }
         if self.rx.is_none()&&now>=self.next{
             let(tx,rx)=mpsc::channel();self.remaining=0;
-            for i in 0..3{
+            for i in 0..4{
                 let tx=tx.clone();
                 if std::thread::Builder::new().name(format!("rustyloot-store-{i}")).spawn(move||{let _=tx.send((i,fetch_store(i)));}).is_ok(){self.remaining+=1;}
                 else{self.failures[i]=true;}
@@ -388,7 +406,7 @@ pub unsafe fn draw(dc:HDC,s:&State,b:i32,fg:u32,accent:u32){
     }
     if b>HEADER+32{
         let msg=if a.rx.is_some(){format!("Checking stores…  {}",a.remaining)}
-            else if a.failures.iter().any(|x|*x){let names=(0..3).filter(|i|a.failures[*i]).map(|i|STORES[i+1]).collect::<Vec<_>>().join(", ");format!("Unavailable: {names} · ↻ to retry")}
+            else if a.failures.iter().any(|x|*x){let names=(0..4).filter(|i|a.failures[*i]).map(|i|["Epic","Steam","GOG","Epic search"][i]).collect::<Vec<_>>().join(", ");format!("Unavailable: {names} · ↻ to retry")}
             else if let Some(t)=a.feeds.iter().map(|f|f.checked).filter(|t|*t>0).min(){format!("✓ Checked {} min ago · US catalog",unix_now().saturating_sub(t)/60)}else{"Waiting for store checks".into()};
         text_px(dc,&msg,rect(12,b-29,w-12,b-5),muted,12,false,true,false);
     }
@@ -469,8 +487,8 @@ pub unsafe fn click(h:HWND,x:i32,y:i32){
 #[test]
 #[ignore = "live storefront request; run explicitly, not in offline unit tests"]
 fn live_store_sources(){
-    for i in 0..3{
+    for i in 0..4{
         let result=fetch_store(i);
-        eprintln!("RustyLoot {}: {}",STORES[i+1],match result{Some(g)=>format!("{} qualifying offers: {:?}",g.len(),g.iter().map(|o|&o.title).collect::<Vec<_>>()),None=>"feed unavailable".into()});
+        eprintln!("RustyLoot {}: {}",["Epic","Steam","GOG","Epic search"][i],match result{Some(g)=>format!("{} qualifying offers: {:?}",g.len(),g.iter().map(|o|&o.title).collect::<Vec<_>>()),None=>"feed unavailable".into()});
     }
 }
