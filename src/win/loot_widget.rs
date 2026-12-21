@@ -59,7 +59,7 @@ fn epic_search()->Option<Vec<Offer>>{
     epic_source("store.epicgames.com","/graphql?query=query%20%7B%20Catalog%20%7B%20searchStore%28country%3A%22US%22%2ConSale%3Atrue%2CpriceRange%3A%22%5B0%2C%200%5D%22%2Ccount%3A40%2Cstart%3A0%2CsortBy%3A%22currentPrice%22%2CsortDir%3A%22ASC%22%29%7B%20elements%20%7B%20id%20title%20offerType%20productSlug%20countriesBlacklist%20categories%20%7B%20path%20%7D%20catalogNs%20%7B%20mappings%28pageType%3A%22productHome%22%29%7BpageSlug%7D%20%7D%20offerMappings%20%7BpageSlug%7D%20keyImages%20%7Btype%20url%7D%20price%28country%3A%22US%22%29%7BtotalPrice%7BoriginalPrice%20discountPrice%20fmtPrice%7BoriginalPrice%7D%7D%20lineOffers%7BappliedRules%7BendDate%7D%7D%7D%20promotions%7BpromotionalOffers%7BpromotionalOffers%7BstartDate%20endDate%20discountSetting%7BdiscountPercentage%7D%7D%7D%7D%20%7D%20%7D%20%7D%20%7D")
 }
 #[derive(Clone)]
-struct Art { w:u32,h:u32,pixels:Vec<u8> }
+struct Art { w:u32,h:u32,source:(i32,i32),pixels:Vec<u8> }
 fn get_art(url:&str,hero:bool)->Option<Art>{
     use sha2::{Digest,Sha256};
     let (host,path)=loot::image_url(url)?;
@@ -95,21 +95,23 @@ unsafe fn decode_art(file:&std::path::Path,hero:bool)->Option<Art>{
         frame.GetSize(&mut w,&mut h).ok()?;
         if w==0||h==0||w>4096||h>4096{return None}
         // Resize before copying; small cover cache stays lightweight.
+        let source=(w as i32,h as i32);
         let limit=if hero {640.0} else {224.0};
         let scale=(limit/w as f64).min(limit*9.0/16.0/h as f64).min(1.0);
-        let (w,h)=((w as f64*scale).max(1.0) as u32,(h as f64*scale).max(1.0) as u32);
+        let (w,h)=((w as f64*scale).round().max(1.0) as u32,(h as f64*scale).round().max(1.0) as u32);
         let scaler=factory.CreateBitmapScaler().ok()?;
         scaler.Initialize(&frame,w,h,WICBitmapInterpolationModeFant).ok()?;
         let converter=WICConvertBitmapSource(&GUID_WICPixelFormat32bppBGRA,&scaler).ok()?;
         let mut pixels=vec![0;(w*h*4) as usize];
         converter.CopyPixels(null(),w*4,&mut pixels).ok()?;
-        Some(Art{w,h,pixels})
+        Some(Art{w,h,source,pixels})
     })();
     com::CoUninitialize();
     result
 }
 fn fit_art(sw:i32,sh:i32,w:i32,h:i32)->(i32,i32,i32,i32){
-    let scale=(w as f64/sw as f64).min(h as f64/sh as f64);
+    // Use the original ratio, with one shared scale capped at native size.
+    let scale=(w as f64/sw as f64).min(h as f64/sh as f64).min(1.0);
     let dw=((sw as f64*scale).round() as i32).max(1);
     let dh=((sh as f64*scale).round() as i32).max(1);
     ((w-dw)/2,(h-dh)/2,dw,dh)
@@ -121,7 +123,9 @@ unsafe fn draw_art(dc:HDC,art:&Art,x:i32,y:i32,w:i32,h:i32){
     info.bmiHeader.biHeight=-(art.h as i32);
     info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
     let (sw,sh)=(art.w as i32,art.h as i32);
-    let (dx,dy,dw,dh)=fit_art(sw,sh,w,h);
+    let pad=if w>=270 && h>=96{(h/26).clamp(4,9)}else{2};
+    let (_,_,dw,dh)=fit_art(art.source.0,art.source.1,(w-2*pad).min(sw),(h-2*pad).min(sh));
+    let (dx,dy)=((w-dw)/2,(h-dh)/2);
     // Preserve every edge, using a dim sample of the artwork for the margins.
     let px=&art.pixels;
     let tint=|i:usize|px.iter().skip(i).step_by(4*71).take(160).map(|v|*v as u32).sum::<u32>()/
@@ -213,6 +217,7 @@ pub struct Loot{
     prime:Feed,
     prime_status:String,
     prime_stamp:Option<SystemTime>,
+    sync_started:Option<u64>,
     pending_schedule:bool,
     schedule_by:u64,
     last_sync:u64,
@@ -295,7 +300,7 @@ impl Loot {
                             !g.owned && g.url.starts_with("https://luna.amazon.com/claims/")).collect();
                         self.prime_status=serde_json::from_slice::<Value>(&raw).ok().and_then(|v|v["status"].as_str().map(str::to_owned)).unwrap_or_default();
                         self.prime=feed;
-                        self.prime_stamp=stamp;
+                        self.prime_stamp=stamp;self.sync_started=None;
                         changed=true;
                     }
                 }
@@ -343,7 +348,7 @@ impl Loot {
         }
         if self.rx.is_none()&&now>=self.next{
             if p.extra.loot_prime && (self.next==0 || now>=self.last_sync+interval(p).saturating_sub(5000) || (p.extra.loot_interval==5 && next_check(p)>86340000)) {
-                self.last_sync=now;
+                self.last_sync=now;self.prime_status.clear();self.sync_started=Some(now);
                 start_helper(serde_json::json!({"login":"Prime Gaming","quiet":true,"sync":true,"games":[]}));
             }
             let(tx,rx)=mpsc::channel();self.remaining=0;
@@ -354,6 +359,9 @@ impl Loot {
                 else{self.failures[i]=true;}
             }
             self.rx=Some(rx);self.next=now+interval(p);changed=true;
+        }
+        if self.sync_started.is_some_and(|t|now.saturating_sub(t)>40000){
+            self.prime_status="timeout".into();self.sync_started=None;changed=true;
         }
         if self.pending_schedule && self.rx.is_none() && (!p.extra.loot_prime ||
             self.prime.checked>=unix_now().saturating_sub(now.saturating_sub(self.last_sync)/1000+1) || now>=self.schedule_by){
@@ -386,6 +394,21 @@ impl Loot {
         }
         changed
     }
+    fn prime_ok(&self)->bool{matches!(self.prime_status.as_str(),"ok"|"cards")}
+    fn prime_message(&self)->String{
+        match self.prime_status.as_str(){
+            ""=>"Checking Prime Gaming…".into(),
+            "signed-out"=>"Prime · Sign in from settings".into(),
+            "no-prime"=>"Prime membership required".into(),
+            "timeout"=>"Prime timed out · Sync now".into(),
+            "page"=>"Luna page incomplete · Sync now".into(),
+            "network"=>"Luna connection failed · Sync now".into(),
+            "eligibility"=>"Luna eligibility unavailable · Sync now".into(),
+            "links"=>"Luna links unavailable · Sync now".into(),
+            "ok"|"cards"=>"No matching Prime offers".into(),
+            reason=>format!("Prime · {} · Sync now in settings",reason)
+        }
+    }
     fn schedule(&self,p:&Panel){
         let auto=p.extra.loot_automatic && !p.extra.loot_list_only;
         if !auto && !p.extra.loot_notify{return}
@@ -393,7 +416,7 @@ impl Loot {
         let mut candidates=self.offers(p,false);
         // Only act on newly fetched offers. The helper deduplicates attempts across fences.
         candidates.retain(|o|{
-            let fresh=if o.platform==PRIME{unix_now().saturating_sub(self.prime.checked)<120}
+            let fresh=if o.platform==PRIME{self.prime_ok() && unix_now().saturating_sub(self.prime.checked)<120}
                 else{self.feeds.iter().any(|f|unix_now().saturating_sub(f.checked)<120 && f.games.iter().any(|g|g.id==o.id))};
             fresh && !history.iter().any(|c|loot::same(&c.offer,o)) && !self.failed.contains(&o.id)
         });
@@ -430,7 +453,7 @@ impl Loot {
         let mut titles=HashMap::<(&str,String),usize>::new();
         let mut dedup:Vec<Claim>=Vec::new();
         for c in out {
-            let key=(c.offer.platform.as_str(),if c.offer.platform==PRIME{c.offer.id.clone()}else{loot::title_key(&c.offer.title)});
+            let key=(c.offer.platform.as_str(),if c.offer.platform==PRIME && !c.offer.url.ends_with("/claims/home"){c.offer.url.clone()}else{loot::title_key(&c.offer.title)});
             if let Some(&i)=ids.get(c.offer.id.as_str()).or_else(||titles.get(&key)){
                 if c.confirmed && !dedup[i].confirmed{dedup[i]=c.clone();}
             }else{
@@ -701,7 +724,7 @@ pub unsafe fn draw(dc:HDC,s:&State,w:i32,b:i32,fg:u32,bits:*mut u32){
     let positions=card_positions(a,p,b,&list);
     if positions.is_empty(){
         let msg=if !list.is_empty(){"Resize to show games"}else if a.tab==2{"No claims recorded yet"}else if a.rx.is_some(){"Checking the stores…"}
-            else if a.store==5 && !p.extra.loot_prime{"Enable Prime Gaming in settings"}else if p.extra.loot_prime && a.store==5 && a.prime_status!="ok"{"Sign in to Prime Gaming in settings"}else if !p.extra.loot_prime && SOURCES.iter().all(|name|!enabled(p,name)){"Enable a store in settings"}else if !p.extra.loot_prime && SOURCES.iter().enumerate().all(|(i,name)|!enabled(p,name)||a.failures[i]){"Stores unavailable — use refresh"}
+            else if a.store==5 && !p.extra.loot_prime{"Enable Prime Gaming in settings"}else if p.extra.loot_prime && a.store==5 && a.tab==0{"No Prime offers to show"}else if !p.extra.loot_prime && SOURCES.iter().all(|name|!enabled(p,name)){"Enable a store in settings"}else if !p.extra.loot_prime && SOURCES.iter().enumerate().all(|(i,name)|!enabled(p,name)||a.failures[i]){"Stores unavailable — use refresh"}
             else if a.tab==1{"No announced giveaways"}else{"No verified free games found"};
         let bottom=b-if a.tab==0{FOOT}else{38};
         if bottom>TOP+20{text_px(dc,msg,rect(12,TOP,w-12,(TOP+45).min(bottom)),fg,15,true,true,false);}
@@ -772,9 +795,9 @@ pub unsafe fn draw(dc:HDC,s:&State,w:i32,b:i32,fg:u32,bits:*mut u32){
             if prices.len()==list.len(){format!("{} claims · Value {total}",list.len())}else{format!("{} claims · {total} known · {} unpriced",list.len(),list.len()-prices.len())}
         }else if a.rx.is_some(){format!("Checking stores…  {}",a.remaining)}
             else if a.failures.iter().any(|x|*x){let names=(0..SOURCES.len()).filter(|i|a.failures[*i] && enabled(p,SOURCES[*i])).map(|i|["Epic","Steam","GOG","Epic search","IndieGala"][i]).collect::<Vec<_>>().join(", ");format!("Unavailable: {names} · Refresh to retry")}
-            else if p.extra.loot_prime && a.prime_status!="ok"{
-                match a.prime_status.as_str(){"signed-out"=>"Prime · Sign in from settings","no-prime"=>"Prime membership required","error"=>"Prime check failed · Refresh",_=>"Checking Prime Gaming…"}.into()
-            }else if SOURCES.iter().all(|name|!enabled(p,name)){if p.extra.loot_prime{"Checked Prime Gaming".into()}else{"Store checks paused".into()}}
+            else if p.extra.loot_prime && !a.prime_ok(){a.prime_message()}
+            else if p.extra.loot_prime && a.store==5 && a.prime_status=="cards"{"Synced from Luna page".into()}
+            else if SOURCES.iter().all(|name|!enabled(p,name)){if p.extra.loot_prime{"Checked Prime Gaming".into()}else{"Store checks paused".into()}}
             else if let Some(t)=a.feeds.iter().enumerate().filter(|(i,_)|enabled(p,SOURCES[*i])).map(|(_,f)|f.checked).filter(|t|*t>0).min(){
                 checked=true;
                 let m=unix_now().saturating_sub(t)/60;
@@ -1092,6 +1115,8 @@ fn store_settings_and_legacy_style(){
 fn centered_covers_and_prime_filters(){
     assert_eq!(fit_art(640,360,500,224),(51,0,398,224));
     assert_eq!(fit_art(640,320,100,80),(0,15,100,50));
+    assert_eq!(fit_art(180,90,500,224),(160,67,180,90));
+    assert_eq!(fit_art(600,900,500,225),(175,0,150,225));
     let mut p=Panel::default();let mut a=Loot::default();
     a.prime=Feed{checked:unix_now(),games:vec![Offer{membership:true,platform:PRIME.into(),
         url:"https://luna.amazon.com/claims/test-gog/dp/123".into(),..Default::default()}]};

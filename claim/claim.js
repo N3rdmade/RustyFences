@@ -22,7 +22,7 @@
       buttons[0].click();return 'started';
     }
   }
-  if(request.platform==='Prime Gaming' && current.origin==='https://luna.amazon.com' && target.origin===current.origin){
+  if(request.platform==='Prime Gaming' && /^https:\/\/luna\.amazon\.(?:com|ca|co\.uk|de|fr|it|es|nl|com\.be|pl|se)$/.test(current.origin) && target.origin==='https://luna.amazon.com'){
     const path=current.pathname.replace(/\/$/,'');
     if(path!==target.pathname && path!==target.pathname+'/details')return 'waiting';
     if(document.querySelector('[data-a-target="try-prime-button"]') || !expected)return 'waiting';

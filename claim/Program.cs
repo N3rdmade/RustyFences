@@ -29,6 +29,10 @@ namespace RustyLoot {
         internal static Dictionary<string,string> Homes = new Dictionary<string,string> {
             {"Epic","https://store.epicgames.com/en-US/"}, {"Steam","https://store.steampowered.com/"}, {"GOG","https://www.gog.com/en/"},
             {"IndieGala","https://freebies.indiegala.com/"},{"Prime Gaming","https://luna.amazon.com/claims/home"} };
+        internal static bool Luna(Uri u){
+            return u!=null && u.Scheme=="https" && u.IsDefaultPort && u.UserInfo=="" &&
+                System.Text.RegularExpressions.Regex.IsMatch(u.Host,@"^luna\.amazon\.(com|ca|co\.uk|de|fr|it|es|nl|com\.be|pl|se)$");
+        }
         internal static bool Valid(Game g) {
             Uri u;
             if (g == null || g.upcoming || (g.membership != (g.platform=="Prime Gaming")) || g.owned || String.IsNullOrWhiteSpace(g.title) ||
@@ -103,6 +107,14 @@ namespace RustyLoot {
             foreach(var b in new[]{record,verify,external,next})bar.Controls.Add(b);
             record.Visible=verify.Visible=game!=null;
             if(req.login=="Prime Gaming"){
+                var syncNow=new Button();
+                SetupButton(syncNow,"Sync now",()=>{
+                    if(web.CoreWebView2==null)return;
+                    syncResult=null;
+                    status.Text="Refreshing your Prime Gaming offers…";
+                    if(web.CoreWebView2.Source==page)web.CoreWebView2.Reload();else Navigate();
+                });
+                bar.Controls.Add(syncNow);
                 var codes=new Button();
                 SetupButton(codes,"Manual codes",()=>{using(var f=new Codes())f.ShowDialog(this);});
                 bar.Controls.Add(codes);
@@ -138,7 +150,7 @@ namespace RustyLoot {
                 await web.EnsureCoreWebView2Async(env);
                 var core=web.CoreWebView2;
                 core.Settings.AreDevToolsEnabled=false;core.Settings.IsWebMessageEnabled=false;core.Settings.AreHostObjectsAllowed=false;
-                core.NavigationStarting+=(s,e)=>{if(!Program.Https(e.Uri)) e.Cancel=true; else {loading=true;syncResult=null; Uri u=new Uri(e.Uri);address.Text=u.GetLeftPart(UriPartial.Authority);}};
+                core.NavigationStarting+=(s,e)=>{if(!Program.Https(e.Uri)) e.Cancel=true; else {loading=true;syncResult=null;navigation++; Uri u=new Uri(e.Uri);address.Text=u.GetLeftPart(UriPartial.Authority);}};
                 core.NavigationCompleted+=(s,e)=>{loading=false; if(!e.IsSuccess)status.Text="Page did not load. Try the normal browser or check ownership again.";};
                 core.NewWindowRequested+=(s,e)=>{e.Handled=true;if(Program.Https(e.Uri))core.Navigate(e.Uri);};
                 core.PermissionRequested+=(s,e)=>e.State=CoreWebView2PermissionState.Deny;
@@ -198,15 +210,15 @@ namespace RustyLoot {
             }
             if(request.quiet && (u.AbsolutePath.Contains("/login") || u.AbsolutePath.Contains("/signin"))){Fail();return;}
             if(
-                !(u.Host=="luna.amazon.com"||u.Host=="freebies.indiegala.com"||u.Host=="store.epicgames.com"||u.Host=="www.epicgames.com"||u.Host=="payment-website-pci.ol.epicgames.com"||u.Host=="www.gog.com"||u.Host=="store.steampowered.com"))return;
+                !(Program.Luna(u)||u.Host=="freebies.indiegala.com"||u.Host=="store.epicgames.com"||u.Host=="www.epicgames.com"||u.Host=="payment-website-pci.ol.epicgames.com"||u.Host=="www.gog.com"||u.Host=="store.steampowered.com"))return;
             busy=true;int current=index;
             try{
                 string arg=Program.Json.Serialize(new{title=game.title,url=game.url,platform=game.platform,started,submitted,allowFree});
                 string raw=await web.CoreWebView2.ExecuteScriptAsync(script.Replace("/*REQUEST*/",arg));
                 if(IsDisposed||current!=index||recording)return;
                 string result=Program.Json.Deserialize<string>(raw);
-                if(result!=null && result.StartsWith("key:") && game.membership && u.Host=="luna.amazon.com"){
-                    await Capture(result.Substring(4),current);return;
+                if(result!=null && result.StartsWith("key:") && game.membership && Program.Luna(u)){
+                    await CaptureKey(result.Substring(4),current);return;
                 }
                 if(result=="waiting" && game.platform=="Epic" && started && u.Host=="store.epicgames.com" &&
                     u.AbsolutePath.TrimEnd('/')==new Uri(game.url).AbsolutePath.TrimEnd('/')){

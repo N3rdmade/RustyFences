@@ -181,7 +181,14 @@ pub(crate) fn title_key(s: &str) -> String {
     s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
 }
 pub fn same(a: &Offer, b: &Offer) -> bool {
-    a.id == b.id || (a.platform!="Prime Gaming" && a.platform == b.platform && title_key(&a.title) == title_key(&b.title))
+    if a.id==b.id{return true}
+    if a.platform!=b.platform{return false}
+    if a.platform=="Prime Gaming"{
+        // The signed-in API and page cards can use different identifiers.
+        return a.url==b.url && !a.url.is_empty() &&
+            (!a.url.ends_with("/claims/home") || title_key(&a.title)==title_key(&b.title));
+    }
+    title_key(&a.title)==title_key(&b.title)
 }
 pub fn merge(epic: &[Offer], other: &[Offer]) -> Vec<Offer> {
     let mut out = epic.to_vec();

@@ -1,3 +1,7 @@
+## 0.42.0-testing.13
+- Fix Prime catalog requests, missing eligibility fields and redirects. Read Luna game cards when the catalog is incomplete. Add Sync now and clearer status messages.
+- Keep artwork centered with a small margin. Respect the original proportions and avoid upscaling small covers.
+
 ## 0.42.0-testing.12
 - Fit and center full covers in featured and compact cards without cropping. Fix the IndieGala filter.
 - Sync eligible US Prime Gaming offers through Luna. Add destination controls, encrypted key capture and optional redemption attempts.
