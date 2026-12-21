@@ -25,7 +25,7 @@ namespace RustyLoot {
             {"Legacy Games","https://legacygames.com/"},
             {"IndieGala","https://www.indiegala.com/"}
         };
-        readonly string path=Path.Combine(Path.GetDirectoryName(Program.Profile),"pending-codes.dat");
+        static readonly string path=Path.Combine(Path.GetDirectoryName(Program.Profile),"pending-codes.dat");
         readonly ListBox list=new ListBox{Dock=DockStyle.Fill,IntegralHeight=false};
         readonly TextBox title=new TextBox{Width=180,MaxLength=180};
         readonly TextBox key=new TextBox{Width=200,MaxLength=200,UseSystemPasswordChar=true};
@@ -62,7 +62,20 @@ namespace RustyLoot {
             var b=new Button{Text=label,AutoSize=true,FlatStyle=FlatStyle.Flat,BackColor=Color.FromArgb(54,62,70),ForeColor=Color.White};
             b.Click+=(s,e)=>action();return b;
         }
+        internal static bool UpdateVault(PendingCode item,bool remove){
+            try{
+                var entries=File.Exists(path)?Program.Json.Deserialize<List<PendingCode>>(Encoding.UTF8.GetString(
+                    ProtectedData.Unprotect(File.ReadAllBytes(path),null,DataProtectionScope.CurrentUser))):new List<PendingCode>();
+                if(remove)entries.RemoveAll(x=>x.Store==item.Store && x.Code==item.Code);
+                else if(!entries.Any(x=>x.Store==item.Store && x.Code==item.Code))entries.Add(item);
+                return WriteEntries(entries);
+            }catch{return false;}
+        }
         bool SaveEntries(List<PendingCode> entries){
+            if(WriteEntries(entries))return true;
+            status.Text="Unable to save changes. Your existing codes are unchanged.";return false;
+        }
+        static bool WriteEntries(List<PendingCode> entries){
             string tmp=path+".tmp";
             try{
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
@@ -70,7 +83,7 @@ namespace RustyLoot {
                 File.WriteAllBytes(tmp,ProtectedData.Protect(data,null,DataProtectionScope.CurrentUser));
                 if(File.Exists(path))File.Replace(tmp,path,null);else File.Move(tmp,path);
                 return true;
-            }catch{status.Text="Unable to save changes. Your existing codes are unchanged.";return false;}
+            }catch{return false;}
             finally{try{File.Delete(tmp);}catch{}}
         }
         void Add(){

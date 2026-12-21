@@ -13,5 +13,7 @@
     <Reference Include="System.Security" />
     <Reference Include="System.Web.Extensions" />
     <EmbeddedResource Include="claim.js" />
+    <EmbeddedResource Include="luna.js" />
+    <EmbeddedResource Include="redeem.js" />
   </ItemGroup>
 </Project>

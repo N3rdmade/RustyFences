@@ -1,4 +1,4 @@
-// Runs only inside the temporary, user-initiated store window. No credentials,
+// Runs only inside the temporary, RustyLoot store window. No credentials,
 // cookies, tokens or cross-origin data are read. No payments or consent dialogs
 // are clicked. Exact product, title, free price and button must match.
 (function (request) {
@@ -14,6 +14,49 @@
     target.pathname.replace(/^\/[a-z]{2}(?:-[a-z]{2})?\//i, '/').replace(/\/$/, '');
   const titleMatches = d => expected.length > 2 &&
     (norm(d.title).includes(expected) || Array.from(d.querySelectorAll('h1,h2')).some(x => norm(x.innerText).includes(expected)));
+  if(request.platform==='IndieGala' && current.origin==='https://freebies.indiegala.com' && sameProduct && titleMatches(document)){
+    const lines=(document.body?.innerText||'').split('\n').map(clean);
+    if(lines.some(t=>/^(already in your library|this game is already in your library|game successfully added to your library)[.!]?$/.test(t)))return 'owned';
+    const buttons=[...document.querySelectorAll('button,a')].filter(b=>visible(b)&&/^(add to (my )?library|add to your library)$/.test(buttonLabel(b)));
+    if(!request.started && buttons.length===1 && !lines.some(t=>/^(buy|purchase|add to cart|subscribe)\b/.test(t))){
+      buttons[0].click();return 'started';
+    }
+  }
+  if(request.platform==='Prime Gaming' && current.origin==='https://luna.amazon.com' && target.origin===current.origin){
+    const path=current.pathname.replace(/\/$/,'');
+    if(path!==target.pathname && path!==target.pathname+'/details')return 'waiting';
+    if(document.querySelector('[data-a-target="try-prime-button"]') || !expected)return 'waiting';
+    if(path==='/claims/home'){
+      const matches=[...document.querySelectorAll('.item-card__action')].filter(card=>
+        norm(card.querySelector('.item-card-details__body__primary')?.textContent)===expected);
+      if(matches.length!==1)return 'waiting';
+      const card=matches[0];
+      if([...card.querySelectorAll('p')].some(p=>clean(p.textContent)==='collected'))return 'owned';
+      const btn=card.querySelector('button[data-a-target="FGWPOffer"]');
+      if(!request.started && visible(btn) && /^(get game|claim|claim game|collect)$/.test(buttonLabel(btn))){
+        btn.click();return 'started';
+      }
+      return 'waiting';
+    }
+    const main=document.querySelector('main') || document.body;
+    const lines=(main.innerText||'').split('\n').map(clean);
+    const exact=[...document.querySelectorAll('h1,h2')].some(el=>norm(el.innerText)===expected) ||
+      lines.some(l=>norm(l)===expected || norm(l)===('successyoureceivedacodetoredeem'+expected));
+    if(!exact)return 'waiting';
+    if(/-(gog|microsoft|legacy)\/dp\//i.test(target.pathname)){
+      if(lines.some(l=>/\b(redeem|your code|game code|copy code)\b/.test(l))){
+        const keys=[...main.querySelectorAll('input[readonly]:not([type=hidden])')].filter(visible).map(el=>el.value.trim());
+        keys.push(...(main.innerText.match(/\b[A-Z0-9]{5}(?:-[A-Z0-9]{5}){2,4}\b|\b(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*[0-9])[A-Z0-9]{12,24}\b/g)||[]));
+        const codes=[...new Set(keys.filter(v=>/^(?:[A-Z0-9]{5}(?:-[A-Z0-9]{5}){2,4}|(?=.*\d)(?=.*[A-Z])[A-Z0-9]{12,24})$/.test(v)))];
+        if(codes.length===1)return 'key:'+codes[0];
+      }
+    }else if(lines.some(l=>/^(collected|game claimed|successfully claimed|already claimed|added to your library|game successfully claimed)[.!]?$/.test(l)))return 'owned';
+    const btn=document.querySelector('button[data-a-target="buy-box_call-to-action"]');
+    if(!request.started && visible(btn) && /^(get game|claim game|claim|collect)$/.test(buttonLabel(btn))
+      && !lines.some(t=>/^(start (your )?trial|subscribe|try prime|join prime|buy now|place order|link account)/.test(t))){
+      btn.click();return 'started';
+    }
+  }
   if (request.platform === 'Epic') {
     if (sameProduct && /\/(p|bundle)\//.test(current.pathname) && titleMatches(document)) {
       const area = document.querySelector('section[class*="_sidebar_"]');

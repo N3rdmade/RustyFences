@@ -3,6 +3,30 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const KIND: u8 = 3;
+
+#[derive(Clone,Debug,Default,Serialize,Deserialize,PartialEq,Eq)]
+pub struct SteamTraits{
+    pub mature:bool,
+    pub disclosed:bool,
+    pub rating:Option<u8>,
+    pub tags:Vec<String>,
+}
+impl SteamTraits{
+    pub fn product(&mut self,html:&str){
+        self.disclosed=html.contains("AI Generated Content Disclosure") || html.contains("AI-Generated Content Disclosure");
+        self.mature|=html.contains("Mature Content Description");
+        self.tags=html.split("<a ").skip(1).filter_map(|part|{
+            let (tag,body)=part.split_once('>')?;
+            if !attr(tag,"class")?.split_ascii_whitespace().any(|v|v=="app_tag"){return None}
+            Some(entities(body.split('<').next()?.trim()).to_lowercase())
+        }).take(30).collect();
+    }
+    pub fn skip(&self,ai:bool,mature:bool,min:u8,tags:&str)->bool{
+        (ai && self.disclosed) || (mature && self.mature) ||
+        (min>0 && self.rating.map_or(true,|rating|rating<min)) ||
+        tags.split(',').map(str::trim).filter(|t|!t.is_empty()).any(|t|self.tags.contains(&t.to_lowercase()))
+    }
+}
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Offer {
     pub id: String,
@@ -18,6 +42,8 @@ pub struct Offer {
     pub image: String,
     #[serde(default)]
     pub owned: bool,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub steam: Option<SteamTraits>,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Claim {
@@ -25,6 +51,8 @@ pub struct Claim {
     pub recorded_at: String,
     #[serde(default)]
     pub confirmed: bool,
+    #[serde(default)]
+    pub code_saved: bool,
 }
 fn field<'a>(v: &'a Value, k: &str) -> &'a str {
     v[k].as_str().unwrap_or("").trim()
@@ -98,7 +126,7 @@ pub fn parse_epic(v: &Value, now: &str) -> Option<Vec<Offer>> {
                         platform: "Epic".into(), url: url.clone(),
                         worth: epic_value(price),
                         starts: start.to_owned(), ends: end.to_owned(), upcoming, membership: false,
-                        image: epic_image(g), owned: false };
+                        image: epic_image(g), owned: false, steam:None };
                     if !offers.iter().any(|old: &Offer| old.id == offer.id && old.upcoming == upcoming) {
                         offers.push(offer);
                     }
@@ -153,7 +181,7 @@ pub(crate) fn title_key(s: &str) -> String {
     s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
 }
 pub fn same(a: &Offer, b: &Offer) -> bool {
-    a.id == b.id || (a.platform == b.platform && title_key(&a.title) == title_key(&b.title))
+    a.id == b.id || (a.platform!="Prime Gaming" && a.platform == b.platform && title_key(&a.title) == title_key(&b.title))
 }
 pub fn merge(epic: &[Offer], other: &[Offer]) -> Vec<Offer> {
     let mut out = epic.to_vec();
@@ -228,7 +256,10 @@ pub fn parse_steam(html: &str) -> Option<Vec<Offer>> {
         
         let image= row.split("<img").nth(1).and_then(|s|s.split('>').next()).and_then(|s|attr(s,"src"))
           .map(|s|entities(s.split('?').next().unwrap_or("")).replace("capsule_sm_120.jpg","header.jpg")).filter(|s|image_url(s).is_some()).unwrap_or_default();
-        out.push(Offer{id:format!("steam:{id}"),title,platform:"Steam".into(),url:format!("https://store.steampowered.com/app/{id}/"),worth,image,..Default::default()});
+        let mature=attr(tag,"data-ds-descids").is_some_and(|ids|ids.bytes().any(|c|c.is_ascii_digit()));
+        let rating=row.split_once("% of the") .and_then(|(before,_)|before.rsplit(|c:char|!c.is_ascii_digit()).next()?.parse::<u8>().ok()).filter(|x|*x<=100);
+        let steam=Some(SteamTraits{mature,rating,..Default::default()});
+        out.push(Offer{id:format!("steam:{id}"),title,steam,platform:"Steam".into(),url:format!("https://store.steampowered.com/app/{id}/"),worth,image,..Default::default()});
     }
     Some(out)
 }
@@ -354,4 +385,14 @@ fn indiegala_checks_freebie_hosts_and_slugs(){
         assert!(parse_indiegala(&card.replace("freebies.indiegala.com",bad)).is_none());
     }
     assert!(parse_indiegala(&card.replace("/title/","/store/sale/")).is_none());
+}
+
+#[test]
+fn steam_filters_use_visible_traits(){
+    let mut t=SteamTraits{rating:Some(79),..Default::default()};
+    t.product(r#"<a class="app_tag"> Horror </a>AI Generated Content Disclosure"#);
+    assert!(t.skip(false,false,80,""));
+    assert!(t.skip(false,false,0,"horror, sports"));
+    assert!(t.skip(true,false,0,""));
+    assert!(!t.skip(false,true,75,"war"));
 }

@@ -108,27 +108,54 @@ unsafe fn decode_art(file:&std::path::Path,hero:bool)->Option<Art>{
     com::CoUninitialize();
     result
 }
+fn fit_art(sw:i32,sh:i32,w:i32,h:i32)->(i32,i32,i32,i32){
+    let scale=(w as f64/sw as f64).min(h as f64/sh as f64);
+    let dw=((sw as f64*scale).round() as i32).max(1);
+    let dh=((sh as f64*scale).round() as i32).max(1);
+    ((w-dw)/2,(h-dh)/2,dw,dh)
+}
 unsafe fn draw_art(dc:HDC,art:&Art,x:i32,y:i32,w:i32,h:i32){
     let mut info:BITMAPINFO=zeroed();
     info.bmiHeader.biSize=size_of::<BITMAPINFOHEADER>() as u32;
     info.bmiHeader.biWidth=art.w as i32;
     info.bmiHeader.biHeight=-(art.h as i32);
     info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
-    // Scale to fill, cropping only the outer edges of portrait artwork.
-    let sw=(art.h as i32*w/h).min(art.w as i32).max(1);
-    let sh=(art.w as i32*h/w).min(art.h as i32).max(1);
-    StretchDIBits(dc,x,y,w,h,(art.w as i32-sw)/2,(art.h as i32-sh)/2,sw,sh,
+    let (sw,sh)=(art.w as i32,art.h as i32);
+    let (dx,dy,dw,dh)=fit_art(sw,sh,w,h);
+    // Preserve every edge, using a dim sample of the artwork for the margins.
+    let px=&art.pixels;
+    let tint=|i:usize|px.iter().skip(i).step_by(4*71).take(160).map(|v|*v as u32).sum::<u32>()/
+        (4*((px.len()/4+70)/71).clamp(1,160) as u32);
+    if dw<w || dh<h{fill(dc,rect(x,y,x+w,y+h),0x080a0f+(tint(2)<<16)+(tint(1)<<8)+tint(0));}
+    StretchDIBits(dc,x+dx,y+dy,dw,dh,0,0,sw,sh,
         art.pixels.as_ptr().cast(),&info,DIB_RGB_COLORS,SRCCOPY);
 }
 
-const STORES:[&str;5]=["All stores","Epic","Steam","GOG","IndieGala"];
+const PRIME:&str="Prime Gaming";
+const DESTINATIONS:[&str;5]=["Amazon Games","Epic","GOG","Microsoft","Legacy Games"];
+const STORES:[&str;6]=["All stores","Epic","Steam","GOG","IndieGala",PRIME];
+fn destination(o:&Offer)->&'static str{
+    let slug=o.url.split("/claims/").nth(1).unwrap_or("").split('/').next().unwrap_or("");
+    if slug.ends_with("-epic"){"Epic"}else if slug.ends_with("-gog"){"GOG"}
+    else if slug.ends_with("-microsoft"){"Microsoft"}else if slug.ends_with("-legacy"){"Legacy Games"}
+    else{"Amazon Games"}
+}
 const SOURCES:[&str;5]=["Epic","Steam","GOG","Epic","IndieGala"];
-fn enabled(p:&Panel,store:&str)->bool{!p.extra.loot_disabled.iter().any(|x|x==store)}
+fn enabled(p:&Panel,store:&str)->bool{if store==PRIME{return p.extra.loot_prime} !p.extra.loot_disabled.iter().any(|x|x==store)}
 fn interval(p:&Panel)->u64{
-    [1,2,12,24,48].get(p.extra.loot_interval as usize).copied().unwrap_or(1)*POLL
+    [1,2,12,24,48,48].get(p.extra.loot_interval as usize).copied().unwrap_or(1)*POLL
 }
 #[derive(Clone,Default,serde::Serialize,serde::Deserialize)]
 struct Feed {checked:u64, games:Vec<Offer>}
+fn next_check(p:&Panel)->u64{
+    if p.extra.loot_interval!=5{return interval(p)}
+    let mut local:SYSTEMTIME=unsafe{zeroed()};
+    unsafe{windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut local);}
+    let seconds=local.wHour as u64*3600+local.wMinute as u64*60+local.wSecond as u64;
+    let target=p.extra.loot_daily_minute.min(1439)as u64*60;
+    let delta=(target+86400-seconds)%86400;
+    (if delta==0{86400}else{delta})*1000
+}
 fn feed_file(i:usize)->PathBuf{directory().join(format!("feed-{i}.json"))}
 fn fetch_store(i:usize)->Option<Vec<Offer>>{
     match i{
@@ -152,6 +179,7 @@ fn fetch_store(i:usize)->Option<Vec<Offer>>{
                     let Ok(raw)=net::get("store.steampowered.com",&format!("{path}?cc=us&l=english"),4*1024*1024,true)else{continue};
                     let html=String::from_utf8_lossy(&raw);
                     if !loot::steam_permanent(&html){continue}
+                    if let Some(t)=offer.steam.as_mut(){t.product(&html);}
                     if category==21 {offer.title=format!("DLC · {}",offer.title);}
                     if !result.iter().any(|o:&Offer|o.id==offer.id){result.push(offer)}
                 }
@@ -182,6 +210,12 @@ fn fetch_store(i:usize)->Option<Vec<Offer>>{
 #[derive(Default)]
 pub struct Loot{
     feeds:[Feed;5],
+    prime:Feed,
+    prime_status:String,
+    prime_stamp:Option<SystemTime>,
+    pending_schedule:bool,
+    schedule_by:u64,
+    last_sync:u64,
     loaded:bool,
     rx:Option<Receiver<(usize,Option<Vec<Offer>>)>>,
     remaining:usize,
@@ -250,6 +284,22 @@ impl Loot {
         }
         if now>=self.next_history{
             self.next_history=now+3000;
+            let path=directory().join("prime.json");
+            let stamp=fs::metadata(&path).and_then(|m|m.modified()).ok();
+            if p.extra.loot_prime && stamp!=self.prime_stamp{
+                if let Some(raw)=fs::read(&path).ok().filter(|bytes|bytes.len()<2*1024*1024){
+                    if let Ok(mut feed)=serde_json::from_slice::<Feed>(&raw){
+                        let mut snapshot=Snapshot{games:feed.games,..Default::default()};
+                        snapshot.validate();
+                        feed.games=snapshot.games.into_iter().filter(|g|g.platform==PRIME && g.membership &&
+                            !g.owned && g.url.starts_with("https://luna.amazon.com/claims/")).collect();
+                        self.prime_status=serde_json::from_slice::<Value>(&raw).ok().and_then(|v|v["status"].as_str().map(str::to_owned)).unwrap_or_default();
+                        self.prime=feed;
+                        self.prime_stamp=stamp;
+                        changed=true;
+                    }
+                }
+            }
             // The claim helper renames completed receipts into history atomically.
             let dir=directory();
             let stamps=["history","browser.json","cleared.json","failed.json"]
@@ -286,10 +336,16 @@ impl Loot {
         }
         if self.rx.is_some()&&self.remaining==0{
             self.rx=None;
-            if self.next!=0{self.next=now+if self.failures.iter().any(|v|*v){RETRY}else{interval(p)};}
+            self.pending_schedule=true;
+            self.schedule_by=now+40000;
+            if self.next!=0{self.next=now+if self.failures.iter().any(|v|*v){RETRY.min(next_check(p))}else{next_check(p)};}
             changed=true;
         }
         if self.rx.is_none()&&now>=self.next{
+            if p.extra.loot_prime && (self.next==0 || now>=self.last_sync+interval(p).saturating_sub(5000) || (p.extra.loot_interval==5 && next_check(p)>86340000)) {
+                self.last_sync=now;
+                start_helper(serde_json::json!({"login":"Prime Gaming","quiet":true,"sync":true,"games":[]}));
+            }
             let(tx,rx)=mpsc::channel();self.remaining=0;
             for i in 0..SOURCES.len(){
                 if !enabled(p,SOURCES[i]){self.failures[i]=false;continue}
@@ -298,6 +354,11 @@ impl Loot {
                 else{self.failures[i]=true;}
             }
             self.rx=Some(rx);self.next=now+interval(p);changed=true;
+        }
+        if self.pending_schedule && self.rx.is_none() && (!p.extra.loot_prime ||
+            self.prime.checked>=unix_now().saturating_sub(now.saturating_sub(self.last_sync)/1000+1) || now>=self.schedule_by){
+            self.pending_schedule=false;
+            self.schedule(p);
         }
         if let Some(rx)=&self.art_rx{
             match rx.try_recv(){
@@ -325,6 +386,30 @@ impl Loot {
         }
         changed
     }
+    fn schedule(&self,p:&Panel){
+        let auto=p.extra.loot_automatic && !p.extra.loot_list_only;
+        if !auto && !p.extra.loot_notify{return}
+        let history=self.history(p);
+        let mut candidates=self.offers(p,false);
+        // Only act on newly fetched offers. The helper deduplicates attempts across fences.
+        candidates.retain(|o|{
+            let fresh=if o.platform==PRIME{unix_now().saturating_sub(self.prime.checked)<120}
+                else{self.feeds.iter().any(|f|unix_now().saturating_sub(f.checked)<120 && f.games.iter().any(|g|g.id==o.id))};
+            fresh && !history.iter().any(|c|loot::same(&c.offer,o)) && !self.failed.contains(&o.id)
+        });
+        if let Some(seen)=fs::read(directory().join("automation.json")).ok()
+            .and_then(|v|serde_json::from_slice::<std::collections::HashSet<String>>(&v).ok()){
+            candidates.retain(|g|{
+                let key=format!("{}|{}",g.id,g.ends);
+                (auto && !seen.contains(&format!("try:{key}"))) ||
+                    (p.extra.loot_notify && !seen.contains(&format!("notice:{key}")))
+            });
+        }
+        if !candidates.is_empty(){
+            start_helper(serde_json::json!({"games":candidates,"quiet":true,"automatic":auto,
+                "notify":p.extra.loot_notify,"redeem":p.extra.loot_redeem}));
+        }
+    }
     fn visible_art(&self,p:&Panel,list:&[Offer])->Vec<(String,bool)>{
         // One full cover at most. Even a 4000 px tall panel uses small thumbnails for the rest.
         card_positions(self,p,p.h,list).into_iter().take(48).filter_map(|(i,_,hero)|{
@@ -345,7 +430,7 @@ impl Loot {
         let mut titles=HashMap::<(&str,String),usize>::new();
         let mut dedup:Vec<Claim>=Vec::new();
         for c in out {
-            let key=(c.offer.platform.as_str(),loot::title_key(&c.offer.title));
+            let key=(c.offer.platform.as_str(),if c.offer.platform==PRIME{c.offer.id.clone()}else{loot::title_key(&c.offer.title)});
             if let Some(&i)=ids.get(c.offer.id.as_str()).or_else(||titles.get(&key)){
                 if c.confirmed && !dedup[i].confirmed{dedup[i]=c.clone();}
             }else{
@@ -370,6 +455,7 @@ impl Loot {
             if f.checked==0||unix_now().saturating_sub(f.checked)>(interval(p)/1000+1800){continue}
             for o in &f.games{
                 if !enabled(p,&o.platform) || (p.extra.loot_skip_dlc && o.platform=="Steam" && o.title.starts_with("DLC · ")){continue}
+                if o.steam.as_ref().is_some_and(|t|t.skip(p.extra.loot_skip_ai,p.extra.loot_skip_mature,p.extra.loot_minimum,&p.extra.loot_tags)){continue}
                 let active=timestamp(&o.starts).map_or(true,|t|t<=unix_now());
                 if timestamp(&o.ends).is_some_and(|t|t<=unix_now()){continue}
                 if o.upcoming && active {continue} // refresh before presenting as available
@@ -377,6 +463,12 @@ impl Loot {
                 if let Some(existing)=out.iter_mut().find(|v|loot::same(*v,o)){
                     if loot::cents(&existing.worth).is_none() && loot::cents(&o.worth).is_some(){existing.worth=o.worth.clone();}
                 }else{out.push(o.clone());}
+            }
+        }
+        if !upcoming && p.extra.loot_prime && unix_now().saturating_sub(self.prime.checked)<interval(p)/1000+1800{
+            for o in &self.prime.games{
+                if !p.extra.loot_prime_skip.iter().any(|s|s==destination(o)) &&
+                    !timestamp(&o.ends).is_some_and(|t|t<=unix_now()) {out.push(o.clone());}
             }
         }
         out.sort_by_key(|o|(o.platform!="Epic",if upcoming{o.starts.clone()}else if o.ends.is_empty(){"9999".into()}else{o.ends.clone()},o.title.clone()));out
@@ -456,6 +548,7 @@ fn glyph(key:&str,col:u32,size:i32)->Vec<u32>{
   <path d="M21 3v5h-5" />
   <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
   <path d="M8 16H3v5" />"##,
+        "Prime"=>r##"<path d="M2 16q10 7 19 0m-5-1 6-1-1 6M4 11l-1-7 5 4 4-5 4 5 5-4-1 7Z"/>"##,
         "IndieGala"=>r##"<line x1="6" x2="10" y1="11" y2="11" />
   <line x1="8" x2="8" y1="9" y2="13" />
   <line x1="15" x2="15.01" y1="12" y2="12" />
@@ -548,11 +641,12 @@ fn card_positions(a:&Loot,p:&Panel,b:i32,list:&[Offer])->Vec<(usize,RECT,bool)>{
     out
 }
 unsafe fn brand(dc:HDC,c:&Canvas,o:&Offer,x:i32,y:i32,right:i32,fg:u32){
-    let name=match o.platform.as_str(){"Epic"=>"Epic","GOG"=>"GOG","Steam"=>"Steam",_=>"IndieGala"};
+    let name=match o.platform.as_str(){"Epic"=>"Epic","GOG"=>"GOG","Steam"=>"Steam",PRIME=>"Prime",_=>"IndieGala"};
     c.icon(name,x,y,21,fg);
-    text_px(dc,store(o),rect(x+25,y-1,right,y+22),fg,13,false,false,false);
+    text_px(dc,if o.membership{destination(o)}else{store(o)},rect(x+25,y-1,right,y+22),fg,13,false,false,false);
 }
 unsafe fn price(dc:HDC,o:&Offer,x:i32,y:i32,right:i32,fg:u32,muted:u32,size:i32){
+    if o.membership{text_px(dc,"PRIME",rect(x,y,right,y+24),fg,size,true,false,false);return}
     let mut at=x;
     if let Some(n)=loot::cents(&o.worth){
         let price=loot::dollars(n);
@@ -596,18 +690,18 @@ pub unsafe fn draw(dc:HDC,s:&State,w:i32,b:i32,fg:u32,bits:*mut u32){
         else if i>0 && i-1!=a.tab {c.pane(rect(l,83,l+1,102),0,0,rule);}
         text_px(dc,t,r,fg,if w<320{12}else if narrow{14}else{16},i==a.tab,true,false);
     }
-    text_px(dc,STORES[a.store],rect(22,114,92,157),fg,15,false,false,false);
+    text_px(dc,if a.store==5{"Prime"}else{STORES[a.store]},rect(22,114,92,157),fg,15,false,false,false);
     c.icon("down",if a.store==0 || a.store==4{91}else{69},128,16,fg);
     if a.tab==0{
         c.icon("check",w-127,127,17,fg);
-        text_px(dc,"Free to keep",rect(w-105,114,w-12,157),fg,15,false,false,false);
+        text_px(dc,if list.iter().any(|o|o.membership){"Keep forever"}else{"Free to keep"},rect(w-105,114,w-12,157),fg,15,false,false,false);
     }else{
         text_px(dc,if a.tab==2{"Clear history"}else{"Upcoming"},rect(w-121,114,w-12,157),if a.tab==2 && dark{0xffbaba}else{fg},14,true,true,false);
     }
     let positions=card_positions(a,p,b,&list);
     if positions.is_empty(){
         let msg=if !list.is_empty(){"Resize to show games"}else if a.tab==2{"No claims recorded yet"}else if a.rx.is_some(){"Checking the stores…"}
-            else if SOURCES.iter().all(|name|!enabled(p,name)){"Enable a store in settings"}else if SOURCES.iter().enumerate().all(|(i,name)|!enabled(p,name)||a.failures[i]){"Stores unavailable — use refresh"}
+            else if a.store==5 && !p.extra.loot_prime{"Enable Prime Gaming in settings"}else if p.extra.loot_prime && a.store==5 && a.prime_status!="ok"{"Sign in to Prime Gaming in settings"}else if !p.extra.loot_prime && SOURCES.iter().all(|name|!enabled(p,name)){"Enable a store in settings"}else if !p.extra.loot_prime && SOURCES.iter().enumerate().all(|(i,name)|!enabled(p,name)||a.failures[i]){"Stores unavailable — use refresh"}
             else if a.tab==1{"No announced giveaways"}else{"No verified free games found"};
         let bottom=b-if a.tab==0{FOOT}else{38};
         if bottom>TOP+20{text_px(dc,msg,rect(12,TOP,w-12,(TOP+45).min(bottom)),fg,15,true,true,false);}
@@ -647,7 +741,7 @@ pub unsafe fn draw(dc:HDC,s:&State,w:i32,b:i32,fg:u32,bits:*mut u32){
                 let date=claim.and_then(|c|c.recorded_at.get(..10)).unwrap_or("");
                 let value=loot::cents(&o.worth).map(loot::dollars).unwrap_or_else(||"Unpriced".into());
                 text_px(dc,&format!("{date} · {value}"),rect(x,r.bottom-30,r.right,r.bottom-6),muted,13,false,false,false);
-                if claim.is_some_and(|c|c.confirmed){"Claimed"}else{"Recorded"}
+                if claim.is_some_and(|c|c.code_saved){"Key issued"}else if claim.is_some_and(|c|c.confirmed){"Claimed"}else{"Recorded"}
             }else if a.tab==1{
                 c.icon("clock",x,r.bottom-26,15,fg);
                 text_px(dc,&countdown(&o.starts,true),rect(x+19,r.bottom-31,r.right,r.bottom-6),muted,13,false,false,false);
@@ -678,7 +772,9 @@ pub unsafe fn draw(dc:HDC,s:&State,w:i32,b:i32,fg:u32,bits:*mut u32){
             if prices.len()==list.len(){format!("{} claims · Value {total}",list.len())}else{format!("{} claims · {total} known · {} unpriced",list.len(),list.len()-prices.len())}
         }else if a.rx.is_some(){format!("Checking stores…  {}",a.remaining)}
             else if a.failures.iter().any(|x|*x){let names=(0..SOURCES.len()).filter(|i|a.failures[*i] && enabled(p,SOURCES[*i])).map(|i|["Epic","Steam","GOG","Epic search","IndieGala"][i]).collect::<Vec<_>>().join(", ");format!("Unavailable: {names} · Refresh to retry")}
-            else if SOURCES.iter().all(|name|!enabled(p,name)){"Store checks paused".into()}
+            else if p.extra.loot_prime && a.prime_status!="ok"{
+                match a.prime_status.as_str(){"signed-out"=>"Prime · Sign in from settings","no-prime"=>"Prime membership required","error"=>"Prime check failed · Refresh",_=>"Checking Prime Gaming…"}.into()
+            }else if SOURCES.iter().all(|name|!enabled(p,name)){if p.extra.loot_prime{"Checked Prime Gaming".into()}else{"Store checks paused".into()}}
             else if let Some(t)=a.feeds.iter().enumerate().filter(|(i,_)|enabled(p,SOURCES[*i])).map(|(_,f)|f.checked).filter(|t|*t>0).min(){
                 checked=true;
                 let m=unix_now().saturating_sub(t)/60;
@@ -690,29 +786,104 @@ pub unsafe fn draw(dc:HDC,s:&State,w:i32,b:i32,fg:u32,bits:*mut u32){
     
 }
 
-fn launch_claim(h:HWND,games:Vec<Offer>,login:Option<&str>){
-    let Ok(exe)=std::env::current_exe()else{return};
-    let Some(folder)=exe.parent()else{return};
+fn start_helper(payload:Value)->bool {
+    let Ok(exe)=std::env::current_exe()else{return false};
+    let Some(folder)=exe.parent()else{return false};
     let helper=folder.join("RustyLoot").join("RustyLootClaim.exe");
-    if !helper.is_file(){unsafe{alert(h,"The integrated claim window is missing. Install the full Testing update.")};return}
+    if !helper.is_file(){return false}
     let dir=directory().join("requests");
-    if fs::create_dir_all(&dir).is_err(){unsafe{alert(h,"Could not create the RustyLoot request.")};return}
-    let unique=format!("{}-{}-{}.json",std::process::id(),unix_now(),unsafe{GetTickCount64()});
-    let file=dir.join(unique);
-    let payload=serde_json::json!({"games":games,"login":login});
-    if fs::write(&file,payload.to_string()).is_err(){unsafe{alert(h,"Could not save the RustyLoot request.")};return}
-    if std::process::Command::new(helper).arg(&file).spawn().is_err(){let _=fs::remove_file(file);unsafe{alert(h,"Could not open the integrated claim window.")};}
+    if fs::create_dir_all(&dir).is_err(){return false}
+    static SERIAL:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(0);
+    let file=dir.join(format!("{}-{}-{}.json",std::process::id(),unsafe{GetTickCount64()},SERIAL.fetch_add(1,std::sync::atomic::Ordering::Relaxed)));
+    if fs::write(&file,payload.to_string()).is_err(){return false}
+    if std::process::Command::new(helper).arg(&file).spawn().is_err(){let _=fs::remove_file(file);return false}
+    true
+}
+fn launch_claim(h:HWND,games:Vec<Offer>,login:Option<&str>){
+    let redeem=state(h,|s|s.p.extra.loot_redeem);
+    if !start_helper(serde_json::json!({"games":games,"login":login,"redeem":redeem})){
+        unsafe{alert(h,"Could not start the RustyLoot helper. Check the full Testing installation.")}
+    }
+}
+unsafe fn automation(h:HWND){
+    let mut menu=flyout::Menu::default();
+    state(h,|s|{
+        let e=&s.p.extra;
+        menu.add(301,"Auto-claim new games",e.loot_automatic && !e.loot_list_only);
+        menu.add(302,"Notify about new games",e.loot_notify);
+        menu.add(303,"Redeem Prime codes",e.loot_redeem);
+        menu.divider();
+        menu.add(304,"Include Prime Gaming",e.loot_prime);
+        for(i,name)in DESTINATIONS.iter().enumerate(){
+            menu.add(310+i as i32,format!("Prime · {name}"),!e.loot_prime_skip.iter().any(|v|v==name));
+        }
+    });
+    let choice=tools::popup(h,menu);
+    if choice==301 && state(h,|s|!s.p.extra.loot_automatic || s.p.extra.loot_list_only) &&
+        !tools::confirm(h,"Turn off list-only mode and try free permanent claims in your signed-in accounts on every check, including currently available games? Login, payment, consent and verification steps stay manual."){return}
+    if choice==303 && state(h,|s|!s.p.extra.loot_redeem) &&
+        !tools::confirm(h,"Try to redeem newly collected Prime keys on the matching signed-in store account? Confirm your account choices first. Unverified keys stay in Manual codes."){return}
+    state(h,|s|{
+        let e=&mut s.p.extra;
+        match choice{
+            301=>{e.loot_automatic=!e.loot_automatic || e.loot_list_only;e.loot_list_only=false;}
+            302=>e.loot_notify=!e.loot_notify,
+            303=>e.loot_redeem=!e.loot_redeem,
+            304=>e.loot_prime=!e.loot_prime,
+            310..=314=>{
+                let name=DESTINATIONS[(choice-310)as usize];
+                if e.loot_prime_skip.iter().any(|v|v==name){e.loot_prime_skip.retain(|v|v!=name);}
+                else{e.loot_prime_skip.push(name.into());}
+            },
+            _=>return
+        }
+        s.widget.loot.offset=0;
+        s.widget.loot.refresh();
+    });
+    save();
+}
+unsafe fn skip_menu(h:HWND){
+    let mut menu=flyout::Menu::default();
+    let tags=state(h,|s|{
+        let e=&s.p.extra;
+        menu.add(401,"Skip Steam DLC",e.loot_skip_dlc);
+        menu.add(402,"Skip disclosed AI content",e.loot_skip_ai);
+        menu.add(403,"Skip mature content",e.loot_skip_mature);
+        menu.add(404,"Excluded tags…",!e.loot_tags.is_empty());
+        menu.divider();
+        for n in [0,60,70,80,90]{
+            menu.add(500+n,if n==0{"Any rating".into()}else{format!("At least {n}% positive")},e.loot_minimum==n as u8);
+        }
+        e.loot_tags.clone()
+    });
+    let pick=tools::popup(h,menu);
+    let input=if pick==404{tools::input(h,"Steam tags separated by commas",&tags,&[])}else{None};
+    state(h,|s|{
+        let e=&mut s.p.extra;
+        match pick{
+            401=>e.loot_skip_dlc=!e.loot_skip_dlc,
+            402=>e.loot_skip_ai=!e.loot_skip_ai,
+            403=>e.loot_skip_mature=!e.loot_skip_mature,
+            404=>if let Some(tags)=input{e.loot_tags=tags;},
+            500..=590=>e.loot_minimum=(pick-500)as u8,
+            _=>return
+        }
+        s.widget.loot.offset=0;
+        s.widget.loot.refresh();
+    });
+    save();
 }
 unsafe fn settings(h:HWND){
     let mut menu=flyout::Menu::default();
-    let (only,skip)=state(h,|s|(s.p.extra.loot_list_only,s.p.extra.loot_skip_dlc));
+    let only=state(h,|s|s.p.extra.loot_list_only);
+    menu.add(113,"Automation and Prime…",false);
     menu.add(106,"List only, don’t claim",only);
     menu.add(107,"Stores to check…",false);
     menu.add(108,"Check frequency…",false);
-    menu.add(109,"Skip Steam DLC",skip);
+    menu.add(109,"Skip Steam games…",false);
     menu.divider();
     menu.add(110,"Manual codes…",false);
-    menu.add(111,"Prime Gaming offers…",false);
+    menu.add(111,"Sign in / sync Prime Gaming…",false);
     menu.divider();
     menu.add(112,"Sign in / manage IndieGala",false);
     menu.add(101,"Sign in / manage Epic Games",false);
@@ -721,24 +892,33 @@ unsafe fn settings(h:HWND){
     menu.divider();menu.add(104,"Refresh giveaways",false);
     menu.add(105,"About claim history",false);
     match tools::popup(h,menu){
-        choice @ 106..=109=>{
+        109=>skip_menu(h),
+        choice @ 106..=108=>{
             let mut sub=flyout::Menu::default();
             if choice==107{
                 state(h,|s|for (i,name) in STORES.iter().enumerate().skip(1){
                     sub.add(200+i as i32,*name,enabled(&s.p,name));
                 });
             }else if choice==108{
-                let current=state(h,|s|s.p.extra.loot_interval);
+                let (current,d)=state(h,|s|(s.p.extra.loot_interval,s.p.extra.loot_daily_minute));
                 for (i,label) in ["Every 30 minutes","Hourly","Every 6 hours","Every 12 hours","Every 24 hours"].iter().enumerate(){
                     sub.add(220+i as i32,*label,current==i as u8);
                 }
+                sub.add(225,format!("Daily at {:02}:{:02}…",d/60,d%60),current==5);
             }
             let pick=if choice==107 || choice==108 { tools::popup(h,sub) }else{choice};
+            let daily=if pick==225{
+                let d=state(h,|s|s.p.extra.loot_daily_minute);
+                let Some(input)=tools::input(h,"Daily check · local time (HH:MM)",&format!("{:02}:{:02}",d/60,d%60),&[])else{return};
+                let parsed=input.trim().split_once(':').and_then(|(h,m)|Some((h.parse::<u16>().ok()?,m.parse::<u16>().ok()?)));
+                match parsed{Some((hh,mm)) if hh<24 && mm<60=>Some(hh*60+mm),_=>{alert(h,"Use a 24-hour time such as 18:00.");return}}
+            }else{None};
             state(h,|s|{
                 let e=&mut s.p.extra;
                 match pick {
-                    106=>e.loot_list_only=!only,
-                    109=>e.loot_skip_dlc=!skip,
+                    106=>{e.loot_list_only=!only;if !only{e.loot_automatic=false;}},
+                    205=>e.loot_prime=!e.loot_prime,
+                    225=>if let Some(minute)=daily{e.loot_daily_minute=minute;e.loot_interval=5;}else{return},
                     201..=204=>{
                         let name=STORES[(pick-200)as usize];
                         if e.loot_disabled.iter().any(|v|v==name){e.loot_disabled.retain(|v|v!=name);}
@@ -755,7 +935,11 @@ unsafe fn settings(h:HWND){
             save();
         },
         110=>launch_claim(h,vec![],Some("Codes")),
-        111=>launch_claim(h,vec![],Some("Prime Gaming")),
+        113=>automation(h),
+        111=>{
+            state(h,|s|{s.p.extra.loot_prime=true;s.widget.loot.next_history=0;});
+            save();launch_claim(h,vec![],Some(PRIME));
+        },
         112=>launch_claim(h,vec![],Some("IndieGala")),
         101=>launch_claim(h,vec![],Some("Epic")),
         102=>launch_claim(h,vec![],Some("Steam")),
@@ -816,7 +1000,7 @@ pub unsafe fn click(h:HWND,x:i32,y:i32){
             let mut menu=flyout::Menu::default();
             for (i,name) in STORES.iter().enumerate(){menu.add(100+i as i32,*name,i==selected);}
             let choice=tools::popup(h,menu);
-            if (100..104).contains(&choice){state(h,|s|{s.widget.loot.store=(choice-100)as usize;s.widget.loot.offset=0;});}
+            if (100..100+STORES.len() as i32).contains(&choice){state(h,|s|{s.widget.loot.store=(choice-100)as usize;s.widget.loot.offset=0;});}
         },
         Action::Games(games)=>launch_claim(h,games,None),
         Action::Details(url)=>{let _=ShellExecuteW(h,wide("open").as_ptr(),wide(url).as_ptr(),null(),null(),SW_SHOWNORMAL);}
@@ -841,7 +1025,7 @@ fn duplicate_and_filtered_history(){
     a.feeds[0]=Feed{checked:unix_now(),games:vec![game.clone()]};
     a.feeds[3]=Feed{checked:unix_now(),games:vec![priced.clone()]};
     assert_eq!(a.offers(&p,false),vec![priced.clone()]);
-    a.history.push(Claim{offer:game,recorded_at:"2026-12-20".into(),confirmed:true});
+    a.history.push(Claim{offer:game,recorded_at:"2026-12-20".into(),confirmed:true,code_saved:false});
     assert!(a.list(&p).is_empty());
     a.tab=2;a.store=2;assert!(a.list(&p).is_empty());
     a.store=1;assert_eq!(a.list(&p),vec![priced]);
@@ -902,4 +1086,16 @@ fn store_settings_and_legacy_style(){
     p.extra.loot_skip_dlc=true;assert!(a.list(p).is_empty());
     p.extra.loot_skip_dlc=false;p.extra.loot_disabled.push("Steam".into());assert!(a.list(p).is_empty());
     p.extra.loot_interval=4;assert_eq!(interval(p),86400000);
+}
+
+#[test]
+fn centered_covers_and_prime_filters(){
+    assert_eq!(fit_art(640,360,500,224),(51,0,398,224));
+    assert_eq!(fit_art(640,320,100,80),(0,15,100,50));
+    let mut p=Panel::default();let mut a=Loot::default();
+    a.prime=Feed{checked:unix_now(),games:vec![Offer{membership:true,platform:PRIME.into(),
+        url:"https://luna.amazon.com/claims/test-gog/dp/123".into(),..Default::default()}]};
+    assert!(a.list(&p).is_empty());
+    p.extra.loot_prime=true;a.store=5;assert_eq!(a.list(&p).len(),1);
+    p.extra.loot_prime_skip.push("GOG".into());assert!(a.list(&p).is_empty());
 }

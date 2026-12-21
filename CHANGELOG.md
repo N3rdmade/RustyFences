@@ -1,3 +1,8 @@
+## 0.42.0-testing.12
+- Fit and center full covers in featured and compact cards without cropping. Fix the IndieGala filter.
+- Sync eligible US Prime Gaming offers through Luna. Add destination controls, encrypted key capture and optional redemption attempts.
+- Add opt-in scheduled claims, notifications, daily local check time, and Steam skip rules. Keep sign-in, consent and account linking interactive.
+
 ## 0.42.0-testing.11
 - Read IndieGala titles with multiple CSS classes and accept covers from the official IndieGala image server.
 
