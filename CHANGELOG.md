@@ -1,3 +1,7 @@
+## 0.42.0-testing.9
+- RustyLoot uses a featured game, compact rows, store icons, crossed-out prices and a countdown. Switch between Clear Glass, Midnight and Match Fence in the cog.
+- Resize covers for their displayed role, release offscreen covers and avoid rereading unchanged history. Keep claim verification and store filters.
+
 ## 0.42.0-testing.8
 - Remove the GOG free catalog. Keep featured giveaways and existing claim history.
 

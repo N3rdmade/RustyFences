@@ -90,7 +90,7 @@ impl Widget {
     }
     pub fn tick(&mut self, p: &Panel) -> bool {
         let kind = p.extra.kind;
-        if kind == crate::loot::KIND { return self.loot.tick(); }
+        if kind == crate::loot::KIND { return self.loot.tick(p); }
         if kind != 1 {
             return false;
         }

@@ -730,7 +730,7 @@ unsafe fn paint(h: HWND) {
             let p = &s.p;
             let palette = tools::palette(s, frame);
             let (accent, fg) = (palette.accent, palette.fg);
-            if s.edit.is_null() {
+            if s.edit.is_null() && !loot_widget::custom_header(s, b) {
                 stack::header(dc, p, palette);
             }
             if b <= HEADER {
@@ -747,7 +747,7 @@ unsafe fn paint(h: HWND) {
                 accent
             };
             if p.extra.kind != 0 {
-                if p.extra.kind == crate::loot::KIND { loot_widget::draw(dc, s, b, fg, accent); } else { widgets::draw(dc, s, b, fg, accent); }
+                if p.extra.kind == crate::loot::KIND { loot_widget::draw(dc, s, w, b, fg, ptr.cast::<u32>()); } else { widgets::draw(dc, s, b, fg, accent); }
                 return;
             }
             if s.files.is_empty() && !matches!(s.glide.mode, glide::Mode::Gap(..)) {
@@ -846,12 +846,12 @@ unsafe fn paint(h: HWND) {
                     palette.bar,
                     palette.bg,
                     opacity(palette.head),
-                    if p.extra.clear_body {
+                    if p.extra.clear_body && !loot_widget::preset(p) {
                         0
                     } else {
                         opacity(palette.body)
                     },
-                    p.opt.name_transparency,
+                    if loot_widget::preset(p) { 0 } else { p.opt.name_transparency },
                 )
             });
             let dial = state(h, |s| {
@@ -875,7 +875,7 @@ unsafe fn paint(h: HWND) {
                 for d in &s.p.panel.bars {
                     d.draw(pixels, w, b);
                 }
-                if s.p.panel.glass {
+                if s.p.panel.glass && s.p.extra.kind != crate::loot::KIND {
                     for x in 0..w as usize {
                         pixels[x] = raster::composite(0x56565656, pixels[x]);
                     }
@@ -2069,6 +2069,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
         }
         WM_LBUTTONDOWN => {
             end_edit(h, true);
+            if y < HEADER && state(h, |s| loot_widget::custom_header(s, s.roll.height) && x >= s.p.w - 86) {
+                loot_widget::click(h, x, y);
+                return 0;
+            }
             if y < HEADER && stack::hit(h, x) {
                 return 0;
             }

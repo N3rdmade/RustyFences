@@ -149,7 +149,7 @@ impl Snapshot {
         self.claims.truncate(2000);
     }
 }
-fn title_key(s: &str) -> String {
+pub(crate) fn title_key(s: &str) -> String {
     s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
 }
 pub fn same(a: &Offer, b: &Offer) -> bool {

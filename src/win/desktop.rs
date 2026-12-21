@@ -214,10 +214,8 @@ unsafe fn picker(h: HWND, pt: POINT, bounds: Option<Box2>) {
     } else if choice == 107 {
         p.extra.kind = crate::loot::KIND;
         p.title = "RustyLoot".into();
-        p.w = 450; p.h = 780; p.hover = false; p.rolled = false;
-        p.panel.glass=false; p.extra.acrylic=false; p.black_body=false; p.transparency=0; p.radius=16;
-        p.opt.source=0; p.opt.snapshot=Some(style::Colors{bg:0x10141d,bar:0x10141d,accent:0x77e3ab,fg:0xf4f6fb,..Default::default()});
-        p.body_transparency = Some(0); p.opt.follow_alpha = false;
+        // Preserve the inherited fence style for Match Fence.
+        p.w = 410; p.h = 802; p.hover = false; p.rolled = false; p.radius = 16;
     } else if choice > 100 {
         p.extra.kind = (choice - 100) as u8;
         p.title = "RustyFence · Monitor".into();
