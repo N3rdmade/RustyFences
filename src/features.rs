@@ -17,6 +17,8 @@ pub struct Extras {
     pub loot_daily_minute: u16,
     pub loot_notify: bool,
     pub loot_redeem: bool,
+    pub loot_card_width: u16,
+    pub loot_grid_art: bool,
     pub loot_skip_dlc: bool,
     pub loot_claims: Vec<crate::loot::Claim>,
     pub labels: Vec<(PathBuf, String)>,

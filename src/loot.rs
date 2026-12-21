@@ -29,6 +29,10 @@ impl SteamTraits{
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Offer {
+    #[serde(default)]
+    pub dlc: bool,
+    #[serde(default)]
+    pub description: String,
     pub id: String,
     pub title: String,
     pub platform: String,
@@ -57,6 +61,15 @@ pub struct Claim {
     pub confirmed: bool,
     #[serde(default)]
     pub code_saved: bool,
+    #[serde(default)]
+    pub already_owned: bool,
+}
+impl Offer {
+    pub fn addon(&self)->bool {
+        self.dlc || self.title.starts_with("DLC · ") ||
+            self.title.to_ascii_lowercase().split(|c:char|!c.is_alphanumeric()).any(|s|s=="dlc")
+    }
+    pub fn collectable(&self)->bool { !self.upcoming && !self.review && !self.owned }
 }
 fn field<'a>(v: &'a Value, k: &str) -> &'a str {
     v[k].as_str().unwrap_or("").trim()
@@ -88,10 +101,15 @@ pub fn parse_epic(v: &Value, now: &str) -> Option<Vec<Offer>> {
         let id = field(g, "id");
         if g["countriesBlacklist"].as_array().is_some_and(|a|a.iter().any(|v|v=="US")) {continue}
         if title.is_empty() || id.is_empty() { continue; }
+        let dlc=matches!(field(g,"offerType"),"DLC"|"ADD_ON"|"ADDON") ||
+            g["categories"].as_array().is_some_and(|a|a.iter().any(|v|matches!(field(v,"path"),"addons"|"dlc"|"addons/dlc")));
+        if field(g,"offerType")=="DEMO"{continue}
+        let description=clean(field(g,"description"));
         let price = &g["price"]["totalPrice"];
         let original = price["originalPrice"].as_u64().unwrap_or(0);
 
-        let slug = [g["catalogNs"]["mappings"].as_array(), g["offerMappings"].as_array()]
+        let mappings=if dlc{[g["offerMappings"].as_array(),None]}else{[g["catalogNs"]["mappings"].as_array(),g["offerMappings"].as_array()]};
+        let slug = mappings
             .into_iter().flatten().flatten().map(|m| field(m, "pageSlug"))
             .chain(std::iter::once(field(g,"productSlug")))
             .map(|s| s.trim_matches('/').split('/').next().unwrap_or(""))
@@ -103,13 +121,13 @@ pub fn parse_epic(v: &Value, now: &str) -> Option<Vec<Offer>> {
         } else { "https://store.epicgames.com/en-US/free-games".into() };
         let total_zero=price["discountPrice"].as_u64()==Some(0);
         let normal=original>0;
-        if normal && total_zero && matches!(field(g,"offerType"),"BASE_GAME"|"BUNDLE")
+        if normal && total_zero && (dlc || matches!(field(g,"offerType"),"BASE_GAME"|"BUNDLE"))
             && !slug.is_empty() && !slug.ends_with("-mobile") && !slug.ends_with("-ios") && !slug.ends_with("-android") {
             let end=g["price"]["lineOffers"].as_array().into_iter().flatten()
                 .flat_map(|line|line["appliedRules"].as_array().into_iter().flatten())
                 .map(|rule|field(rule,"endDate")).filter(|end|end.get(..19).is_some_and(|t|t>now)).min();
             if let Some(end)=end {
-                offers.push(Offer{id:format!("epic:{id}"),title:title.clone(),platform:"Epic".into(),url:url.clone(),
+                offers.push(Offer{dlc,description:description.clone(),id:format!("epic:{id}"),title:title.clone(),platform:"Epic".into(),url:url.clone(),
                     worth:epic_value(price),ends:end.into(),image:epic_image(g),..Default::default()});
             }
         }
@@ -125,8 +143,8 @@ pub fn parse_epic(v: &Value, now: &str) -> Option<Vec<Offer>> {
                         b <= now || a >= b {continue}
                     if upcoming {
                         if a <= now {continue}
-                    } else if a > now || (!normal && promo["discountSetting"]["discountPercentage"].as_u64()!=Some(0)) || matches!(field(g,"offerType"),"DLC"|"ADD_ON"|"DEMO") || slug.is_empty() || price["discountPrice"].as_u64() != Some(0) {continue}
-                    let offer = Offer { id: format!("epic:{id}"), title: title.clone(),
+                    } else if a > now || (!normal && promo["discountSetting"]["discountPercentage"].as_u64()!=Some(0)) || slug.is_empty() || price["discountPrice"].as_u64() != Some(0) {continue}
+                    let offer = Offer { dlc, description:description.clone(), id: format!("epic:{id}"), title: title.clone(),
                         platform: "Epic".into(), url: url.clone(),
                         worth: epic_value(price),
                         starts: start.to_owned(), ends: end.to_owned(), upcoming, membership: false, review:false,
@@ -156,7 +174,8 @@ pub fn image_url(s: &str) -> Option<(&str, &str)> {
         "media-amazon.com", "ssl-images-amazon.com", "amazon.com", "amazon-luna.com",
         "cloudfront.net","twitchcdn.net","jtvnw.net","twitch.tv","twitch.com","amazonaws.com","images-amazon.com", "indiegala.com", "www.indiegalacdn.com"]
         .iter().any(|d| host == *d || host.strip_suffix(*d).is_some_and(|p| p.ends_with('.')));
-    if !allowed || host.contains('@') || host.contains(':') || host.contains('%') { return None; }
+    let grid=host!="www.steamgriddb.com" && crate::sgdb::allowed(host,&format!("/{path}"));
+    if (!allowed && !grid) || host.contains('@') || host.contains(':') || host.contains('%') { return None; }
     Some((host, path))
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -195,8 +214,11 @@ pub(crate) fn prime_destination(o:&Offer)->&'static str{
     else if slug.ends_with("-aga") || slug=="home"{"Amazon Games"}else{"Prime Gaming"}
 }
 pub fn same(a: &Offer, b: &Offer) -> bool {
-    if a.id==b.id{return true}
     if a.platform!=b.platform{return false}
+    if a.platform=="Prime Gaming" && prime_destination(a)!=prime_destination(b){return false}
+    if !a.id.is_empty() && a.id==b.id{return true}
+    if a.addon()!=b.addon(){return false}
+    if a.platform=="Steam" && !a.id.is_empty() && !b.id.is_empty(){return false}
     if a.platform=="Prime Gaming"{
         // Direct Amazon claims can appear as both /home and a product page.
         // A matching title alone must never hide another store's entitlement.
@@ -206,7 +228,8 @@ pub fn same(a: &Offer, b: &Offer) -> bool {
         return dest!="Prime Gaming" && dest==prime_destination(b) &&
             !title.is_empty() && title==prime_title(&b.title);
     }
-    title_key(&a.title)==title_key(&b.title)
+    let key=prime_title(&a.title);
+    !key.is_empty() && key==prime_title(&b.title)
 }
 pub fn merge(epic: &[Offer], other: &[Offer]) -> Vec<Offer> {
     let mut out = epic.to_vec();
@@ -341,7 +364,11 @@ fn epic_publisher_and_featured_prices(){
     assert_eq!(count(g.clone()),0);
     g["price"]["totalPrice"]["discountPrice"]=json!(0);
     g["offerType"]=json!("DLC");
+    let dlc=parse_epic(&wrap(g.clone()),"2026-12-20T16:00:00").unwrap();
+    assert_eq!(dlc.len(),1);assert!(dlc[0].addon());
+    g["price"]["totalPrice"]["discountPrice"]=json!(99);
     assert_eq!(count(g.clone()),0);
+    g["price"]["totalPrice"]["discountPrice"]=json!(0);
     g["offerType"]=json!("BASE_GAME");
     g["price"]["totalPrice"]["originalPrice"]=json!(0);
     assert_eq!(count(g.clone()),0);

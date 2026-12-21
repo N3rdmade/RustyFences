@@ -731,7 +731,11 @@ unsafe fn paint(h: HWND) {
             let palette = tools::palette(s, frame);
             let (accent, fg) = (palette.accent, palette.fg);
             if s.edit.is_null() && !loot_widget::custom_header(s, b) {
-                stack::header(dc, p, palette);
+                if b<=HEADER && p.extra.kind==crate::loot::KIND && p.tab_count()==1 && p.panel.side==0{
+                    let mut header=p.clone();
+                    header.title=s.widget.loot.compact_title(p);
+                    stack::header(dc,&header,palette);
+                }else{stack::header(dc, p, palette);}
             }
             if b <= HEADER {
                 return;
@@ -1762,6 +1766,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
     } else {
         (x, y)
     };
+    if matches!(m,WM_MOUSEMOVE|WM_LBUTTONUP|WM_CAPTURECHANGED|WM_CANCELMODE|0x02A3) &&
+        loot_widget::controls::mouse(h,m,x,y){return 0;}
     if matches!(
         m,
         WM_MOUSEMOVE
@@ -1817,6 +1823,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             apply(h);
             save();
         }
+        WM_TIMER if w == 74 => loot_widget::controls::show_preview(h),
         WM_TIMER if w == 73 => loot_widget::animation(h),
         WM_TIMER if w == 9 => {
             if state(h, |s| GetTickCount64().saturating_sub(s.tone_start) >= 300) {
@@ -2129,6 +2136,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
         }
         WM_RBUTTONUP => {
             end_edit(h, true);
+            if loot_widget::controls::context(h,x,y){return 0;}
             let index = state(h, |s| s.hit(x, y));
             menu(h, index, y)
         }

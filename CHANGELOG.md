@@ -1,3 +1,11 @@
+## 0.42.0-testing.18
+
+- RustyLoot now shows a live claim queue with separate results for confirmed, already owned, key issued, manually recorded and skipped offers. Keep the window open for sign-in and manual steps. When a supported store confirms the current offer, the queue moves on.
+- Games and DLC have separate store filters and bulk actions. Identified add-ons stay out of scheduled automatic claims. Drag Size to fit more or fewer cards across the fence.
+- Open Overview to filter collection totals, estimated USD value, this month's claims, pending redemptions and offers ending within a day. Accounts separates the last observed session state from feed availability. Review failed claims, sign-in and manual steps in Attention.
+- Hover for supplied game details. Right-click for the store's preview, artwork diagnostics or one-cover retry. Missing covers retry on a delay and use store colors. SteamGridDB artwork and featured logos are optional and use the icon picker's saved key.
+- Rolled-up single fences show available games and expiring offers.
+
 ## 0.42.0-testing.17
 - Merge duplicate Luna catalog and page entries, including cached offers. Keep available artwork and match claim history across Amazon link variants. Separate redemption stores remain independently claimable.
 

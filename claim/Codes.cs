@@ -82,6 +82,7 @@ namespace RustyLoot {
                 var data=Encoding.UTF8.GetBytes(Program.Json.Serialize(entries));
                 File.WriteAllBytes(tmp,ProtectedData.Protect(data,null,DataProtectionScope.CurrentUser));
                 if(File.Exists(path))File.Replace(tmp,path,null);else File.Move(tmp,path);
+                try{Automation.Write("pending-index.json",entries.Select(x=>new{store=x.Store,title=x.Title}).ToArray());}catch{}
                 return true;
             }catch{return false;}
             finally{try{File.Delete(tmp);}catch{}}

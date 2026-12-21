@@ -3,6 +3,13 @@ use crate::loot::{self, Claim, Offer, Snapshot};
 use serde_json::Value;
 use std::{sync::mpsc::{self, Receiver, TryRecvError}, time::{SystemTime, UNIX_EPOCH}};
 
+#[path="loot_art.rs"]
+mod art_sources;
+use art_sources::*;
+#[path="loot_controls.rs"]
+pub(super) mod controls;
+use controls::{session,dashboard};
+
 const POLL: u64 = 30 * 60 * 1000;
 const RETRY: u64 = 5 * 60 * 1000;
 const ROW: i32 = 96;
@@ -40,7 +47,7 @@ fn epic_source(host:&str,path:&str)->Option<Vec<Offer>>{
     let data=net::get(host,path,8*1024*1024,true).ok()?;
     let v:Value=serde_json::from_slice(&data).ok()?;
     let mut games=loot::parse_epic(&v,&utc_now())?;
-    if host=="store.epicgames.com"{games.retain(|o|v["data"]["Catalog"]["searchStore"]["elements"].as_array().unwrap().iter().any(|g| matches!(g["offerType"].as_str(),Some("BASE_GAME"|"BUNDLE")) && g["price"]["totalPrice"]["originalPrice"].as_u64().unwrap_or(0)>0 && g["id"].as_str().is_some_and(|id|o.id==format!("epic:{id}"))));}
+    if host=="store.epicgames.com"{games.retain(|o|v["data"]["Catalog"]["searchStore"]["elements"].as_array().unwrap().iter().any(|g| matches!(g["offerType"].as_str(),Some("BASE_GAME"|"BUNDLE"|"DLC"|"ADD_ON"|"ADDON")) && g["price"]["totalPrice"]["originalPrice"].as_u64().unwrap_or(0)>0 && g["id"].as_str().is_some_and(|id|o.id==format!("epic:{id}"))));}
     #[cfg(test)]
     eprintln!("Epic source {}: {:?}",host,games.iter().map(|o|(&o.title,o.upcoming)).collect::<Vec<_>>());
     Some(games)
@@ -56,7 +63,7 @@ fn fetch_epic()->Option<Vec<Offer>>{
     games
 }
 fn epic_search()->Option<Vec<Offer>>{
-    epic_source("store.epicgames.com","/graphql?query=query%20%7B%20Catalog%20%7B%20searchStore%28country%3A%22US%22%2ConSale%3Atrue%2CpriceRange%3A%22%5B0%2C%200%5D%22%2Ccount%3A40%2Cstart%3A0%2CsortBy%3A%22currentPrice%22%2CsortDir%3A%22ASC%22%29%7B%20elements%20%7B%20id%20title%20offerType%20productSlug%20countriesBlacklist%20categories%20%7B%20path%20%7D%20catalogNs%20%7B%20mappings%28pageType%3A%22productHome%22%29%7BpageSlug%7D%20%7D%20offerMappings%20%7BpageSlug%7D%20keyImages%20%7Btype%20url%7D%20price%28country%3A%22US%22%29%7BtotalPrice%7BoriginalPrice%20discountPrice%20fmtPrice%7BoriginalPrice%7D%7D%20lineOffers%7BappliedRules%7BendDate%7D%7D%7D%20promotions%7BpromotionalOffers%7BpromotionalOffers%7BstartDate%20endDate%20discountSetting%7BdiscountPercentage%7D%7D%7D%7D%20%7D%20%7D%20%7D%20%7D")
+    epic_source("store.epicgames.com","/graphql?query=query%20%7B%20Catalog%20%7B%20searchStore%28country%3A%22US%22%2ConSale%3Atrue%2CpriceRange%3A%22%5B0%2C%200%5D%22%2Ccount%3A40%2Cstart%3A0%2CsortBy%3A%22currentPrice%22%2CsortDir%3A%22ASC%22%29%7B%20elements%20%7B%20id%20title%20description%20offerType%20productSlug%20countriesBlacklist%20categories%20%7B%20path%20%7D%20catalogNs%20%7B%20mappings%28pageType%3A%22productHome%22%29%7BpageSlug%7D%20%7D%20offerMappings%20%7BpageSlug%7D%20keyImages%20%7Btype%20url%7D%20price%28country%3A%22US%22%29%7BtotalPrice%7BoriginalPrice%20discountPrice%20fmtPrice%7BoriginalPrice%7D%7D%20lineOffers%7BappliedRules%7BendDate%7D%7D%7D%20promotions%7BpromotionalOffers%7BpromotionalOffers%7BstartDate%20endDate%20discountSetting%7BdiscountPercentage%7D%7D%7D%7D%20%7D%20%7D%20%7D%20%7D")
 }
 #[derive(Clone)]
 struct Art { w:u32,h:u32,source:(i32,i32),file:PathBuf,pixels:Vec<u8> }
@@ -72,27 +79,15 @@ fn original_cover(url:&str)->Option<String>{
         !ops.bytes().all(|c|c.is_ascii_alphanumeric() || b"_,.-".contains(&c)){return None}
     Some(format!("{base}.{ext}"))
 }
-fn get_art(url:&str,backup:Option<&str>)->Option<Art>{
-    let mut best:Option<Art>=None;
-    for src in [Some(url),backup].into_iter().flatten(){
-        for candidate in original_cover(src).as_deref().into_iter().chain(std::iter::once(src)){
-            if let Some(a)=load_cover(candidate){
-                if a.source.0>=640{return Some(a)}
-                if best.as_ref().map_or(true,|old|old.source.0<a.source.0){best=Some(a);}
-            }
-        }
-    }
-    best
-}
-fn load_cover(url:&str)->Option<Art>{
+fn load_cover(url:&str)->Result<Art,&'static str>{
     use sha2::{Digest,Sha256};
-    loot::image_url(url)?;
+    loot::image_url(url).ok_or("Missing or untrusted image URL")?;
     let dir=directory().join("covers");
-    fs::create_dir_all(&dir).ok()?;
+    fs::create_dir_all(&dir).map_err(|_|"Cache unavailable")?;
     let name=format!("{:x}",Sha256::digest(url.as_bytes()));
     let file=dir.join(name);
     if file.exists(){
-        if let Some(art)=unsafe{decode_art(&file,384.)}{return Some(art)}
+        if let Some(art)=unsafe{decode_art(&file,384.)}{return Ok(art)}
         // A corrupt or incomplete cached file should not poison future syncs.
         let _=fs::remove_file(&file);
     }
@@ -100,20 +95,24 @@ fn load_cover(url:&str)->Option<Art>{
         let mut location=url.to_string();
         let mut hops=0;
         let data=loop{
-            let (host,path)=loot::image_url(&location)?;
+            let (host,path)=loot::image_url(&location).ok_or("Unsupported redirect")?;
             match net::get_with(host,&format!("/{path}"),3*1024*1024,false,"Accept: image/jpeg, image/png, image/webp\r\n"){
                 Ok(bytes)=>break bytes,
                 Err(net::Failure::Moved(next)) if hops<2=>{
                     location=if next.starts_with('/') && !next.starts_with("//"){format!("https://{host}{next}")}else{next};
                     hops+=1;
                 },
-                _=>return None
+                Err(net::Failure::Missing)=>return Err("Image not found"),
+                Err(net::Failure::Denied)=>return Err("Access denied"),
+                Err(net::Failure::TooLarge)=>return Err("Exceeds 3 MB"),
+                Err(net::Failure::Moved(_))=>return Err("Redirect limit"),
+                _=>return Err("Network or HTTP error")
             }
         };
         // Only recognizable raster formats. Never write or execute a download as a program.
         if !(data.starts_with(b"\x89PNG\r\n\x1a\n")||data.starts_with(&[0xff,0xd8,0xff])||
-            (data.starts_with(b"RIFF")&&data.get(8..12)==Some(b"WEBP"))){return None}
-        fs::write(&file,data).ok()?;
+            (data.starts_with(b"RIFF")&&data.get(8..12)==Some(b"WEBP"))){return Err("Unsupported image format")}
+        fs::write(&file,data).map_err(|_|"Could not cache image")?;
         // Bound the disk cache. Do not remove the file we are decoding.
         if let Ok(entries)=fs::read_dir(&dir){
             let mut files:Vec<_>=entries.flatten().filter(|e| e.file_type().is_ok_and(|t|t.is_file())).collect();
@@ -124,7 +123,7 @@ fn load_cover(url:&str)->Option<Art>{
     }
     let art=unsafe { decode_art(&file,384.) };
     if art.is_none(){let _=fs::remove_file(&file);}
-    art
+    art.ok_or("Image decoding or dimensions failed")
 }
 unsafe fn decode_art(file:&std::path::Path,limit:f64)->Option<Art>{
     use windows::{core::PCWSTR,Win32::{Graphics::Imaging::*,System::Com as com,Foundation::GENERIC_READ}};
@@ -227,7 +226,7 @@ fn fetch_store(i:usize)->Option<Vec<Offer>>{
             loot::parse_indiegala(&String::from_utf8_lossy(&data))
         },
         1=>{
-            let mut result=Vec::new();
+            let mut result:Vec<Offer>=Vec::new();
             let mut ok=false;
             for category in [998,21] {
                 let query=format!("/search/?sort_by=Price_ASC&maxprice=free&category1={category}&specials=1&ndl=1&cc=us&l=english");
@@ -241,7 +240,11 @@ fn fetch_store(i:usize)->Option<Vec<Offer>>{
                     let html=String::from_utf8_lossy(&raw);
                     if !loot::steam_permanent(&html){continue}
                     if let Some(t)=offer.steam.as_mut(){t.product(&html);}
-                    if category==21 {offer.title=format!("DLC · {}",offer.title);}
+                    offer.dlc=category==21 || html.contains("game_area_dlc_bubble") || html.contains("This content requires the base game");
+                    if let Some((_,part))=html.split_once("game_description_snippet") {
+                        offer.description=part.split_once('>').and_then(|(_,s)|s.split('<').next()).unwrap_or("").trim().chars().take(230).collect();
+                    }
+                    if let Some(old)=result.iter_mut().find(|o:&&mut Offer|o.id==offer.id){old.dlc|=offer.dlc;continue;}
                     if !result.iter().any(|o:&Offer|o.id==offer.id){result.push(offer)}
                 }
             }
@@ -257,6 +260,7 @@ fn fetch_store(i:usize)->Option<Vec<Offer>>{
                     if let Ok(raw)=net::get("catalog.gog.com",&format!("/v1/catalog?countryCode=US&currencyCode=USD&locale=en-US&query={}",slug.replace('_',"%20")),3*1024*1024,true){
                         if let Ok(v)=serde_json::from_slice::<Value>(&raw){
                             if let Some(product)=v["products"].as_array().and_then(|items|items.iter().find(|x|x["slug"]==slug)){
+                                game.dlc=matches!(product["productType"].as_str(),Some("dlc"|"DLC"|"addon"));
                                 if let Some(n)=product["price"]["base"].as_str().and_then(loot::cents){game.worth=loot::dollars(n);}
                             }
                         }
@@ -284,7 +288,10 @@ struct Covers{
     enlarging:Option<Receiver<(String,Option<Art>)>>,
     skipped:Vec<String>,
     failed:Vec<String>,
-    rx:Option<Receiver<(String,Option<Art>)>>,
+    rx:Option<Receiver<(String,Option<Art>,String)>>,
+    errors:HashMap<String,String>,
+    retry:HashMap<String,(u8,u64)>,
+    grid:bool,
     pending:bool,
 }
 impl Drop for Covers{
@@ -336,12 +343,20 @@ impl Covers{
         if let Some(rx)=&self.rx{
             loop{
                 match rx.try_recv(){
-                    Ok((url,Some(art)))=>{
+                    Ok((url,Some(art),note))=>{
+                        self.retry.remove(&url);
+                        self.errors.insert(url.clone(),note);
                         self.ready.push_front((url,art));
                         self.ready.truncate(MAX_COVERS);
                         changed=true;
                     }
-                    Ok((url,None))=>self.failed.push(url),
+                    Ok((url,None,note))=>{
+                        self.errors.insert(url.clone(),note);
+                        let retry=self.retry.entry(url.clone()).or_default();
+                        retry.0=retry.0.saturating_add(1);
+                        retry.1=unix_now()+match retry.0{1=>20,2=>90,3=>600,_=>3600};
+                        self.failed.push(url);changed=true;
+                    },
                     Err(TryRecvError::Empty)=>break,
                     Err(TryRecvError::Disconnected)=>{self.rx=None;break}
                 }
@@ -349,7 +364,13 @@ impl Covers{
         }
         self.poll_large() || changed
     }
-    fn request(&mut self,urls:Vec<String>,list:&[Offer],focus:Vec<String>){
+    fn request(&mut self,mut urls:Vec<String>,list:&[Offer],focus:Vec<String>){
+        let grid=self.grid;
+        if grid{
+            for key in &focus{
+                if let Some(o)=list.iter().find(|o|cover_key(o)==*key){urls.push(logo_key(o));}
+            }
+        }
         self.focus=focus;
         self.large.retain(|(k,_)|self.focus.contains(k));
         self.skipped.retain(|k|self.focus.contains(k));
@@ -364,11 +385,12 @@ impl Covers{
         self.pending=true;
         if self.rx.is_some(){return}
         self.pending=false;
-        self.failed.retain(|url|urls.contains(url));
-        let mut jobs:Vec<_>=urls.into_iter().filter(|url|self.find(url).is_none() && !self.failed.contains(url)).map(|url|{
-            let backup=list.iter().find(|o|o.image==url).and_then(|o|o.image_fallback.clone())
-                .filter(|s|*s!=url && loot::image_url(s).is_some());
-            (url,backup)
+        self.failed.retain(|url|self.retry.get(url).is_some_and(|(_,when)|*when>unix_now()));
+        if self.errors.len()>600{self.errors.retain(|k,_|urls.contains(k));self.retry.retain(|k,_|urls.contains(k));}
+        let mut jobs:Vec<_>=urls.into_iter().filter(|url|self.find(url).is_none() && !self.failed.contains(url)).filter_map(|url|{
+            let logo=url.starts_with("logo:");
+            let offer=list.iter().find(|o|if logo{logo_key(o)==url}else{cover_key(o)==url})?.clone();
+            Some((url,offer,logo))
         }).collect();
         if jobs.is_empty(){return}
         // Drain a short batch continuously, independent of the UI timer.
@@ -379,9 +401,9 @@ impl Covers{
         for _ in 0..count{
             let tx=tx.clone();let work=work.clone();
             let _=std::thread::Builder::new().name("rustyloot-cover".into()).spawn(move||loop{
-                let Some((url,backup))=work.lock().unwrap().pop() else{break};
-                let art=get_art(&url,backup.as_deref());
-                if tx.send((url,art)).is_err(){break}
+                let Some((url,offer,logo))=work.lock().unwrap().pop() else{break};
+                let (art,note)=fetch_art(&offer,logo,grid);
+                if tx.send((url,art,note)).is_err(){break}
             });
         }
         self.rx=Some(rx);
@@ -403,7 +425,12 @@ pub struct Loot{
     failures:[bool;5],
     art:Covers,
     view:Option<(usize,usize,usize,i32,i32)>,
-    stamps:Option<[Option<SystemTime>;4]>,
+    stamps:Option<[Option<SystemTime>;9]>,
+    pending_keys:Option<Vec<Value>>,
+    signed_out:Vec<String>,
+    slider:bool,
+    hover_at:Option<(i32,i32)>,
+    preview:bool,
     minute:u64,
     next:u64,
     next_history:u64,
@@ -444,6 +471,14 @@ fn read_history()->Vec<Claim>{
     s.claims.sort_by(|a,b|b.recorded_at.cmp(&a.recorded_at));s.claims
 }
 impl Loot {
+    pub(super) fn compact_title(&self,p:&Panel)->String{
+        let h=self.history(p);
+        let games=self.offers(p,false);
+        let active:Vec<_>=games.iter().filter(|o|!o.addon() && !h.iter().any(|c|loot::same(o,&c.offer))).collect();
+        let soon=active.iter().filter(|o|timestamp(&o.ends).is_some_and(|t|t<=unix_now()+86400)).count();
+        if soon>0{format!("{}  ·  {} free  ·  {} ending",p.title,active.len(),soon)}
+        else{format!("{}  ·  {} free",p.title,active.len())}
+    }
     pub fn refresh(&mut self){self.next=0;self.art.failed.clear();self.next_history=0;self.stamps=None;self.view=None;}
     pub fn tick(&mut self,p:&Panel)->bool{
         let now=unsafe{GetTickCount64()};
@@ -485,13 +520,15 @@ impl Loot {
             }
             // The claim helper renames completed receipts into history atomically.
             let dir=directory();
-            let stamps=["history","browser.json","cleared.json","failed.json"]
+            let stamps=["history","browser.json","cleared.json","failed.json","pending-index.json","session-Epic.json","session-Steam.json","session-GOG.json","session-IndieGala.json"]
                 .map(|name|fs::metadata(dir.join(name)).and_then(|m|m.modified()).ok());
             if self.stamps!=Some(stamps){
                 self.stamps=Some(stamps);
                 self.cleared=cleared_entries();
                 self.failed=fs::read(dir.join("failed.json")).ok().and_then(|v|serde_json::from_slice(&v).ok()).unwrap_or_default();
                 self.history=read_history();
+                self.pending_keys=fs::read(dir.join("pending-index.json")).ok().and_then(|v|serde_json::from_slice(&v).ok());
+                self.signed_out=STORES[1..5].iter().filter(|name|session(name)["state"]=="Sign in").map(|n|n.to_string()).collect();
                 changed=true;
             }
         }
@@ -546,6 +583,8 @@ impl Loot {
             self.pending_schedule=false;
             self.schedule(p);
         }
+        self.art.grid=p.extra.loot_grid_art;
+        if self.art.failed.iter().any(|k|self.art.retry.get(k).is_some_and(|(_,t)|*t<=unix_now())){changed=true;}
         let painted=self.art.poll();
         let view=(self.tab,self.store,self.offset,p.w,p.h);
         if changed || self.view!=Some(view) || (self.art.pending && self.art.rx.is_none()){
@@ -584,7 +623,7 @@ impl Loot {
         candidates.retain(|o|{
             let fresh=if o.platform==PRIME{self.prime_ok() && unix_now().saturating_sub(self.prime.checked)<120}
                 else{self.feeds.iter().any(|f|unix_now().saturating_sub(f.checked)<120 && f.games.iter().any(|g|g.id==o.id))};
-            fresh && !history.iter().any(|c|loot::same(&c.offer,o)) && !self.failed.contains(&o.id)
+            fresh && !o.addon() && !history.iter().any(|c|loot::same(&c.offer,o)) && !self.failed.contains(&o.id)
         });
         if let Some(seen)=fs::read(directory().join("automation.json")).ok()
             .and_then(|v|serde_json::from_slice::<std::collections::HashSet<String>>(&v).ok()){
@@ -603,12 +642,10 @@ impl Loot {
     fn visible_art(&self,p:&Panel,list:&[Offer])->Vec<(String,bool)>{
         let cells=card_positions(self,p,p.h,list);
         let mut wanted:Vec<_>=cells.iter().filter_map(|&(i,_,hero)|{
-            let url=&list[i].image;
-            loot::image_url(url).map(|_|(url.clone(),hero))
+            Some((cover_key(&list[i]),hero))
         }).collect();
         if cells.first().is_some_and(|x|x.2) && list.len()>1{
-            let next=&list[featured(list,self.turn+1)].image;
-            if loot::image_url(next).is_some(){wanted.push((next.clone(),true));}
+            wanted.push((cover_key(&list[featured(list,self.turn+1)]),true));
         }
         wanted
     }
@@ -618,11 +655,11 @@ impl Loot {
             if !urls.contains(&url){urls.push(url);}
         }
         if urls.is_empty() && card_positions(self,p,p.h,list).is_empty(){return urls}
-        let start=self.offset.saturating_mul(if self.tab==0{2}else{1}).min(list.len());
-        let limit=if self.tab==0{WARM}else{(urls.len()+4).min(WARM)};
+        let start=self.offset.saturating_mul(if self.gallery(){columns(p)}else{1}).min(list.len());
+        let limit=if self.gallery(){WARM}else{(urls.len()+4).min(WARM)};
         for o in list[start..].iter().chain(list[..start].iter().rev()){
             if urls.len()>=limit{break}
-            if loot::image_url(&o.image).is_some() && !urls.contains(&o.image){urls.push(o.image.clone());}
+            let key=cover_key(o);if !urls.contains(&key){urls.push(key);}
         }
         urls.truncate(MAX_COVERS);
         urls
@@ -636,16 +673,18 @@ impl Loot {
         }
         out.retain(|c|!cleared.get(c.offer.id.as_str()).is_some_and(|at|c.recorded_at.as_str()<=*at));
         out.sort_by(|a,b|b.recorded_at.cmp(&a.recorded_at));
-        let mut ids=HashMap::<&str,usize>::new();
-        let mut titles=HashMap::<(&str,String),usize>::new();
+        let mut keys=HashMap::<_,usize>::new();
         let mut dedup:Vec<Claim>=Vec::new();
         for c in out {
-            let key=(c.offer.platform.as_str(),if c.offer.platform==PRIME && !c.offer.url.ends_with("/claims/home"){c.offer.url.clone()}else{loot::title_key(&c.offer.title)});
-            if let Some(&i)=ids.get(c.offer.id.as_str()).or_else(||titles.get(&key)){
-                if c.confirmed && !dedup[i].confirmed{dedup[i]=c.clone();}
+            let o=&c.offer;
+            let title=loot::prime_title(&o.title);
+            let product=if o.platform=="Steam" || (o.platform==PRIME && destination(o)==PRIME) || title.is_empty(){o.id.clone()}else{title};
+            let key=(&o.platform,destination(o),o.addon(),product);
+            if let Some(&i)=keys.get(&key){
+                let prior:&Claim=&dedup[i];
+                if c.confirmed && !prior.confirmed{dedup[i]=c.clone();}
             }else{
-                ids.insert(&c.offer.id,dedup.len());
-                titles.insert(key,dedup.len());
+                keys.insert(key,dedup.len());
                 dedup.push(c.clone());
             }
         }
@@ -664,13 +703,17 @@ impl Loot {
             // Never offer an indefinite Steam listing after its cache is stale.
             if f.checked==0||unix_now().saturating_sub(f.checked)>(interval(p)/1000+1800){continue}
             for o in &f.games{
-                if !enabled(p,&o.platform) || (p.extra.loot_skip_dlc && o.platform=="Steam" && o.title.starts_with("DLC · ")){continue}
+                if !enabled(p,&o.platform) || (p.extra.loot_skip_dlc && o.platform=="Steam" && o.addon()){continue}
                 if o.steam.as_ref().is_some_and(|t|t.skip(p.extra.loot_skip_ai,p.extra.loot_skip_mature,p.extra.loot_minimum,&p.extra.loot_tags)){continue}
                 let active=timestamp(&o.starts).map_or(true,|t|t<=unix_now());
                 if timestamp(&o.ends).is_some_and(|t|t<=unix_now()){continue}
                 if o.upcoming && active {continue} // refresh before presenting as available
                 if o.upcoming!=upcoming||(!upcoming&&!active){continue}
                 if let Some(existing)=out.iter_mut().find(|v|loot::same(*v,o)){
+                    existing.dlc|=o.dlc;
+                    if existing.image.is_empty(){existing.image=o.image.clone();}
+                    else if existing.image!=o.image && !o.image.is_empty(){existing.image_fallback=Some(o.image.clone());}
+                    if existing.description.is_empty(){existing.description=o.description.clone();}
                     if loot::cents(&existing.worth).is_none() && loot::cents(&o.worth).is_some(){existing.worth=o.worth.clone();}
                 }else{out.push(o.clone());}
             }
@@ -683,13 +726,26 @@ impl Loot {
         }
         out.sort_by_key(|o|(o.platform!="Epic",if upcoming{o.starts.clone()}else if o.ends.is_empty(){"9999".into()}else{o.ends.clone()},o.title.clone()));out
     }
+    fn pending_key(&self,c:&Claim)->bool{
+        c.code_saved && self.pending_keys.as_ref().map_or(true,|v|v.iter().any(|k|k["title"]==c.offer.title && k["store"]==destination(&c.offer)))
+    }
+    fn gallery(&self)->bool{matches!(self.tab,0|3)}
     fn list(&self,p:&Panel)->Vec<Offer>{
         self.filtered(p,&self.history(p))
     }
     fn filtered(&self,p:&Panel,history:&[Claim])->Vec<Offer>{
         let mut items=if self.tab==2{history.iter().map(|c|c.offer.clone()).collect::<Vec<_>>()}else{
             let mut list=self.offers(p,self.tab==1);
-            if self.tab==0{list.retain(|o|!history.iter().any(|c|loot::same(o,&c.offer)));}
+            if self.tab!=1{
+                list.retain(|o|!history.iter().any(|c|loot::same(o,&c.offer)) && match self.tab{
+                    3=>o.addon(),
+                    4=>o.review || self.failed.contains(&o.id) || self.signed_out.contains(&o.platform),
+                    _=>!o.addon()
+                });
+                if self.tab==4{
+                    list.extend(history.iter().filter(|c|self.pending_key(c)).map(|c|c.offer.clone()));
+                }
+            }
             list
         };
         if self.store!=0{items.retain(|o|o.platform==STORES[self.store]);}items
@@ -827,11 +883,18 @@ unsafe fn artwork(dc:HDC,a:&Loot,o:&Offer,r:RECT,bg:u32,full:bool){
     let saved=SaveDC(dc);
     let region=CreateRoundRectRgn(r.left,r.top,r.right+1,r.bottom+1,17,17);
     ExtSelectClipRgn(dc,region,RGN_AND);DeleteObject(region);
-    let large=if full{a.art.featured_art(&o.image)}else{None};
-    if let Some(art)=large.or_else(||a.art.find(&o.image)){
+    let key=cover_key(o);
+    let large=if full{a.art.featured_art(&key)}else{None};
+    if let Some(art)=large.or_else(||a.art.find(&key)){
         SetStretchBltMode(dc,HALFTONE as _);SetBrushOrgEx(dc,0,0,nil());
         draw_art(dc,art,r.left,r.top,r.right-r.left,r.bottom-r.top);
-    }else{fill(dc,r,bg);text_px(dc,store(o),r,0xf7faff,14,true,true,false);}
+    }else{
+        let base=match o.platform.as_str(){"Steam"=>0x154f79,"GOG"=>0x60328a,PRIME=>0x2358a6,"IndieGala"=>0x922e41,"Epic"=>0x384359,_=>bg};
+        fill(dc,r,base);
+        let mid=(r.top+r.bottom)/2;
+        let y=if r.bottom-r.top>90{r.top+5}else{mid-13};
+        text_px(dc,store(o),rect(r.left,y,r.right,y+26),0xe2efff,13,true,true,false);
+    }
     RestoreDC(dc,saved);
 }
 const STRIP:[&str;5]=["Epic","Steam","GOG",PRIME,"IndieGala"];
@@ -876,19 +939,26 @@ fn featured(list:&[Offer],turn:usize)->usize{
     let group=&groups[turn%groups.len()];
     group[(turn/groups.len())%group.len()]
 }
-fn grid(w:i32,b:i32)->(i32,i32,usize){
+fn columns(p:&Panel)->usize{
+    let target=p.extra.loot_card_width;
+    if target==0{return 2}
+    ((p.w-16)/(i32::from(target.clamp(112,360))+10)).clamp(1,6) as usize
+}
+fn grid(p:&Panel,b:i32)->(i32,i32,usize){
+    let w=p.w;
     let space=b-GRID_TOP-FOOT;
     let hero=if space>=266{((w-26)*9/16+16).min(space-120).clamp(142,330)}else{0};
     let free=space-hero-if hero>0{10}else{0};
-    let rows=if free<90{0}else if free<210{1}else{((free+10)/((w/3).clamp(120,208)+10)).max(2)};
+    let ideal=if p.extra.loot_card_width==0{(w/3).clamp(120,208)}else{(i32::from(p.extra.loot_card_width)*2/3).clamp(92,225)};
+    let rows=if free<90{0}else if free<210{1}else{((free+10)/(ideal+10)).max(if p.extra.loot_card_width==0{2}else{1})};
     let height=if rows==0{0}else{((free+10)/rows-10).min(225)};
     (hero,height,rows as usize)
 }
 impl Loot {
     fn max_offset(&self,p:&Panel,len:usize)->usize{
-        if self.tab!=0{return len.saturating_sub(1)}
-        let (_,_,rows)=grid(p.w,p.h);
-        len.div_ceil(2).saturating_sub(rows)
+        if !self.gallery(){return len.saturating_sub(1)}
+        let (_,_,rows)=grid(p,p.h);
+        len.div_ceil(columns(p)).saturating_sub(rows)
     }
     fn reset_grid(&mut self){
         self.turn=0;self.offset=0;self.view=None;self.last_turn=0;self.slide=None;
@@ -901,7 +971,7 @@ impl Loot {
         self.slide=Some((now,old,dir));true
     }
     fn rotate(&mut self,p:&Panel,paused:bool,now:u64)->bool{
-        if paused || self.tab!=0 || self.last_turn==0 || grid(p.w,p.h).0==0{self.last_turn=now;return false}
+        if paused || !self.gallery() || self.last_turn==0 || grid(p,p.h).0==0{self.last_turn=now;return false}
         if now.saturating_sub(self.last_turn)<8000{return false}
         self.last_turn=now;
         let list=self.list(p);
@@ -933,16 +1003,16 @@ pub(super) unsafe fn animation(h:HWND){
 fn card_positions(a:&Loot,p:&Panel,b:i32,list:&[Offer])->Vec<(usize,RECT,bool)>{
     let w=p.w;let mut out=Vec::new();
     if list.is_empty(){return out}
-    if a.tab!=0{
+    if !a.gallery(){
         let row=if w<365{82}else{ROW};
-        let mut y=if a.tab==2{TOP+34}else{TOP};
+        let mut y=if matches!(a.tab,2|4){TOP+34}else{TOP};
         for i in a.offset.min(list.len()-1)..list.len(){
             if y+row>b-38{break}
             out.push((i,rect(12,y,w-12,y+row),false));y+=row;
         }
         return out
     }
-    let (height,cell,rows)=grid(w,b);
+    let (height,cell,rows)=grid(p,b);
     let mut top=GRID_TOP;
     if height>0{
         let i=featured(list,a.turn);
@@ -951,9 +1021,11 @@ fn card_positions(a:&Loot,p:&Panel,b:i32,list:&[Offer])->Vec<(usize,RECT,bool)>{
         top+=height+10;
     }
     let offset=a.offset.min(a.max_offset(p,list.len()));
-    for (n,i) in (0..list.len()).skip(offset*2).take(rows*2).enumerate(){
-        let y=top+n as i32/2*(cell+10);
-        let (x,right)=if n%2==0{(13,w/2-5)}else{(w/2+5,w-13)};
+    let cols=columns(p);
+    for (n,i) in (0..list.len()).skip(offset*cols).take(rows*cols).enumerate(){
+        let y=top+(n/cols) as i32*(cell+10);
+        let edge=|k:usize|13+(w-16)*k as i32/cols as i32;
+        let (x,right)=(edge(n%cols),edge(n%cols+1)-10);
         out.push((i,rect(x,y,right,y+cell),false));
     }
     out
@@ -1009,7 +1081,11 @@ unsafe fn gallery_card(dc:HDC,c:&Canvas,a:&Loot,p:&Panel,list:&[Offer],i:usize,r
     if full{
         let left=r.left+14;
         let btn=gallery_button(r,true);
-        text_px(dc,&o.title,rect(left,r.bottom-81,r.right-12,r.bottom-55),white,if w<350{19}else{22},true,false,false);
+        if let Some(logo)=a.art.find(&logo_key(o)).filter(|_|p.extra.loot_grid_art && h>=164 && a.slide.is_none()){
+            draw_logo(c,logo,rect(left,r.bottom-119,r.right-43,r.bottom-57));
+        }else{
+            text_px(dc,&o.title,rect(left,r.bottom-81,r.right-12,r.bottom-55),white,if w<350{19}else{22},true,false,false);
+        }
         let label=if o.membership && destination(o)==PRIME{"Prime Gaming".to_string()}else if o.membership{format!("Prime · {}",destination(o))}else{store(o).into()};
         let key=match o.platform.as_str(){PRIME=>"Prime","Steam"=>"Steam","Epic"=>"Epic","GOG"=>"GOG",_=>"IndieGala"};
         c.icon(key,left,r.bottom-53,17,white);
@@ -1081,44 +1157,45 @@ pub unsafe fn draw(dc:HDC,s:&State,w:i32,b:i32,fg:u32,bits:*mut u32){
     let narrow=w<365;
     let history=a.history(p);
     let list=a.filtered(p,&history);
-    let available=a.offers(p,false).iter().filter(|o|!history.iter().any(|c|loot::same(o,&c.offer))).count();
-    let labels=[format!("Available  {available}"),"Upcoming".into(),"History".into()];
+    let labels=if w>=440{["Games","Upcoming","History","DLC","Attention"]}else if w>=310{["Games","Soon","History","DLC","Review"]}else{["Games","Soon","Past","DLC","Fix"]};
     let custom=custom_header(s,b);
     if custom{
         c.icon("gift",18,18,33,accent);
         text_px(dc,&p.title,rect(61,8,w-86,42),fg,23,true,false,false);
-        text_px(dc,"Your free game collection",rect(61,38,w-12,60),muted,14,false,false,false);
-    }else{
-        text_px(dc,"Your free game collection",rect(15,HEADER,w-86,HEADER+28),muted,13,false,false,false);
     }
+    controls::toolbar(dc,&c,p,a,custom,accent,muted);
     let iy=if custom{19}else{HEADER+3};
     c.icon("refresh",w-78,iy,22,fg);c.icon("gear",w-39,iy,22,fg);
     let tabs=rect(14,74,w-14,111);
     c.pane(tabs,11,ink(fg,12),edge);
-    let step=(w-28)/3;
+    let step=(w-28)/5;
     for(i,t)in labels.iter().enumerate(){
         let l=14+i as i32*step;
-        let r=rect(l,74,if i==2{w-14}else{l+step},111);
+        let r=rect(l,74,if i==4{w-14}else{l+step},111);
         if i==a.tab{c.pane(r,11,ink(accent,56),ink(accent,100));}
         else if i>0 && i-1!=a.tab {c.pane(rect(l,83,l+1,102),0,0,rule);}
-        text_px(dc,t,r,fg,if w<320{12}else if narrow{14}else{16},i==a.tab,true,false);
+        text_px(dc,t,r,fg,if w<310{10}else if w<440{12}else{14},i==a.tab,true,false);
     }
     store_bar(&c,dc,a,fg,accent);
     if a.tab==2{
         text_px(dc,"Clear history",rect(w-121,TOP,w-12,TOP+32),if dark{0xffbaba}else{fg},14,true,true,false);
     }
+    if a.tab==4{
+        text_px(dc,"Accounts",rect(12,TOP,w/2,TOP+32),accent,14,true,true,false);
+        text_px(dc,"Manual codes",rect(w/2,TOP,w-12,TOP+32),accent,14,true,true,false);
+    }
     let positions=card_positions(a,p,b,&list);
     if positions.is_empty(){
         let msg=if !list.is_empty(){"Resize to show games"}else if a.tab==2{"No claims recorded yet"}else if a.rx.is_some(){"Checking the stores…"}
-            else if a.store==5 && !p.extra.loot_prime{"Enable Prime Gaming in settings"}else if p.extra.loot_prime && a.store==5 && a.tab==0{"No Prime offers to show"}else if !p.extra.loot_prime && SOURCES.iter().all(|name|!enabled(p,name)){"Enable a store in settings"}else if !p.extra.loot_prime && SOURCES.iter().enumerate().all(|(i,name)|!enabled(p,name)||a.failures[i]){"Stores unavailable — use refresh"}
-            else if a.tab==1{"No announced giveaways"}else{"No verified free games found"};
-        let bottom=b-if a.tab==0{FOOT}else{38};
-        let start=if a.tab==2{TOP+34}else{TOP};
+            else if a.store==5 && !p.extra.loot_prime{"Enable Prime Gaming in settings"}else if p.extra.loot_prime && a.store==5 && a.gallery(){"No Prime offers to show"}else if !p.extra.loot_prime && SOURCES.iter().all(|name|!enabled(p,name)){"Enable a store in settings"}else if !p.extra.loot_prime && SOURCES.iter().enumerate().all(|(i,name)|!enabled(p,name)||a.failures[i]){"Stores unavailable — use refresh"}
+            else if a.tab==4{"Nothing needs review"}else if a.tab==3{"No free DLC found"}else if a.tab==1{"No announced giveaways"}else{"No verified free games found"};
+        let bottom=b-if a.gallery(){FOOT}else{38};
+        let start=if matches!(a.tab,2|4){TOP+34}else{TOP};
         if bottom>start+20{text_px(dc,msg,rect(12,start,w-12,(start+45).min(bottom)),fg,15,true,true,false);}
     }
     for(i,r,full)in positions{
         let o=&list[i];
-        if a.tab==0{gallery_card(dc,&c,a,p,&list,i,r,full);continue}
+        if a.gallery(){gallery_card(dc,&c,a,p,&list,i,r,full);continue}
         let (button,label)={
             let y=r.top;
             let height=r.bottom-r.top;
@@ -1136,31 +1213,38 @@ pub unsafe fn draw(dc:HDC,s:&State,w:i32,b:i32,fg:u32,bits:*mut u32){
                 let date=claim.and_then(|c|c.recorded_at.get(..10)).unwrap_or("");
                 let value=loot::cents(&o.worth).map(loot::dollars).unwrap_or_else(||"Unpriced".into());
                 text_px(dc,&format!("{date} · {value}"),rect(x,r.bottom-30,r.right,r.bottom-6),muted,13,false,false,false);
-                if claim.is_some_and(|c|c.code_saved){"Key issued"}else if claim.is_some_and(|c|c.confirmed){"Claimed"}else{"Recorded"}
+                if claim.is_some_and(|c|c.already_owned){"Owned"}else if claim.is_some_and(|c|c.code_saved){"Key issued"}else if claim.is_some_and(|c|c.confirmed){"Claimed"}else{"Recorded"}
             }else{
+                if a.tab==4{
+                    let key=history.iter().any(|c|a.pending_key(c) && loot::same(o,&c.offer));
+                    let retry=a.failed.contains(&o.id);
+                    let text=if key{"Key awaiting redemption"}else if o.review{"Check eligibility or link account"}else if retry{"Claim not confirmed"}else{"Sign in to continue"};
+                    text_px(dc,text,rect(x,r.bottom-30,r.right,r.bottom-6),muted,12,false,false,false);
+                    if key{"Codes"}else if retry{"Retry"}else{"Review"}
+                }else{
                 c.icon("clock",x,r.bottom-26,15,fg);
                 text_px(dc,&countdown(&o.starts,true),rect(x+19,r.bottom-31,r.right,r.bottom-6),muted,13,false,false,false);
-                "Details"
+                "Details"}
             };
             (rect(r.right-bw,by,r.right,by+32),label)
         };
         c.pane(button,10,ink(accent,31),ink(accent,130));
         text_px(dc,label,button,accent,if narrow{13}else{15},true,true,false);
     }
-    if a.tab==0 && b>=TOP+FOOT{
+    if a.gallery() && b>=TOP+FOOT{
         let r=rect(13,b-FOOT+4,w-13,b-42);
         let color=if !p.extra.loot_list_only && list.iter().all(|o|o.review){muted}else{accent};
         c.pane(r,11,ink(color,if list.is_empty(){8}else{30}),ink(color,if list.is_empty(){60}else{242}));
         let n=if w<320{13}else if narrow{15}else{17};
         c.icon("gift",w/2-(n*6+20),r.top+11,23,fg);
-        text_px(dc,if p.extra.loot_list_only{"Refresh available games"}else{"Claim all available games"},rect(r.left+29,r.top,r.right,r.bottom),fg,n,true,true,false);
+        text_px(dc,if p.extra.loot_list_only{"Refresh available games"}else if a.tab==3{"Claim all available DLC"}else{"Claim all available games"},rect(r.left+29,r.top,r.right,r.bottom),fg,n,true,true,false);
     }
     if b>TOP+34{
         let mut checked=false;
         let msg=if a.tab==2{
-            let prices:Vec<_>=list.iter().filter_map(|o|loot::cents(&o.worth)).collect();
+            let prices:Vec<_>=history.iter().filter(|c|!c.code_saved && !c.already_owned && (a.store==0 || c.offer.platform==STORES[a.store])).filter_map(|c|loot::cents(&c.offer.worth)).collect();
             let total=loot::dollars(prices.iter().sum());
-            if prices.len()==list.len(){format!("{} claims · Value {total}",list.len())}else{format!("{} claims · {total} known · {} unpriced",list.len(),list.len()-prices.len())}
+            if prices.len()==list.len(){format!("{} claims · Value {total}",list.len())}else{format!("{} claims · {total} known · {} excluded",list.len(),list.len()-prices.len())}
         }else if a.rx.is_some(){format!("Checking stores…  {}",a.remaining)}
             else if a.failures.iter().any(|x|*x){let names=(0..SOURCES.len()).filter(|i|a.failures[*i] && enabled(p,SOURCES[*i])).map(|i|["Epic","Steam","GOG","Epic search","IndieGala"][i]).collect::<Vec<_>>().join(", ");format!("Unavailable: {names} · Refresh to retry")}
             else if p.extra.loot_prime && !a.prime_ok(){a.prime_message()}
@@ -1174,7 +1258,7 @@ pub unsafe fn draw(dc:HDC,s:&State,w:i32,b:i32,fg:u32,bits:*mut u32){
         if checked{c.icon("checked",w/2-74,b-29,17,fg);}
         text_px(dc,&msg,rect(if checked{34}else{12},b-39,w-12,b-3),muted,13,false,true,false);
     }
-    
+    controls::preview(dc,&c,a,p,&list);
 }
 
 fn start_helper(payload:Value)->bool {
@@ -1267,6 +1351,11 @@ unsafe fn skip_menu(h:HWND){
 unsafe fn settings(h:HWND){
     let mut menu=flyout::Menu::default();
     let only=state(h,|s|s.p.extra.loot_list_only);
+    menu.add(114,"Savings and claims…",false);
+    menu.add(115,"Account status…",false);
+    menu.add(116,"SteamGridDB covers and logos",state(h,|s|s.p.extra.loot_grid_art));
+    menu.add(117,"Reset card size",false);
+    menu.divider();
     menu.add(113,"Automation and Prime…",false);
     menu.add(106,"List only, don’t claim",only);
     menu.add(107,"Stores to check…",false);
@@ -1284,6 +1373,21 @@ unsafe fn settings(h:HWND){
     menu.add(105,"About claim history",false);
     match tools::popup(h,menu){
         109=>skip_menu(h),
+        114=>dashboard(h,false),
+        115=>dashboard(h,true),
+        116=>{
+            if !state(h,|s|s.p.extra.loot_grid_art){
+                if grid_key().is_none(){alert(h,"Save a SteamGridDB API key in the RustyFences icon picker first.");return}
+                if !tools::confirm(h,"Look up missing or small covers and featured logos using your saved SteamGridDB key? This sends game names or Steam app IDs to SteamGridDB."){return}
+            }
+            state(h,|s|{
+                s.p.extra.loot_grid_art=!s.p.extra.loot_grid_art;
+                let a=&mut s.widget.loot;a.art=Covers::default();
+                CLOSED_COVERS.with(|cache|cache.borrow_mut().clear());a.view=None;
+            });save();
+        }
+        117=>{state(h,|s|{s.p.extra.loot_card_width=0;s.widget.loot.reset_grid();});save();}
+
         choice @ 106..=108=>{
             let mut sub=flyout::Menu::default();
             if choice==107{
@@ -1341,9 +1445,12 @@ unsafe fn settings(h:HWND){
     }
 }
 pub unsafe fn click(h:HWND,x:i32,y:i32){
-    enum Action{None,Settings,Clear(usize,Vec<Claim>),Games(Vec<Offer>),Details(String)}
+    if controls::begin(h,x,y){return}
+    enum Action{None,Settings,Summary,Accounts,Codes,Clear(usize,Vec<Claim>),Games(Vec<Offer>),Details(String)}
     let action=state(h,|s|{
-        let w=s.p.w;let b=s.roll.height;let a=&mut s.widget.loot;
+        let w=s.p.w;let b=s.roll.height;
+        if (44..72).contains(&y) && (custom_header(s,b) || x<w-86){return Action::Summary}
+        let a=&mut s.widget.loot;
         if y<HEADER+30{
             if x>=w-47{return Action::Settings}
             if x>=w-86{a.refresh();}
@@ -1351,7 +1458,7 @@ pub unsafe fn click(h:HWND,x:i32,y:i32){
         }
         if y<111{
             if !hit(rect(14,74,w-14,111),x,y){return Action::None}
-            let step=((w-28)/3).max(1);let tab=((x-14)/step).min(2) as usize;
+            let step=((w-28)/5).max(1);let tab=((x-14)/step).min(4) as usize;
             if a.tab!=tab{a.tab=tab;a.reset_grid();a.store=0;}
             return Action::None
         }
@@ -1361,13 +1468,14 @@ pub unsafe fn click(h:HWND,x:i32,y:i32){
             }
             return Action::None
         }
+        if a.tab==4 && y<TOP+32{return if x<w/2{Action::Accounts}else{Action::Codes}}
         if a.tab==2 && hit(rect(w-121,TOP,w-12,TOP+32),x,y){
             return Action::Clear(a.store,a.history(&s.p).into_iter().filter(|c|a.store==0||c.offer.platform==STORES[a.store]).collect())
         }
         let list=a.list(&s.p);
-        if a.tab==0&&b>=TOP+FOOT&&y>=b-FOOT+4&&y<b-42&&x>=13&&x<w-13{
+        if a.gallery()&&b>=TOP+FOOT&&y>=b-FOOT+4&&y<b-42&&x>=13&&x<w-13{
             if s.p.extra.loot_list_only{a.refresh();return Action::None}
-            let games:Vec<_>=list.into_iter().filter(|o|!o.review).collect();
+            let games:Vec<_>=list.into_iter().filter(Offer::collectable).collect();
             return if games.is_empty(){Action::None}else{Action::Games(games)};
         }
         for(i,r,full)in card_positions(a,&s.p,b,&list){
@@ -1379,16 +1487,23 @@ pub unsafe fn click(h:HWND,x:i32,y:i32){
                     }
                     if a.slide.is_some(){return Action::None}
                 }
-                if a.tab==0 && !hit(gallery_button(r,full),x,y){return Action::None}
+                if a.gallery() && !hit(gallery_button(r,full),x,y){return Action::None}
                 let offer=&list[i];
                 if !loot::safe_url(&offer.url){return Action::None}
-                return if a.tab==0 && !s.p.extra.loot_list_only{Action::Games(vec![offer.clone()])}else{Action::Details(offer.url.clone())}
+                if a.tab==4{
+                    if a.history(&s.p).iter().any(|c|a.pending_key(c) && loot::same(&c.offer,offer)){return Action::Codes}
+                    if !hit(rect(r.right-if w<365{56}else{69},r.top+(r.bottom-r.top-32)/2,r.right,r.top+(r.bottom-r.top-32)/2+32),x,y){return Action::None}
+                }
+                return if (a.gallery() || a.tab==4) && !s.p.extra.loot_list_only{Action::Games(vec![offer.clone()])}else{Action::Details(offer.url.clone())}
             }
         }
         Action::None
     });
     match action{
         Action::None=>(),
+        Action::Summary=>dashboard(h,false),
+        Action::Accounts=>dashboard(h,true),
+        Action::Codes=>launch_claim(h,vec![],Some("Codes")),
         Action::Settings=>settings(h),
         Action::Clear(filter,entries)=>{
             if entries.is_empty(){return}
@@ -1424,7 +1539,7 @@ fn duplicate_and_filtered_history(){
     a.feeds[0]=Feed{checked:unix_now(),games:vec![game.clone()]};
     a.feeds[3]=Feed{checked:unix_now(),games:vec![priced.clone()]};
     assert_eq!(a.offers(&p,false),vec![priced.clone()]);
-    a.history.push(Claim{offer:game,recorded_at:"2026-12-20".into(),confirmed:true,code_saved:false});
+    a.history.push(Claim{offer:game,recorded_at:"2026-12-20".into(),confirmed:true,code_saved:false,already_owned:false});
     assert!(a.list(&p).is_empty());
     a.tab=2;a.store=2;assert!(a.list(&p).is_empty());
     a.store=1;assert_eq!(a.list(&p),vec![priced]);
@@ -1488,7 +1603,7 @@ fn store_settings_and_legacy_style(){
     assert_eq!(p.transparency,44);assert_eq!(p.theme,3);
     let mut a=Loot::default();
     a.feeds[1]=Feed{checked:unix_now(),games:vec![Offer{id:"steam:1".into(),title:"DLC · One".into(),platform:"Steam".into(),..Default::default()}]};
-    assert_eq!(a.list(p).len(),1);
+    assert!(a.list(p).is_empty());a.tab=3;assert_eq!(a.list(p).len(),1);
     p.extra.loot_skip_dlc=true;assert!(a.list(p).is_empty());
     p.extra.loot_skip_dlc=false;p.extra.loot_disabled.push("Steam".into());assert!(a.list(p).is_empty());
     p.extra.loot_interval=4;assert_eq!(interval(p),86400000);
@@ -1526,7 +1641,7 @@ fn covers_survive_scroll_and_reopen(){
     let (tx,rx)=mpsc::channel();
     c.rx=Some(rx);
     for i in 0..30{
-        assert!(tx.send((i.to_string(),Some(Art{w:1,h:1,source:(1,1),file:PathBuf::new(),pixels:vec![0;4]}))).is_ok());
+        assert!(tx.send((i.to_string(),Some(Art{w:1,h:1,source:(1,1),file:PathBuf::new(),pixels:vec![0;4]}),String::new())).is_ok());
     }
     drop(tx);
     assert!(c.poll());
@@ -1589,4 +1704,29 @@ fn store_rotation_is_balanced_and_grid_stays_fixed(){
     }
     a.last_turn=100;
     assert!(!a.rotate(&p,true,8200));assert_eq!(a.last_turn,8200);
+}
+
+#[test]
+fn dlc_and_review_are_independent_of_claim_all(){
+    let mut a=Loot::default();
+    let mut p=Panel::default();
+    let make=|id:&str,dlc:bool,review:bool|Offer{id:id.into(),platform:"Steam".into(),title:"Same".into(),dlc,review,..Default::default()};
+    a.feeds[1]=Feed{checked:unix_now(),games:vec![make("steam:1",false,false),make("steam:2",true,false),make("steam:3",false,true)]};
+    assert_eq!(a.list(&p).into_iter().filter(Offer::collectable).count(),1);
+    a.tab=3;assert_eq!(a.list(&p)[0].id,"steam:2");
+    a.tab=4;assert_eq!(a.list(&p)[0].id,"steam:3");
+    a.failed.push("steam:1".into());assert_eq!(a.list(&p).len(),2);
+    a.tab=3;p.w=660;p.h=840;
+    for size in [112,154,244,360]{
+        p.extra.loot_card_width=size;
+        let offers=vec![Offer::default();60];let mut seen=std::collections::HashSet::new();
+        for step in 0..=a.max_offset(&p,offers.len()){
+            a.offset=step;
+            for(i,r,hero)in card_positions(&a,&p,p.h,&offers){
+                assert!(r.left>=13 && r.right<=p.w-13 && r.bottom<=p.h-FOOT);
+                if !hero{seen.insert(i);}
+            }
+        }
+        assert_eq!(seen.len(),offers.len());
+    }
 }
