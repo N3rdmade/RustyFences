@@ -121,7 +121,7 @@ pub fn image_url(s: &str) -> Option<(&str, &str)> {
     }
     let (host, path) = s.strip_prefix("https://")?.split_once('/')?;
     let allowed = ["epicgames.com", "unrealengine.com", "steamstatic.com", "gog-statics.com",
-        "media-amazon.com", "ssl-images-amazon.com", "indiegala.com"]
+        "media-amazon.com", "ssl-images-amazon.com", "indiegala.com", "www.indiegalacdn.com"]
         .iter().any(|d| host == *d || host.strip_suffix(*d).is_some_and(|p| p.ends_with('.')));
     if !allowed || host.contains('@') || host.contains(':') || host.contains('%') { return None; }
     Some((host, path))
@@ -325,11 +325,14 @@ pub fn parse_indiegala(html:&str)->Option<Vec<Offer>>{
         let Some(slug)=link.strip_prefix("https://freebies.indiegala.com/").or_else(||link.strip_prefix('/')) else{continue};
         let slug=slug.trim_end_matches('/');
         if slug.is_empty() || slug.len()>180 || !slug.bytes().all(|c|c.is_ascii_alphanumeric()||c==b'-'||c==b'_'){continue}
-        let Some(raw)=tag_text(block,"product-title") else{continue};
+        let Some(raw)=block.split('<').find_map(|node|{
+            let (tag,value)=node.split_once('>')?;
+            attr(tag,"class")?.split_ascii_whitespace().any(|token|token=="product-title").then_some(value.trim())
+        }) else{continue};
         let title=clean(&entities(raw));
         let Some(img)=attr(block,"data-img-src").map(entities) else{continue};
         let Some((host,path))=image_url(&img) else{continue};
-        if !(host=="indiegala.com" || host.ends_with(".indiegala.com")){continue}
+        if !(host=="www.indiegalacdn.com" || host=="indiegala.com" || host.ends_with(".indiegala.com")){continue}
         let Some(uuid)=path.split_once("imgs/devs/freebies/products/").and_then(|(_,v)|v.split('/').next()) else{continue};
         if title.is_empty() || uuid.len()!=36 || !uuid.bytes().all(|c|c.is_ascii_hexdigit()||c==b'-'){continue}
         let id=format!("indiegala:{slug}");
@@ -341,6 +344,9 @@ pub fn parse_indiegala(html:&str)->Option<Vec<Offer>>{
 #[test]
 fn indiegala_checks_freebie_hosts_and_slugs(){
     let card=r#"<div class="products-col-inner"><a class="fit-click" href="https://freebies.indiegala.com/title/"></a><div class="product-title">One &amp; Two</div><img data-img-src="https://cdn.indiegala.com/imgs/devs/freebies/products/01234567-1234-1234-1234-123456789abc/cover.jpg"></div>"#;
+    let live_format=card.replace("cdn.indiegala.com","www.indiegalacdn.com")
+        .replace("product-title","left product-title");
+    assert_eq!(parse_indiegala(&live_format).unwrap()[0].title,"One & Two");
     let items=parse_indiegala(&card.repeat(2)).unwrap();
     assert_eq!(items.len(),1);
     assert_eq!(items[0].title,"One & Two");

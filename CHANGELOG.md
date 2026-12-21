@@ -1,3 +1,6 @@
+## 0.42.0-testing.11
+- Read IndieGala titles with multiple CSS classes and accept covers from the official IndieGala image server.
+
 ## 0.42.0-testing.10
 - RustyLoot follows the normal fence theme. Remove the extra background layer, preserve the layout and replace the icons.
 - Add public IndieGala discovery and manual claims, the Prime Gaming offers window and a local encrypted list for manually saved codes.
