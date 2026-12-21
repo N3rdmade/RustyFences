@@ -63,6 +63,9 @@ function run(href,lines,button='Get game',params=game){
  const fromPage=await catalog(account,{items:[card('LIVE',false,true,url)],cards:[{...fallbackCard,
    querySelector:q=>q.startsWith('img')?{getAttribute:()=>null,currentSrc:'https://example.cloudfront.net/cover.png'}:fallbackCard.querySelector(q)}]});
  assert.equal(fromPage.games.length,1);assert.equal(fromPage.games[0].image,'https://example.cloudfront.net/cover.png');
+ const sharper=await catalog(account,{items:[],cards:[{...fallbackCard,
+   querySelector:q=>q.startsWith('img')?{getAttribute:k=>k==='srcset'?'https://example.cloudfront.net/full.jpg 640w, https://example.cloudfront.net/tiny.jpg 256w':null,currentSrc:'https://example.cloudfront.net/tiny.jpg'}:fallbackCard.querySelector(q)}]});
+ assert.equal(sharper.games[0].image,'https://example.cloudfront.net/full.jpg');
  const recovered=await catalog(account,{items:[],cards:[fallbackCard]});
  assert.equal(recovered.status,'cards');assert.equal(recovered.games[0].url,url);
  assert.equal((await catalog(account,{items:[],cards:[{...fallbackCard,innerText:'Try Prime to get game'}]})).status,'eligibility');

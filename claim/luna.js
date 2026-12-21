@@ -64,8 +64,12 @@
     if(!imgs.length && single)imgs.push(single);
     imgs.sort((a,b)=>(b.naturalWidth||0)-(a.naturalWidth||0));
     for(const img of imgs){
-      for(const src of [img.getAttribute('data-src'),img.getAttribute('data-lazy'),img.currentSrc,img.src,
-        ...(img.getAttribute('srcset')||'').split(',').reverse().map(x=>x.trim().split(/\s/)[0])]){
+      // A small embedded sync window can select a blurry thumbnail.
+      const variants=(img.getAttribute('srcset')||img.getAttribute('data-srcset')||'')
+        .split(',').map(x=>x.trim().split(/\s+/)).filter(([url])=>url)
+        .sort((a,b)=>(parseFloat(b[1])||1)-(parseFloat(a[1])||1));
+      for(const src of [...variants.map(([url])=>url),img.getAttribute('data-src'),
+        img.getAttribute('data-lazy'),img.currentSrc,img.src]){
         const path=cover(src);if(path)return path;
       }
     }

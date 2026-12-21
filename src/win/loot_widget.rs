@@ -60,7 +60,7 @@ fn epic_search()->Option<Vec<Offer>>{
 }
 #[derive(Clone)]
 struct Art { w:u32,h:u32,source:(i32,i32),pixels:Vec<u8> }
-fn get_art(url:&str,hero:bool)->Option<Art>{
+fn get_art(url:&str)->Option<Art>{
     use sha2::{Digest,Sha256};
     loot::image_url(url)?;
     let dir=directory().join("covers");
@@ -93,9 +93,9 @@ fn get_art(url:&str,hero:bool)->Option<Art>{
             for entry in files.into_iter().filter(|e|e.path()!=file).take(remove){let _=fs::remove_file(entry.path());}
         }
     }
-    unsafe { decode_art(&file,hero) }
+    unsafe { decode_art(&file) }
 }
-unsafe fn decode_art(file:&std::path::Path,hero:bool)->Option<Art>{
+unsafe fn decode_art(file:&std::path::Path)->Option<Art>{
     use windows::{core::PCWSTR,Win32::{Graphics::Imaging::*,System::Com as com,Foundation::GENERIC_READ}};
     com::CoInitializeEx(None,com::COINIT_MULTITHREADED).ok().ok()?;
     let result=(||{
@@ -108,7 +108,7 @@ unsafe fn decode_art(file:&std::path::Path,hero:bool)->Option<Art>{
         if w==0||h==0||w>4096||h>4096{return None}
         // Resize before copying; small cover cache stays lightweight.
         let source=(w as i32,h as i32);
-        let limit=if hero {640.0} else {288.0};
+        let limit=512.0;
         let scale=(limit/w as f64).min(limit*9.0/16.0/h as f64).min(1.0);
         let (w,h)=((w as f64*scale).round().max(1.0) as u32,(h as f64*scale).round().max(1.0) as u32);
         let scaler=factory.CreateBitmapScaler().ok()?;
@@ -122,8 +122,8 @@ unsafe fn decode_art(file:&std::path::Path,hero:bool)->Option<Art>{
     result
 }
 fn fit_art(sw:i32,sh:i32,w:i32,h:i32)->(i32,i32,i32,i32){
-    // Use the original ratio, with one shared scale capped at native size.
-    let scale=(w as f64/sw as f64).min(h as f64/sh as f64).min(1.0);
+    // Cover the entire clipped destination with one proportional scale.
+    let scale=(w as f64/sw as f64).max(h as f64/sh as f64);
     let dw=((sw as f64*scale).round() as i32).max(1);
     let dh=((sh as f64*scale).round() as i32).max(1);
     ((w-dw)/2,(h-dh)/2,dw,dh)
@@ -135,14 +135,7 @@ unsafe fn draw_art(dc:HDC,art:&Art,x:i32,y:i32,w:i32,h:i32){
     info.bmiHeader.biHeight=-(art.h as i32);
     info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
     let (sw,sh)=(art.w as i32,art.h as i32);
-    let pad=if w>=270 && h>=96{(h/26).clamp(4,9)}else{2};
-    let (_,_,dw,dh)=fit_art(art.source.0,art.source.1,(w-2*pad).min(sw),(h-2*pad).min(sh));
-    let (dx,dy)=((w-dw)/2,(h-dh)/2);
-    // Preserve every edge, using a dim sample of the artwork for the margins.
-    let px=&art.pixels;
-    let tint=|i:usize|px.iter().skip(i).step_by(4*71).take(160).map(|v|*v as u32).sum::<u32>()/
-        (4*((px.len()/4+70)/71).clamp(1,160) as u32);
-    if dw<w || dh<h{fill(dc,rect(x,y,x+w,y+h),0x080a0f+(tint(2)<<16)+(tint(1)<<8)+tint(0));}
+    let (dx,dy,dw,dh)=fit_art(art.source.0,art.source.1,w,h);
     StretchDIBits(dc,x+dx,y+dy,dw,dh,0,0,sw,sh,
         art.pixels.as_ptr().cast(),&info,DIB_RGB_COLORS,SRCCOPY);
 }
@@ -223,6 +216,81 @@ fn fetch_store(i:usize)->Option<Vec<Offer>>{
         _=>None
     }
 }
+// A single decoded copy serves both card sizes. Keep the last closed
+// fence warm on the UI thread, without keeping its workers or state alive.
+const WARM:usize=18;
+const MAX_COVERS:usize=24; // 24 x 512 x 288 x BGRA = 13.5 MiB maximum
+type CoverList=std::collections::VecDeque<(String,Art)>;
+thread_local! {
+    static CLOSED_COVERS:std::cell::RefCell<CoverList> = std::cell::RefCell::new(CoverList::new());
+}
+#[derive(Default)]
+struct Covers{
+    ready:CoverList,
+    failed:Vec<String>,
+    rx:Option<Receiver<(String,Option<Art>)>>,
+    pending:bool,
+}
+impl Drop for Covers{
+    fn drop(&mut self){
+        if !self.ready.is_empty(){
+            let _=CLOSED_COVERS.try_with(|cache|cache.replace(std::mem::take(&mut self.ready)));
+        }
+    }
+}
+impl Covers{
+    fn find(&self,url:&str)->Option<&Art>{
+        self.ready.iter().find(|(key,_)|key==url).map(|(_,a)|a)
+    }
+    fn poll(&mut self)->bool{
+        let mut changed=false;
+        if let Some(rx)=&self.rx{
+            loop{
+                match rx.try_recv(){
+                    Ok((url,Some(art)))=>{
+                        self.ready.push_front((url,art));
+                        self.ready.truncate(MAX_COVERS);
+                        changed=true;
+                    }
+                    Ok((url,None))=>self.failed.push(url),
+                    Err(TryRecvError::Empty)=>break,
+                    Err(TryRecvError::Disconnected)=>{self.rx=None;break}
+                }
+            }
+        }
+        changed
+    }
+    fn request(&mut self,urls:Vec<String>){
+        if self.ready.is_empty(){self.ready=CLOSED_COVERS.with(|cache|cache.take());}
+        // Keep recently displayed cards ahead of speculative reads.
+        for url in urls.iter().rev(){
+            if let Some(i)=self.ready.iter().position(|(key,_)|key==url){
+                let item=self.ready.remove(i).unwrap();
+                self.ready.push_front(item);
+            }
+        }
+        self.pending=true;
+        if self.rx.is_some(){return}
+        self.pending=false;
+        self.failed.retain(|url|urls.contains(url));
+        let mut jobs:Vec<_>=urls.into_iter().filter(|url|self.find(url).is_none() && !self.failed.contains(url)).collect();
+        if jobs.is_empty(){return}
+        // Drain a short batch continuously, independent of the UI timer.
+        let count=jobs.len().min(3);
+        jobs.reverse();
+        let work=std::sync::Arc::new(std::sync::Mutex::new(jobs));
+        let (tx,rx)=mpsc::channel();
+        for _ in 0..count{
+            let tx=tx.clone();let work=work.clone();
+            let _=std::thread::Builder::new().name("rustyloot-cover".into()).spawn(move||loop{
+                let Some(url)=work.lock().unwrap().pop() else{break};
+                let art=get_art(&url);
+                if tx.send((url,art)).is_err(){break}
+            });
+        }
+        self.rx=Some(rx);
+    }
+}
 #[derive(Default)]
 pub struct Loot{
     feeds:[Feed;5],
@@ -237,8 +305,7 @@ pub struct Loot{
     rx:Option<Receiver<(usize,Option<Vec<Offer>>)>>,
     remaining:usize,
     failures:[bool;5],
-    art_rx:Option<Receiver<((String,bool),Option<Art>)>>,
-    art:HashMap<(String,bool),Option<Art>>,
+    art:Covers,
     view:Option<(usize,usize,usize,i32,i32)>,
     stamps:Option<[Option<SystemTime>;4]>,
     minute:u64,
@@ -281,7 +348,7 @@ fn read_history()->Vec<Claim>{
     s.claims.sort_by(|a,b|b.recorded_at.cmp(&a.recorded_at));s.claims
 }
 impl Loot {
-    pub fn refresh(&mut self){self.next=0;self.art.retain(|_,v|v.is_some());self.next_history=0;self.stamps=None;self.view=None;}
+    pub fn refresh(&mut self){self.next=0;self.art.failed.clear();self.next_history=0;self.stamps=None;self.view=None;}
     pub fn tick(&mut self,p:&Panel)->bool{
         let now=unsafe{GetTickCount64()};
         let minute=unix_now()/60;
@@ -383,30 +450,17 @@ impl Loot {
             self.pending_schedule=false;
             self.schedule(p);
         }
-        if let Some(rx)=&self.art_rx{
-            match rx.try_recv(){
-                Ok((url,art))=>{self.art.insert(url,art);self.art_rx=None;changed=true;}
-                Err(TryRecvError::Disconnected)=>{self.art_rx=None;changed=true;}
-                _=>()
-            }
-        }
+        let painted=self.art.poll();
         let view=(self.tab,self.store,self.offset,p.w,p.h);
-        if changed || self.view!=Some(view) {
+        if changed || self.view!=Some(view) || (self.art.pending && self.art.rx.is_none()){
             let list=self.list(p);
             self.offset=self.offset.min(self.max_offset(p,list.len()));
             self.view=Some((self.tab,self.store,self.offset,p.w,p.h));
-            let wanted=self.visible_art(p,&list);
-            self.art.retain(|k,_|wanted.contains(k));
-            if self.art_rx.is_none(){
-                if let Some(key)=wanted.into_iter().find(|k|!self.art.contains_key(k)){
-                    let(tx,rx)=mpsc::channel();
-                    self.art.insert(key.clone(),None);
-                    if std::thread::Builder::new().name("rustyloot-cover".into()).spawn(move||{
-                        let art=get_art(&key.0,key.1);let _=tx.send((key,art));
-                    }).is_ok(){self.art_rx=Some(rx);}
-                }
-            }
+            let wanted=self.cover_plan(p,&list);
+            self.art.request(wanted);
+            changed=true;
         }
+        changed|=painted;
         changed
     }
     fn prime_ok(&self)->bool{matches!(self.prime_status.as_str(),"ok"|"cards")}
@@ -455,15 +509,26 @@ impl Loot {
             let url=&list[i].image;
             loot::image_url(url).map(|_|(url.clone(),hero))
         }).collect();
-        // Only prefetch the next featured cover, never a whole catalog.
         if cells.first().is_some_and(|x|x.2) && list.len()>1{
-            if let Some((_,prev,_))=self.slide{
-                if let Some(o)=list.get(prev){let key=(o.image.clone(),true);if self.art.contains_key(&key){wanted.push(key);}}
-            }
             let next=&list[featured(list,self.turn+1)].image;
             if loot::image_url(next).is_some(){wanted.push((next.clone(),true));}
         }
         wanted
+    }
+    fn cover_plan(&self,p:&Panel,list:&[Offer])->Vec<String>{
+        let mut urls=Vec::new();
+        for (url,_) in self.visible_art(p,list){
+            if !urls.contains(&url){urls.push(url);}
+        }
+        if urls.is_empty() && card_positions(self,p,p.h,list).is_empty(){return urls}
+        let start=self.offset.saturating_mul(if self.tab==0{2}else{1}).min(list.len());
+        let limit=if self.tab==0{WARM}else{(urls.len()+4).min(WARM)};
+        for o in list[start..].iter().chain(list[..start].iter().rev()){
+            if urls.len()>=limit{break}
+            if loot::image_url(&o.image).is_some() && !urls.contains(&o.image){urls.push(o.image.clone());}
+        }
+        urls.truncate(MAX_COVERS);
+        urls
     }
     fn history(&self,p:&Panel)->Vec<Claim>{
         let mut out:Vec<_>=self.history.iter().chain(&p.extra.loot_claims).collect();
@@ -661,20 +726,40 @@ impl Canvas {
         }
     }
 }
-unsafe fn artwork(dc:HDC,a:&Loot,o:&Offer,r:RECT,bg:u32,hero:bool){
+unsafe fn artwork(dc:HDC,a:&Loot,o:&Offer,r:RECT,bg:u32){
     let saved=SaveDC(dc);
     let region=CreateRoundRectRgn(r.left,r.top,r.right+1,r.bottom+1,17,17);
     ExtSelectClipRgn(dc,region,RGN_AND);DeleteObject(region);
-    let key=(o.image.clone(),hero);
-    if let Some(art)=a.art.get(&key).and_then(Option::as_ref)
-        .or_else(||a.art.get(&(o.image.clone(),!hero)).and_then(Option::as_ref)){
+    if let Some(art)=a.art.find(&o.image){
         SetStretchBltMode(dc,HALFTONE as _);SetBrushOrgEx(dc,0,0,nil());
         draw_art(dc,art,r.left,r.top,r.right-r.left,r.bottom-r.top);
     }else{fill(dc,r,bg);text_px(dc,store(o),r,0xf7faff,14,true,true,false);}
     RestoreDC(dc,saved);
 }
 const STRIP:[&str;5]=["Epic","Steam","GOG",PRIME,"IndieGala"];
-const GRID_TOP:i32=TOP+39;
+const GRID_TOP:i32=TOP;
+const FILTERS:[usize;6]=[0,1,2,3,5,4];
+fn filter_rect(w:i32,i:usize)->RECT{
+    let edge=|j:usize|13+(w-26)*j as i32/6;
+    rect(edge(i),119,edge(i+1),152)
+}
+fn hit(r:RECT,x:i32,y:i32)->bool{x>=r.left && x<r.right && y>=r.top && y<r.bottom}
+fn filter_at(w:i32,x:i32,y:i32)->Option<usize>{
+    FILTERS.iter().enumerate().find_map(|(i,&id)|hit(filter_rect(w,i),x,y).then_some(id))
+}
+fn gallery_button(r:RECT,full:bool)->RECT{
+    let w=r.right-r.left;
+    if full{
+        let bw=if w<325{68}else{110};
+        rect(r.right-bw-13,r.bottom-56,r.right-13,r.bottom-23)
+    }else{
+        rect(r.left+9,r.bottom-31,r.left+9+if w<170{55}else{66},r.bottom-7)
+    }
+}
+fn arrows(r:RECT)->[RECT;2]{
+    let y=r.top+(r.bottom-r.top)/2;
+    [r.left+6,r.right-34].map(|x|rect(x,y-17,x+28,y+17))
+}
 const SLIDE_MS:u64=265;
 const SLIDE_TIMER:usize=73;
 fn slots(list:&[Offer])->Vec<Vec<usize>>{
@@ -704,8 +789,8 @@ fn grid(w:i32,b:i32)->(i32,i32,usize){
 impl Loot {
     fn max_offset(&self,p:&Panel,len:usize)->usize{
         if self.tab!=0{return len.saturating_sub(1)}
-        let (hero,_,rows)=grid(p.w,p.h);
-        len.saturating_sub((hero>0) as usize).div_ceil(2).saturating_sub(rows)
+        let (_,_,rows)=grid(p.w,p.h);
+        len.div_ceil(2).saturating_sub(rows)
     }
     fn reset_grid(&mut self){
         self.turn=0;self.offset=0;self.view=None;self.last_turn=0;self.slide=None;
@@ -752,7 +837,7 @@ fn card_positions(a:&Loot,p:&Panel,b:i32,list:&[Offer])->Vec<(usize,RECT,bool)>{
     if list.is_empty(){return out}
     if a.tab!=0{
         let row=if w<365{82}else{ROW};
-        let mut y=TOP;
+        let mut y=if a.tab==2{TOP+34}else{TOP};
         for i in a.offset.min(list.len()-1)..list.len(){
             if y+row>b-38{break}
             out.push((i,rect(12,y,w-12,y+row),false));y+=row;
@@ -761,31 +846,29 @@ fn card_positions(a:&Loot,p:&Panel,b:i32,list:&[Offer])->Vec<(usize,RECT,bool)>{
     }
     let (height,cell,rows)=grid(w,b);
     let mut top=GRID_TOP;
-    let hero=if height>0{
+    if height>0{
         let i=featured(list,a.turn);
         out.push((i,rect(13,top,w-13,top+height),true));
-        top+=height+10;Some(i)
-    }else{None};
+        if list.len()==1{return out}
+        top+=height+10;
+    }
     let offset=a.offset.min(a.max_offset(p,list.len()));
-    for (n,i) in (0..list.len()).filter(|i|Some(*i)!=hero).skip(offset*2).take(rows*2).enumerate(){
+    for (n,i) in (0..list.len()).skip(offset*2).take(rows*2).enumerate(){
         let y=top+n as i32/2*(cell+10);
         let (x,right)=if n%2==0{(13,w/2-5)}else{(w/2+5,w-13)};
         out.push((i,rect(x,y,right,y+cell),false));
     }
     out
 }
-unsafe fn store_bar(c:&Canvas,dc:HDC,a:&Loot,list:&[Offer],fg:u32,accent:u32){
+unsafe fn store_bar(c:&Canvas,dc:HDC,a:&Loot,fg:u32,accent:u32){
     let w=c.w;
-    c.pane(rect(13,TOP-4,w-13,TOP+30),9,ink(fg,14),ink(fg,42));
-    let active=list.get(featured(list,a.turn)).map(|o|o.platform.as_str());
-    for (idx,name) in STRIP.iter().enumerate(){
-        let x=13+idx as i32*(w-26)/5;
-        let right=13+(idx as i32+1)*(w-26)/5;
-        let selected=active==Some(*name);
-        let color=if list.iter().any(|o|o.platform==*name){fg}else{if fg>0x808080{0x9aa2ac}else{0x636b78}};
-        let label=if *name==PRIME{"Prime"}else if *name=="IndieGala" && w<348{"Indie"}else{*name};
-        text_px(dc,label,rect(x,TOP-4,right,TOP+29),color,if w<360{12}else{14},selected,true,false);
-        if selected{fill(dc,rect(x+4,TOP+27,right-4,TOP+30),accent);}
+    c.pane(rect(13,119,w-13,152),9,ink(fg,14),ink(fg,42));
+    for (i,&id) in FILTERS.iter().enumerate(){
+        let r=filter_rect(w,i);
+        let selected=a.store==id;
+        let label=match id{0=>"All",5=>"Prime",4 if w<438=>"Indie",_=>STORES[id]};
+        text_px(dc,label,r,if selected{accent}else{fg},if w<300{10}else if w<390{12}else{14},selected,true,false);
+        if selected{fill(dc,rect(r.left+4,r.bottom-3,r.right-4,r.bottom),accent);}
     }
 }
 impl Canvas{
@@ -808,7 +891,7 @@ unsafe fn gallery_card(dc:HDC,c:&Canvas,a:&Loot,p:&Panel,list:&[Offer],i:usize,r
     let small=w<170;let retry=a.failed.contains(&o.id);
     let action=if p.extra.loot_list_only{"Open"}else if o.review{"Review"}else if retry{"Retry"}else if full && w>=325{"Claim game"}else{"Claim"};
     let reserve=if full{38}else if h<120{19}else{26};
-    let art=rect(r.left,r.top,r.right,r.bottom-reserve);
+    let art=r;
     c.pane(r,11,ink(0x101620,254),ink(white,58));
     let saved=SaveDC(dc);
     let clip=CreateRoundRectRgn(r.left+1,r.top+1,r.right,r.bottom,20,20);
@@ -819,16 +902,15 @@ unsafe fn gallery_card(dc:HDC,c:&Canvas,a:&Loot,p:&Panel,list:&[Offer],i:usize,r
         x=((1.-t).powi(3)*w as f32)as i32*dir;
         if x!=0 && old<list.len(){
             let shift=x-dir*w;
-            artwork(dc,a,&list[old],rect(art.left+shift,art.top,art.right+shift,art.bottom),0x202d40,true);
+            artwork(dc,a,&list[old],rect(art.left+shift,art.top,art.right+shift,art.bottom),0x202d40);
         }
     }
-    artwork(dc,a,o,rect(art.left+x,art.top,art.right+x,art.bottom),0x202d40,full);
+    artwork(dc,a,o,rect(art.left+x,art.top,art.right+x,art.bottom),0x202d40);
     RestoreDC(dc,saved);
-    c.shade(r,art.bottom-if full{66}else{39});
+    c.shade(r,art.bottom-reserve-if full{66}else{39});
     if full{
         let left=r.left+14;
-        let bw=if w<325{68}else{110};
-        let btn=rect(r.right-bw-13,r.bottom-56,r.right-13,r.bottom-23);
+        let btn=gallery_button(r,true);
         text_px(dc,&o.title,rect(left,r.bottom-81,r.right-12,r.bottom-55),white,if w<350{19}else{22},true,false,false);
         let label=if o.membership && destination(o)==PRIME{"Prime Gaming".to_string()}else if o.membership{format!("Prime · {}",destination(o))}else{store(o).into()};
         let key=match o.platform.as_str(){PRIME=>"Prime","Steam"=>"Steam","Epic"=>"Epic","GOG"=>"GOG",_=>"IndieGala"};
@@ -845,10 +927,9 @@ unsafe fn gallery_card(dc:HDC,c:&Canvas,a:&Loot,p:&Panel,list:&[Offer],i:usize,r
         c.pane(btn,9,ink(mint,255),ink(0xd6ffef,255));
         text_px(dc,action,btn,0x081c17,14,true,true,false);
         if list.len()>1{
-            let y=r.top+(art.bottom-r.top)/2;
-            for (pos,key) in [(r.left+6,"left"),(r.right-34,"right")]{
-                c.pane(rect(pos,y-17,pos+28,y+17),9,ink(0x08121e,147),ink(white,58));
-                c.icon(key,pos+3,y-11,22,white);
+            for (button,key) in arrows(r).into_iter().zip(["left","right"]){
+                c.pane(button,9,ink(0x08121e,147),ink(white,58));
+                c.icon(key,button.left+3,button.top+6,22,white);
             }
             let count=slots(list).len();
             let count=if count==1{list.len().min(7)}else{count};
@@ -861,7 +942,7 @@ unsafe fn gallery_card(dc:HDC,c:&Canvas,a:&Loot,p:&Panel,list:&[Offer],i:usize,r
         }
     }else{
         let left=r.left+9;let bottom=r.bottom;
-        let btn=rect(left,bottom-31,left+if small{55}else{66},bottom-7);
+        let btn=gallery_button(r,false);
         text_px(dc,&o.title,rect(left,bottom-56,r.right-5,bottom-31),white,if small{13}else{16},true,false,false);
         c.pane(btn,7,ink(0x0e221d,160),ink(mint,235));
         text_px(dc,action,btn,mint,12,true,true,false);
@@ -924,22 +1005,17 @@ pub unsafe fn draw(dc:HDC,s:&State,w:i32,b:i32,fg:u32,bits:*mut u32){
         else if i>0 && i-1!=a.tab {c.pane(rect(l,83,l+1,102),0,0,rule);}
         text_px(dc,t,r,fg,if w<320{12}else if narrow{14}else{16},i==a.tab,true,false);
     }
-    text_px(dc,if a.store==5{"Prime"}else{STORES[a.store]},rect(22,114,92,157),fg,15,false,false,false);
-    c.icon("down",if a.store==0 || a.store==4{91}else{69},128,16,fg);
-    if a.tab==0{
-        c.icon("check",w-127,127,17,fg);
-        text_px(dc,if list.iter().any(|o|o.membership){"Keep forever"}else{"Free to keep"},rect(w-105,114,w-12,157),fg,15,false,false,false);
-    }else{
-        text_px(dc,if a.tab==2{"Clear history"}else{"Upcoming"},rect(w-121,114,w-12,157),if a.tab==2 && dark{0xffbaba}else{fg},14,true,true,false);
+    store_bar(&c,dc,a,fg,accent);
+    if a.tab==2{
+        text_px(dc,"Clear history",rect(w-121,TOP,w-12,TOP+32),if dark{0xffbaba}else{fg},14,true,true,false);
     }
-    if a.tab==0 && b>=GRID_TOP+FOOT{store_bar(&c,dc,a,&list,fg,accent);}
     let positions=card_positions(a,p,b,&list);
     if positions.is_empty(){
         let msg=if !list.is_empty(){"Resize to show games"}else if a.tab==2{"No claims recorded yet"}else if a.rx.is_some(){"Checking the stores…"}
             else if a.store==5 && !p.extra.loot_prime{"Enable Prime Gaming in settings"}else if p.extra.loot_prime && a.store==5 && a.tab==0{"No Prime offers to show"}else if !p.extra.loot_prime && SOURCES.iter().all(|name|!enabled(p,name)){"Enable a store in settings"}else if !p.extra.loot_prime && SOURCES.iter().enumerate().all(|(i,name)|!enabled(p,name)||a.failures[i]){"Stores unavailable — use refresh"}
             else if a.tab==1{"No announced giveaways"}else{"No verified free games found"};
         let bottom=b-if a.tab==0{FOOT}else{38};
-        let start=if a.tab==0{GRID_TOP}else{TOP};
+        let start=if a.tab==2{TOP+34}else{TOP};
         if bottom>start+20{text_px(dc,msg,rect(12,start,w-12,(start+45).min(bottom)),fg,15,true,true,false);}
     }
     for(i,r,full)in positions{
@@ -950,7 +1026,7 @@ pub unsafe fn draw(dc:HDC,s:&State,w:i32,b:i32,fg:u32,bits:*mut u32){
             let height=r.bottom-r.top;
             c.pane(rect(r.left+2,y,r.right-2,y+1),0,0,rule);
             let iw=if w<310{55}else if narrow{(w-225).min(110)}else{(w-245).min(137)};
-            artwork(dc,a,o,rect(16,y+10,16+iw,r.bottom-9),0x293654,false);
+            artwork(dc,a,o,rect(16,y+10,16+iw,r.bottom-9),0x293654);
             let x=16+iw+if narrow{10}else{15};
             let bw=if a.tab==2{if narrow{68}else{88}}else if narrow{56}else{69};
             let right=r.right-bw-5;
@@ -1167,7 +1243,7 @@ unsafe fn settings(h:HWND){
     }
 }
 pub unsafe fn click(h:HWND,x:i32,y:i32){
-    enum Action{None,Settings,Filter,Clear(usize,Vec<Claim>),Games(Vec<Offer>),Details(String)}
+    enum Action{None,Settings,Clear(usize,Vec<Claim>),Games(Vec<Offer>),Details(String)}
     let action=state(h,|s|{
         let w=s.p.w;let b=s.roll.height;let a=&mut s.widget.loot;
         if y<HEADER+30{
@@ -1176,24 +1252,21 @@ pub unsafe fn click(h:HWND,x:i32,y:i32){
             return Action::None
         }
         if y<111{
-            let step=((w-28)/3).max(1);a.tab=((x-14).max(0)/step).min(2) as usize;a.reset_grid();a.store=0;return Action::None
-        }
-        if y<TOP {
-            if x<w/2{return Action::Filter}
-            if a.tab==2 && x>=w-121 {return Action::Clear(a.store,a.history(&s.p).into_iter().filter(|c|a.store==0||c.offer.platform==STORES[a.store]).collect())}
+            if !hit(rect(14,74,w-14,111),x,y){return Action::None}
+            let step=((w-28)/3).max(1);let tab=((x-14)/step).min(2) as usize;
+            if a.tab!=tab{a.tab=tab;a.reset_grid();a.store=0;}
             return Action::None
         }
-        let list=a.list(&s.p);
-        if a.tab==0 && y<GRID_TOP && b>=GRID_TOP+FOOT && x>=13 && x<w-13{
-            let name=STRIP[((x-13)*5/(w-26).max(1)).min(4) as usize];
-            let groups=slots(&list);
-            if let Some(slot)=groups.iter().position(|group|list[group[0]].platform==name){
-                let mut next=a.turn/groups.len()*groups.len()+slot;
-                if next==a.turn{next+=groups.len();}
-                if a.move_to(&list,next,1,GetTickCount64()){SetTimer(h,SLIDE_TIMER,32,None);}
+        if y<TOP {
+            if let Some(id)=filter_at(w,x,y){
+                if id!=a.store{a.store=id;a.reset_grid();}
             }
             return Action::None
         }
+        if a.tab==2 && hit(rect(w-121,TOP,w-12,TOP+32),x,y){
+            return Action::Clear(a.store,a.history(&s.p).into_iter().filter(|c|a.store==0||c.offer.platform==STORES[a.store]).collect())
+        }
+        let list=a.list(&s.p);
         if a.tab==0&&b>=TOP+FOOT&&y>=b-FOOT+4&&y<b-42&&x>=13&&x<w-13{
             if s.p.extra.loot_list_only{a.refresh();return Action::None}
             let games:Vec<_>=list.into_iter().filter(|o|!o.review).collect();
@@ -1202,13 +1275,13 @@ pub unsafe fn click(h:HWND,x:i32,y:i32){
         for(i,r,full)in card_positions(a,&s.p,b,&list){
             if y>=r.top&&y<r.bottom&&x>=r.left&&x<r.right{
                 if full && list.len()>1{
-                    let mid=r.top+(r.bottom-r.top-38)/2;
-                    if (mid-y).abs()<=27 && (x<r.left+42 || x>=r.right-42){
-                        if a.shift(&list,if x<w/2{-1}else{1}){SetTimer(h,SLIDE_TIMER,32,None);}
+                    if let Some(index)=arrows(r).iter().position(|&button|hit(button,x,y)){
+                        if a.shift(&list,if index==0{-1}else{1}){SetTimer(h,SLIDE_TIMER,32,None);}
                         return Action::None
                     }
                     if a.slide.is_some(){return Action::None}
                 }
+                if a.tab==0 && !hit(gallery_button(r,full),x,y){return Action::None}
                 let offer=&list[i];
                 if !loot::safe_url(&offer.url){return Action::None}
                 return if a.tab==0 && !s.p.extra.loot_list_only{Action::Games(vec![offer.clone()])}else{Action::Details(offer.url.clone())}
@@ -1229,13 +1302,6 @@ pub unsafe fn click(h:HWND,x:i32,y:i32){
             let _=fs::create_dir_all(directory());
             if fs::write(&tmp,serde_json::to_vec(&old).unwrap()).and_then(|_|fs::rename(tmp,directory().join("cleared.json"))).is_err(){alert(h,"Could not clear history.");return}
             state(h,|s|{s.widget.loot.cleared=old;s.widget.loot.reset_grid();});
-        },
-        Action::Filter=>{
-            let selected=state(h,|s|s.widget.loot.store);
-            let mut menu=flyout::Menu::default();
-            for (i,name) in STORES.iter().enumerate(){menu.add(100+i as i32,*name,i==selected);}
-            let choice=tools::popup(h,menu);
-            if (100..100+STORES.len() as i32).contains(&choice){state(h,|s|{s.widget.loot.store=(choice-100)as usize;s.widget.loot.reset_grid();});}
         },
         Action::Games(games)=>launch_claim(h,games,None),
         Action::Details(url)=>{let _=ShellExecuteW(h,wide("open").as_ptr(),wide(url).as_ptr(),null(),null(),SW_SHOWNORMAL);}
@@ -1270,13 +1336,20 @@ fn duplicate_and_filtered_history(){
 
 
 #[test]
-fn fence_themes_keep_layout_and_only_request_visible_covers(){
+fn fence_themes_keep_layout_and_prioritize_visible_covers(){
     let mut p=Panel::default();
     p.extra.kind=loot::KIND;p.w=410;p.h=802;
     let mut a=Loot::default();
     let list:Vec<_>=(0..100).map(|i|Offer{
         image:format!("https://cdn.steamstatic.com/{i}.jpg"),..Default::default()
     }).collect();
+    let warm=a.cover_plan(&p,&list);
+    assert_eq!(warm.len(),WARM);
+    let small=a.cover_plan(&p,&list[..17]);
+    assert_eq!(small.len(),17);
+    a.offset=4;
+    assert!(a.cover_plan(&p,&list[..17]).iter().all(|u|small.contains(u)));
+    a.offset=0;
     let initial=a.visible_art(&p,&list);
     assert_eq!(initial.len(),6);
     assert!(initial[0].1 && !initial[1].1 && !initial[2].1);
@@ -1324,11 +1397,31 @@ fn store_settings_and_legacy_style(){
 }
 
 #[test]
+fn covers_survive_scroll_and_reopen(){
+    let mut c=Covers::default();
+    let (tx,rx)=mpsc::channel();
+    c.rx=Some(rx);
+    for i in 0..30{
+        assert!(tx.send((i.to_string(),Some(Art{w:1,h:1,source:(1,1),pixels:vec![0;4]}))).is_ok());
+    }
+    drop(tx);
+    assert!(c.poll());
+    assert_eq!(c.ready.len(),MAX_COVERS);
+    c.request(vec!["12".into()]);
+    c.request(vec!["28".into()]);
+    assert!(c.rx.is_none() && c.find("12").is_some());
+    drop(c);
+    let mut reopened=Covers::default();
+    reopened.request(vec!["12".into()]);
+    assert!(reopened.rx.is_none() && reopened.find("12").is_some());
+}
+#[test]
 fn centered_covers_and_prime_filters(){
-    assert_eq!(fit_art(640,360,500,224),(51,0,398,224));
-    assert_eq!(fit_art(640,320,100,80),(0,15,100,50));
-    assert_eq!(fit_art(180,90,500,224),(160,67,180,90));
-    assert_eq!(fit_art(600,900,500,225),(175,0,150,225));
+    assert_eq!(fit_art(256,144,576,330),(-5,0,587,330));
+    assert_eq!(fit_art(640,360,500,224),(0,-28,500,281));
+    assert_eq!(fit_art(640,320,100,80),(-30,0,160,80));
+    assert_eq!(fit_art(180,90,500,224),(0,-13,500,250));
+    assert_eq!(fit_art(600,900,500,225),(0,-262,500,750));
     let mut p=Panel::default();let mut a=Loot::default();
     a.prime=Feed{checked:unix_now(),games:vec![Offer{membership:true,platform:PRIME.into(),
         url:"https://luna.amazon.com/claims/test-gog/dp/123".into(),..Default::default()}]};
@@ -1338,7 +1431,19 @@ fn centered_covers_and_prime_filters(){
 }
 
 #[test]
-fn store_rotation_is_balanced_and_grid_never_repeats_hero(){
+fn store_buttons_share_draw_and_click_bounds(){
+    for w in [255,335,410,606]{
+        for (i,id) in FILTERS.into_iter().enumerate(){
+            let r=filter_rect(w,i);
+            assert_eq!(filter_at(w,r.left,119),Some(id));
+            assert_eq!(filter_at(w,r.right-1,151),Some(id));
+        }
+        assert_eq!(filter_at(w,22,155),None);
+        assert_eq!(filter_at(w,22,115),None);
+    }
+}
+#[test]
+fn store_rotation_is_balanced_and_grid_stays_fixed(){
     let mut p=Panel::default();p.w=606;p.h=947;
     let mut a=Loot::default();
     let items:Vec<_>=["Epic","Epic","Steam","GOG",PRIME,"IndieGala","IndieGala","IndieGala","IndieGala"]
@@ -1352,9 +1457,11 @@ fn store_rotation_is_balanced_and_grid_never_repeats_hero(){
             let cells=card_positions(&a,&p,p.h,&items);
             assert!(cells[0].2 && cells.len()>=3);
             assert_eq!(cells[1].1.top,cells[2].1.top);
-            for (i,_,_) in cells.iter().skip(1){assert_ne!(*i,cells[0].0);visited.insert(*i);}
+            for (n,(i,_,_)) in cells.iter().skip(1).enumerate(){
+                assert_eq!(*i,row*2+n);visited.insert(*i);
+            }
         }
-        assert_eq!(visited.len(),items.len()-1);
+        assert_eq!(visited.len(),items.len());
     }
     a.last_turn=100;
     assert!(!a.rotate(&p,true,8200));assert_eq!(a.last_turn,8200);

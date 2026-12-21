@@ -2,7 +2,7 @@
 
 **Settings → About & updates → Testing**. Install the Testing full installer via the updater. Right-click the desktop or a fence and create **RustyLoot · Free games**. RustyLoot inherits the ordinary fence background and transparency. Its cog controls the offer list.
 
-- Available rotates through stores every eight seconds. Hover to pause. Use the arrows or store strip to change the feature and the dropdown to filter the gallery. The featured game appears only once.
+- Available rotates through stores every eight seconds. Hover to pause. Use the arrows to browse the featured games. The grid keeps its order as the feature changes. Choose All or a store to filter the current tab. Claim all applies to the filtered list. Only the labeled action buttons start claims.
 - Choose Epic, Steam, GOG and IndieGala under **Stores to check**. Filtering the current view is separate. History stays accessible after disabling a feed.
 - Choose 30 minutes, 1 hour, 6 hours, 12 hours, 24 hours or a daily local time for successful checks while RustyFences is running. A failed source can trigger an earlier retry. Long intervals may leave undated offers visible after they end. Refresh before claiming.
 - **List only** opens game pages in the normal browser and replaces Claim all with refresh. **Skip Steam games** filters DLC, mature content, AI disclosures, excluded tags and Steam review ratings. A minimum score hides unrated offers. The other rules rely on metadata the US store actually shows.

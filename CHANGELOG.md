@@ -1,3 +1,8 @@
+## 0.42.0-testing.15
+- Keep the grid still during rotation. Use one store filter bar with All across all tabs. Limit claim clicks to the displayed buttons.
+- Center artwork and fill the card without distortion. Prefer higher-resolution Luna images when available.
+- Load visible covers first with three background workers. Reuse a bounded decoded cache across scrolling, carousel changes and reopening the fence.
+
 ## 0.42.0-testing.14
 - Rotate featured games across stores above a two-column gallery. Pause on hover and use the arrows or store strip to browse.
 - Merge partial Luna results with visible claim cards, recover more cover images and keep manual review offers out of automated and bulk claims.
