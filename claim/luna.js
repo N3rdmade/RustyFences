@@ -52,6 +52,8 @@
   return elapsed>=6500 ? state.result : null;
 
   function identity(g){
+    const title=g.title.toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+    if(title && (g.url.endsWith('/home') || /-aga\/dp\//i.test(g.url)))return 'direct:'+title;
     return g.url.endsWith('/home')?'direct:'+g.title.toLowerCase():g.url.split('/dp/').pop().toLowerCase();
   }
   function knownStore(url){
@@ -196,7 +198,9 @@
         // A visible Claim Game button can still lead to an account-link step.
         continue;
       }
-      offers.set(identity(game),game);
+      const previous=offers.get(identity(game));
+      if(previous)images(previous,previous.image,game.image,previous.image_fallback);
+      else offers.set(identity(game),game);
     }
     if(!eligible && user.isAmazonPrime===false && user.isTwitchPrime===false)return finish('no-prime');
     if(!known)return finish('eligibility');

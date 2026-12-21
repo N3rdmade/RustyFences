@@ -78,6 +78,14 @@ function run(href,lines,button='Get game',params=game){
  const detached=await catalog(account,{items:[{...internal,assets:{title:'One'}}],images:[
    {getAttribute:k=>k==='alt'?'One':k==='src'?'https://assets.twitchcdn.net/direct.jpg':null}]});
  assert.equal(detached.games[0].image,'https://assets.twitchcdn.net/direct.jpg');
+ const alias={...direct,querySelector:q=>q.startsWith('.item')?{textContent:'One™'}:
+   q.startsWith('a[')?{getAttribute:()=>'/claims/one-aga/dp/different.ID'}:null};
+ const dupe=await catalog(account,{items:[{...internal,assets:{title:'One'}}],cards:[alias]});
+ assert.equal(dupe.games.length,1);
+ assert.equal(dupe.games[0].id,'prime:internal');
+ assert.equal(dupe.games[0].image,'https://m.media-amazon.com/images/I/example.jpg');
+ const separate=await catalog(account,{items:[internal],cards:[epic('One','other')]});
+ assert.equal(separate.games.length,2);
  const recovered=await catalog(account,{items:[],cards:[fallbackCard]});
  assert.equal(recovered.status,'cards');assert.equal(recovered.games[0].url,url);
  assert.equal((await catalog(account,{items:[],cards:[{...fallbackCard,innerText:'Try Prime to get game'}]})).status,'eligibility');

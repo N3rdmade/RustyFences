@@ -173,11 +173,33 @@ unsafe fn draw_art(dc:HDC,art:&Art,x:i32,y:i32,w:i32,h:i32){
 const PRIME:&str="Prime Gaming";
 const DESTINATIONS:[&str;5]=["Amazon Games","Epic","GOG","Microsoft","Legacy Games"];
 const STORES:[&str;6]=["All stores","Epic","Steam","GOG","IndieGala",PRIME];
-fn destination(o:&Offer)->&'static str{
-    let slug=o.url.split("/claims/").nth(1).unwrap_or("").split('/').next().unwrap_or("");
-    if slug.ends_with("-epic")||slug.ends_with("-epic-games"){"Epic"}else if slug.ends_with("-gog"){"GOG"}
-    else if slug.ends_with("-microsoft"){"Microsoft"}else if slug.ends_with("-legacy"){"Legacy Games"}
-    else if slug.ends_with("-aga") || slug=="home"{"Amazon Games"}else{"Prime Gaming"}
+use crate::loot::prime_destination as destination;
+
+// Repair older prime.json snapshots on read, before filtering or scheduling.
+fn reconcile_prime(games:Vec<Offer>)->Vec<Offer>{
+    let mut out:Vec<Offer>=Vec::new();
+    let mut covers=HashMap::new();
+    for mut g in games{
+        let title=loot::prime_title(&g.title);
+        if loot::image_url(&g.image).is_none(){
+            g.image=g.image_fallback.take().filter(|s|loot::image_url(s).is_some()).unwrap_or_default();
+        }
+        if !title.is_empty() && !g.image.is_empty(){covers.entry(title).or_insert_with(||g.image.clone());}
+        if let Some(old)=out.iter_mut().find(|o|loot::same(o,&g)){
+            if old.image.is_empty(){old.image=g.image;}
+            else if !g.image.is_empty() && old.image!=g.image && old.image_fallback.as_deref().unwrap_or("").is_empty(){
+                old.image_fallback=Some(g.image);
+            }
+            if old.ends.is_empty(){old.ends=g.ends;}
+            old.review|=g.review;
+        }else{out.push(g);}
+    }
+    for g in &mut out{
+        if g.image.is_empty(){
+            if let Some(url)=covers.get(&loot::prime_title(&g.title)){g.image=url.clone();}
+        }
+    }
+    out
 }
 const SOURCES:[&str;5]=["Epic","Steam","GOG","Epic","IndieGala"];
 fn enabled(p:&Panel,store:&str)->bool{if store==PRIME{return p.extra.loot_prime} !p.extra.loot_disabled.iter().any(|x|x==store)}
@@ -452,8 +474,8 @@ impl Loot {
                     if let Ok(mut feed)=serde_json::from_slice::<Feed>(&raw){
                         let mut snapshot=Snapshot{games:feed.games,..Default::default()};
                         snapshot.validate();
-                        feed.games=snapshot.games.into_iter().filter(|g|g.platform==PRIME && g.membership &&
-                            !g.owned && g.url.starts_with("https://luna.amazon.com/claims/")).collect();
+                        feed.games=reconcile_prime(snapshot.games.into_iter().filter(|g|g.platform==PRIME && g.membership &&
+                            !g.owned && g.url.starts_with("https://luna.amazon.com/claims/")).collect());
                         self.prime_status=serde_json::from_slice::<Value>(&raw).ok().and_then(|v|v["status"].as_str().map(str::to_owned)).unwrap_or_default();
                         self.art.failed.clear();self.prime=feed;
                         self.prime_stamp=stamp;self.sync_started=None;
@@ -1472,6 +1494,25 @@ fn store_settings_and_legacy_style(){
     p.extra.loot_interval=4;assert_eq!(interval(p),86400000);
 }
 
+#[test]
+fn prime_cache_merges_aliases_before_display_and_claims(){
+    let direct=Offer{id:"prime:catalog".into(),title:"Sample Game".into(),platform:PRIME.into(),
+        url:"https://luna.amazon.com/claims/home".into(),membership:true,..Default::default()};
+    let page=Offer{id:"prime:page".into(),title:"Sample  Game™".into(),
+        url:"https://luna.amazon.com/claims/sample-aga/dp/ID".into(),
+        image:"https://assets.twitchcdn.net/example.jpg".into(),..direct.clone()};
+    let partner=Offer{id:"prime:partner".into(),url:"https://luna.amazon.com/claims/sample-epic/dp/OTHER".into(),..direct.clone()};
+    assert!(loot::same(&direct,&page));
+    assert!(!loot::same(&direct,&partner));
+    for pair in [vec![direct.clone(),page.clone()],vec![page.clone(),direct.clone()]]{
+        let games=reconcile_prime(pair);
+        assert_eq!(games.len(),1);
+        assert_eq!(games[0].image,page.image);
+    }
+    let games=reconcile_prime(vec![direct,page.clone(),partner]);
+    assert_eq!(games.len(),2);
+    assert_eq!(games[1].image,page.image);
+}
 #[test]
 fn original_amazon_cover_keeps_signed_urls_intact(){
     let url="https://m.media-amazon.com/images/I/abc._SX256_.jpg";

@@ -1,3 +1,6 @@
+## 0.42.0-testing.17
+- Merge duplicate Luna catalog and page entries, including cached offers. Keep available artwork and match claim history across Amazon link variants. Separate redemption stores remain independently claimable.
+
 ## 0.42.0-testing.16
 - Use larger versions of the current and next featured covers while retaining the scrolling thumbnail cache.
 - Recover Luna artwork alongside claim actions and from matching image labels. Keep a backup image, try original Amazon artwork and replace unreadable cached files.

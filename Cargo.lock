@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "RustyFences"
-version = "0.42.0-testing.16"
+version = "0.42.0-testing.17"
 dependencies = [
  "base64",
  "jpeg-decoder",

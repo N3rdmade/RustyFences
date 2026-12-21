@@ -185,13 +185,26 @@ impl Snapshot {
 pub(crate) fn title_key(s: &str) -> String {
     s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
 }
+pub(crate) fn prime_title(s:&str)->String{
+    title_key(&s.replace(['™','®','©'],""))
+}
+pub(crate) fn prime_destination(o:&Offer)->&'static str{
+    let slug=o.url.split("/claims/").nth(1).unwrap_or("").split('/').next().unwrap_or("").to_ascii_lowercase();
+    if slug.ends_with("-epic")||slug.ends_with("-epic-games"){"Epic"}else if slug.ends_with("-gog"){"GOG"}
+    else if slug.ends_with("-microsoft"){"Microsoft"}else if slug.ends_with("-legacy"){"Legacy Games"}
+    else if slug.ends_with("-aga") || slug=="home"{"Amazon Games"}else{"Prime Gaming"}
+}
 pub fn same(a: &Offer, b: &Offer) -> bool {
     if a.id==b.id{return true}
     if a.platform!=b.platform{return false}
     if a.platform=="Prime Gaming"{
-        // The signed-in API and page cards can use different identifiers.
-        return a.url==b.url && !a.url.is_empty() &&
-            (!a.url.ends_with("/claims/home") || title_key(&a.title)==title_key(&b.title));
+        // Direct Amazon claims can appear as both /home and a product page.
+        // A matching title alone must never hide another store's entitlement.
+        if a.url==b.url && !a.url.is_empty() && !a.url.ends_with("/claims/home"){return true}
+        let dest=prime_destination(a);
+        let title=prime_title(&a.title);
+        return dest!="Prime Gaming" && dest==prime_destination(b) &&
+            !title.is_empty() && title==prime_title(&b.title);
     }
     title_key(&a.title)==title_key(&b.title)
 }
