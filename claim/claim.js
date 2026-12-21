@@ -83,6 +83,30 @@
       if (!match && /\balready in your steam library\b/.test(text)) return 'owned';
       if (titleMatches(document) && /^(?:in library\s*)?(?:this (?:game|product) is (?:already )?)?in your steam library[.!]?$/.test(text)) return 'owned';
     }
+    // Only a single Steam free-license form in this game's permanent giveaway
+    // panel. Let Steam submit its own form and wait for the ownership banner.
+    if (!request.started && !request.submitted && titleMatches(document)) {
+      const candidates = [];
+      for (const form of document.querySelectorAll('form[name^="add_to_cart_"]')) {
+        const id = /^add_to_cart_(\d+)$/.exec(form.getAttribute('name') || '')?.[1];
+        if (!id || clean(form.getAttribute('method')) !== 'post') continue;
+        const dest = new URL(form.getAttribute('action') || '', current);
+        if (dest.origin !== current.origin || !/^\/freelicense\/(?:addfreelicense\/?)?$/i.test(dest.pathname) ||
+            dest.search || dest.hash || dest.username || dest.password) continue;
+        if (form.querySelector('input[name="subid"]')?.value !== id) continue;
+        const panel = form.closest('.game_area_purchase_game');
+        if (!visible(panel) || !/free to keep|keep (?:it|this game|the game) forever/i.test(panel.innerText)) continue;
+        if (norm(panel.querySelector('h1,h2')?.innerText?.replace(/^(get|buy|play)\s+/i,'')) !== expected) continue;
+        if (clean(panel.querySelector('.discount_pct')?.innerText) !== '-100%' ||
+            !/^(free!?|\$0\.00)$/.test(clean(panel.querySelector('.discount_final_price')?.innerText))) continue;
+        const controls = Array.from(panel.querySelectorAll('a,button')).filter(b=>visible(b)&&buttonLabel(b)==='add to account');
+        if (controls.length===1 && panel.querySelectorAll('form').length===1) candidates.push(form);
+      }
+      if (candidates.length===1) {
+        HTMLFormElement.prototype.submit.call(candidates[0]);
+        return 'submitted';
+      }
+    }
   }
   return 'waiting';
 })(/*REQUEST*/)

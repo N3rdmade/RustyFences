@@ -313,3 +313,39 @@ fn usd_values(){
  assert_eq!(cents("$1,029.09"),Some(102909));assert_eq!(cents("Free"),None);
 }
 
+
+// Only the official freebie index. A product link and its matching freebie
+// artwork are required, never arbitrary links from descriptions or adverts.
+pub fn parse_indiegala(html:&str)->Option<Vec<Offer>>{
+    if !html.contains("products-col-inner"){return None}
+    let mut out=Vec::new();
+    for block in html.split("products-col-inner").skip(1).take(250){
+        let Some(link)=block.split("<a ").skip(1).filter_map(|s|s.split_once('>').map(|v|v.0))
+            .find(|s|s.contains("fit-click")).and_then(|tag|attr(tag,"href")) else{continue};
+        let Some(slug)=link.strip_prefix("https://freebies.indiegala.com/").or_else(||link.strip_prefix('/')) else{continue};
+        let slug=slug.trim_end_matches('/');
+        if slug.is_empty() || slug.len()>180 || !slug.bytes().all(|c|c.is_ascii_alphanumeric()||c==b'-'||c==b'_'){continue}
+        let Some(raw)=tag_text(block,"product-title") else{continue};
+        let title=clean(&entities(raw));
+        let Some(img)=attr(block,"data-img-src").map(entities) else{continue};
+        let Some((host,path))=image_url(&img) else{continue};
+        if !(host=="indiegala.com" || host.ends_with(".indiegala.com")){continue}
+        let Some(uuid)=path.split_once("imgs/devs/freebies/products/").and_then(|(_,v)|v.split('/').next()) else{continue};
+        if title.is_empty() || uuid.len()!=36 || !uuid.bytes().all(|c|c.is_ascii_hexdigit()||c==b'-'){continue}
+        let id=format!("indiegala:{slug}");
+        if out.iter().any(|o:&Offer|o.id==id){continue}
+        out.push(Offer{id,title,platform:"IndieGala".into(),url:format!("https://freebies.indiegala.com/{slug}"),image:img,..Default::default()});
+    }
+    (!out.is_empty()).then_some(out)
+}
+#[test]
+fn indiegala_checks_freebie_hosts_and_slugs(){
+    let card=r#"<div class="products-col-inner"><a class="fit-click" href="https://freebies.indiegala.com/title/"></a><div class="product-title">One &amp; Two</div><img data-img-src="https://cdn.indiegala.com/imgs/devs/freebies/products/01234567-1234-1234-1234-123456789abc/cover.jpg"></div>"#;
+    let items=parse_indiegala(&card.repeat(2)).unwrap();
+    assert_eq!(items.len(),1);
+    assert_eq!(items[0].title,"One & Two");
+    for bad in ["other.com","freebies.indiegala.com.bad.org"]{
+        assert!(parse_indiegala(&card.replace("freebies.indiegala.com",bad)).is_none());
+    }
+    assert!(parse_indiegala(&card.replace("/title/","/store/sale/")).is_none());
+}

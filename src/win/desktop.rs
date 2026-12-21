@@ -214,8 +214,8 @@ unsafe fn picker(h: HWND, pt: POINT, bounds: Option<Box2>) {
     } else if choice == 107 {
         p.extra.kind = crate::loot::KIND;
         p.title = "RustyLoot".into();
-        // Preserve the inherited fence style for Match Fence.
-        p.w = 410; p.h = 802; p.hover = false; p.rolled = false; p.radius = 16;
+        // Use the same inherited style as a regular fence.
+        p.w = 410; p.h = 802; p.hover = false; p.rolled = false;
     } else if choice > 100 {
         p.extra.kind = (choice - 100) as u8;
         p.title = "RustyFence · Monitor".into();

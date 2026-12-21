@@ -4,8 +4,10 @@ use std::path::Path;
 #[serde(default)]
 pub struct Extras {
     pub kind: u8,
-    // RustyLoot background only. Existing layouts default to Clear Glass.
-    pub loot_theme: u8,
+    pub loot_disabled: Vec<String>,
+    pub loot_list_only: bool,
+    pub loot_interval: u8,
+    pub loot_skip_dlc: bool,
     pub loot_claims: Vec<crate::loot::Claim>,
     pub labels: Vec<(PathBuf, String)>,
     pub desktop_pins: Vec<PathBuf>,

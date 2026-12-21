@@ -846,12 +846,12 @@ unsafe fn paint(h: HWND) {
                     palette.bar,
                     palette.bg,
                     opacity(palette.head),
-                    if p.extra.clear_body && !loot_widget::preset(p) {
+                    if p.extra.clear_body {
                         0
                     } else {
                         opacity(palette.body)
                     },
-                    if loot_widget::preset(p) { 0 } else { p.opt.name_transparency },
+                    p.opt.name_transparency,
                 )
             });
             let dial = state(h, |s| {
@@ -875,7 +875,7 @@ unsafe fn paint(h: HWND) {
                 for d in &s.p.panel.bars {
                     d.draw(pixels, w, b);
                 }
-                if s.p.panel.glass && s.p.extra.kind != crate::loot::KIND {
+                if s.p.panel.glass {
                     for x in 0..w as usize {
                         pixels[x] = raster::composite(0x56565656, pixels[x]);
                     }
@@ -2346,6 +2346,7 @@ pub unsafe fn run() {
         }
     }
     keep::migrate(&mut panels);
+    loot_widget::inherit_legacy(&mut panels);
     if panels.iter().any(|p| p.opt.source != 0) {
         sync::poll(true)
     }

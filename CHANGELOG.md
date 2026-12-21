@@ -1,3 +1,8 @@
+## 0.42.0-testing.10
+- RustyLoot follows the normal fence theme. Remove the extra background layer, preserve the layout and replace the icons.
+- Add public IndieGala discovery and manual claims, the Prime Gaming offers window and a local encrypted list for manually saved codes.
+- Add store selection, list-only mode, check intervals and a Steam DLC filter. Try an exact free Steam license form on user-initiated claims and wait for ownership.
+
 ## 0.42.0-testing.9
 - RustyLoot uses a featured game, compact rows, store icons, crossed-out prices and a countdown. Switch between Clear Glass, Midnight and Match Fence in the cog.
 - Resize covers for their displayed role, release offscreen covers and avoid rereading unchanged history. Keep claim verification and store filters.

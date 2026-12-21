@@ -15,3 +15,20 @@ assert.equal(run(owned.replace('Example Express','Another Game')),'waiting');
 assert.equal(run('Add to library'),'waiting');
 
 assert.equal(run('IN LIBRARY\nAlready in your Steam library.'),'owned');
+function trySteam(action,price='$0.00',label='Get Example Express',duplicate=false) {
+ let sent=0;
+ const text=innerText=>({innerText,getClientRects:()=>[1],getAttribute:()=>null});
+ const panel={...text('Free to keep'),
+  querySelector:s=>text(s==='h1,h2'?label:s==='.discount_pct'?'-100%':price),
+  querySelectorAll:s=>s==='form'?[form]:[text('Add to Account')]};
+ const form={getAttribute:k=>({name:'add_to_cart_22',method:'post',action})[k],
+  querySelector:()=>({value:'22'}),closest:()=>panel};
+ const document={title:'Example Express on Steam',querySelectorAll:s=>s.startsWith('form')?(duplicate?[form,form]:[form]):[]};
+ const result=vm.runInNewContext(code.replace('/*REQUEST*/',JSON.stringify(request)),{URL,document,location:{href:request.url},
+   HTMLFormElement:{prototype:{submit(){sent++;}}}});
+ return [result,sent];
+}
+assert.deepEqual(trySteam('/freelicense/'),['submitted',1]);
+for(const args of [['/cart/'],['https://example.org/freelicense/'],['/freelicense/','$1.99'],['/freelicense/','Free','Other Game'],['/freelicense/','Free',undefined,true]]){
+ assert.deepEqual(trySteam(...args),['waiting',0]);
+}

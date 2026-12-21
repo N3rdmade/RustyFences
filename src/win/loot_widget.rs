@@ -121,7 +121,12 @@ unsafe fn draw_art(dc:HDC,art:&Art,x:i32,y:i32,w:i32,h:i32){
         art.pixels.as_ptr().cast(),&info,DIB_RGB_COLORS,SRCCOPY);
 }
 
-const STORES:[&str;4]=["All stores","Epic","Steam","GOG"];
+const STORES:[&str;5]=["All stores","Epic","Steam","GOG","IndieGala"];
+const SOURCES:[&str;5]=["Epic","Steam","GOG","Epic","IndieGala"];
+fn enabled(p:&Panel,store:&str)->bool{!p.extra.loot_disabled.iter().any(|x|x==store)}
+fn interval(p:&Panel)->u64{
+    [1,2,12,24,48].get(p.extra.loot_interval as usize).copied().unwrap_or(1)*POLL
+}
 #[derive(Clone,Default,serde::Serialize,serde::Deserialize)]
 struct Feed {checked:u64, games:Vec<Offer>}
 fn feed_file(i:usize)->PathBuf{directory().join(format!("feed-{i}.json"))}
@@ -129,6 +134,10 @@ fn fetch_store(i:usize)->Option<Vec<Offer>>{
     match i{
         0=>fetch_epic(),
         3=>epic_search(),
+        4=>{
+            let data=net::get("freebies.indiegala.com","/",5*1024*1024,true).ok()?;
+            loot::parse_indiegala(&String::from_utf8_lossy(&data))
+        },
         1=>{
             let mut result=Vec::new();
             let mut ok=false;
@@ -172,15 +181,14 @@ fn fetch_store(i:usize)->Option<Vec<Offer>>{
 }
 #[derive(Default)]
 pub struct Loot{
-    feeds:[Feed;4],
+    feeds:[Feed;5],
     loaded:bool,
     rx:Option<Receiver<(usize,Option<Vec<Offer>>)>>,
     remaining:usize,
-    failures:[bool;4],
+    failures:[bool;5],
     art_rx:Option<Receiver<((String,bool),Option<Art>)>>,
     art:HashMap<(String,bool),Option<Art>>,
     view:Option<(usize,usize,usize,i32,i32)>,
-    pub(super) blur_failed:bool,
     stamps:Option<[Option<SystemTime>;4]>,
     minute:u64,
     next:u64,
@@ -225,11 +233,11 @@ impl Loot {
         let minute=unix_now()/60;
         let mut changed=self.minute!=minute;
         self.minute=minute;
-        if changed && self.feeds[0].games.iter().any(|o|timestamp(if o.upcoming{&o.starts}else{&o.ends}).is_some_and(|t|t<=unix_now()&&t>self.feeds[0].checked)) && self.next>now+RETRY {self.next=0;}
+        if changed && enabled(p,"Epic") && self.feeds[0].games.iter().any(|o|timestamp(if o.upcoming{&o.starts}else{&o.ends}).is_some_and(|t|t<=unix_now()&&t>self.feeds[0].checked)) && self.next>now+RETRY {self.next=0;}
         if !self.loaded{
             self.loaded=true;
             self.prices=fs::read(directory().join("values.json")).ok().and_then(|v|serde_json::from_slice(&v).ok()).unwrap_or_default();
-            for i in 0..4 {
+            for i in 0..SOURCES.len() {
                 if let Ok(data)=fs::read(feed_file(i)){
                     if data.len()<2*1024*1024{
                         if let Ok(mut feed)=serde_json::from_slice::<Feed>(&data){
@@ -277,16 +285,19 @@ impl Loot {
             }
         }
         if self.rx.is_some()&&self.remaining==0{
-            self.rx=None;self.next=now+if self.failures.iter().any(|v|*v){RETRY}else{POLL};changed=true;
+            self.rx=None;
+            if self.next!=0{self.next=now+if self.failures.iter().any(|v|*v){RETRY}else{interval(p)};}
+            changed=true;
         }
         if self.rx.is_none()&&now>=self.next{
             let(tx,rx)=mpsc::channel();self.remaining=0;
-            for i in 0..4{
+            for i in 0..SOURCES.len(){
+                if !enabled(p,SOURCES[i]){self.failures[i]=false;continue}
                 let tx=tx.clone();
                 if std::thread::Builder::new().name(format!("rustyloot-store-{i}")).spawn(move||{let _=tx.send((i,fetch_store(i)));}).is_ok(){self.remaining+=1;}
                 else{self.failures[i]=true;}
             }
-            self.rx=Some(rx);self.next=now+POLL;changed=true;
+            self.rx=Some(rx);self.next=now+interval(p);changed=true;
         }
         if let Some(rx)=&self.art_rx{
             match rx.try_recv(){
@@ -351,12 +362,14 @@ impl Loot {
         }
         dedup
     }
-    fn offers(&self,upcoming:bool)->Vec<Offer>{
+    fn offers(&self,p:&Panel,upcoming:bool)->Vec<Offer>{
         let mut out:Vec<Offer>=Vec::new();
-        for f in &self.feeds{
+        for (i,f) in self.feeds.iter().enumerate(){
+            if !enabled(p,SOURCES[i]){continue}
             // Never offer an indefinite Steam listing after its cache is stale.
-            if f.checked==0||unix_now().saturating_sub(f.checked)>3600{continue}
+            if f.checked==0||unix_now().saturating_sub(f.checked)>(interval(p)/1000+1800){continue}
             for o in &f.games{
+                if !enabled(p,&o.platform) || (p.extra.loot_skip_dlc && o.platform=="Steam" && o.title.starts_with("DLC · ")){continue}
                 let active=timestamp(&o.starts).map_or(true,|t|t<=unix_now());
                 if timestamp(&o.ends).is_some_and(|t|t<=unix_now()){continue}
                 if o.upcoming && active {continue} // refresh before presenting as available
@@ -369,11 +382,11 @@ impl Loot {
         out.sort_by_key(|o|(o.platform!="Epic",if upcoming{o.starts.clone()}else if o.ends.is_empty(){"9999".into()}else{o.ends.clone()},o.title.clone()));out
     }
     fn list(&self,p:&Panel)->Vec<Offer>{
-        self.filtered(&self.history(p))
+        self.filtered(p,&self.history(p))
     }
-    fn filtered(&self,history:&[Claim])->Vec<Offer>{
+    fn filtered(&self,p:&Panel,history:&[Claim])->Vec<Offer>{
         let mut items=if self.tab==2{history.iter().map(|c|c.offer.clone()).collect::<Vec<_>>()}else{
-            let mut list=self.offers(self.tab==1);
+            let mut list=self.offers(p,self.tab==1);
             if self.tab==0{list.retain(|o|!history.iter().any(|c|loot::same(o,&c.offer)));}
             list
         };
@@ -388,12 +401,34 @@ unsafe fn text_px(dc:HDC,s:&str,mut r:RECT,color:u32,size:i32,bold:bool,center:b
     SelectObject(dc,old);DeleteObject(f);
 }
 fn store(o:&Offer)->&str{if o.platform=="Epic"{"Epic Games"}else{&o.platform}}
-pub(super) fn preset(p:&Panel)->bool {
-    p.extra.kind==loot::KIND && p.extra.loot_theme<2
-}
-pub(super) fn colors(theme:u8,fallback:bool)->style::Colors {
-    let (bg,t)=if theme==1 {(0x101725,8)} else {(0x172e50,if fallback {35}else{53})};
-    style::Colors{bg,bar:bg,head:t,body:t,fg:0xf7faff,accent:0xa3fbd1}
+// Early builds overwrote the user's background with a fixed navy snapshot.
+// Only migrate that exact old default. Preserve dimensions, position and controls.
+pub(super) fn inherit_legacy(panels:&mut [Panel]){
+    let mut source=Panel::default();
+    if let Some(p)=panels.iter().find(|p|p.extra.kind==0 && !p.extra.chain){
+        source.copy_style(p);
+        source.panel.light=p.panel.light;
+    }
+    fn visit(p:&mut Panel,source:&Panel){
+        if p.extra.kind==loot::KIND && p.opt.source==0 && p.transparency==0 &&
+            p.body_transparency==Some(0) && !p.opt.follow_alpha && !p.panel.glass &&
+            p.opt.snapshot.is_some_and(|c|c.bg==0x10141d && c.bar==0x10141d &&
+                c.accent==0x77e3ab && c.fg==0xf4f6fb && c.head==0 && c.body==0){
+            p.theme=source.theme;
+            p.transparency=source.transparency;
+            p.body_transparency=source.body_transparency;
+            p.black_body=source.black_body;
+            p.extra.clear_body=source.extra.clear_body;
+            p.extra.acrylic=source.extra.acrylic;
+            p.panel.glass=source.panel.glass;
+            p.panel.light=source.panel.light;
+            p.opt.source=source.opt.source;
+            p.opt.snapshot=source.opt.snapshot;
+            p.opt.follow_alpha=source.opt.follow_alpha;
+        }
+        for tab in &mut p.panel.pages{visit(tab,source);}
+    }
+    for p in panels{visit(p,&source);}
 }
 pub(super) fn custom_header(s:&State,b:i32)->bool{
     s.p.extra.kind==loot::KIND && s.p.tab_count()==1 && s.p.panel.side==0 &&
@@ -405,16 +440,30 @@ thread_local! {
 }
 fn glyph(key:&str,col:u32,size:i32)->Vec<u32>{
     let shape=match key{
-        "gift"=>r#"<rect x="2" y="8" width="20" height="4" rx="1"/><path d="M3.5 12v8q0 2 2 2h13q2 0 2-2v-8M12 8v14M12 8C11 1 5 1 5 5Q5 8 12 8C13 1 19 1 19 5Q19 8 12 8Z"/>"#,
-        "refresh"=>r#"<path d="M21 4v6h-6M3 20v-6h6M4 9a8.6 8.6 0 0 1 14-3l3 4M20 15a8.6 8.6 0 0 1-14 3l-3-4"/>"#,
-        "gear"=>r#"<path d="M9 4l1-2h4l1 2 2 1 2.5-.3 2 3.6L20 10v4l1.5 1.7-2 3.6L17 19l-2 1-1 2h-4l-1-2-2-1-2.5.3-2-3.6L4 14v-4L2.5 8.3l2-3.6L7 5Z"/><circle cx="12" cy="12" r="3.3"/>"#,
-        "check"=>r#"<path d="M4 12l5 5L20 5"/>"#,
-        "checked"=>r#"<circle cx="12" cy="12" r="10"/><path d="M7 12l3 3 7-7"/>"#,
-        "down"=>r#"<path d="M5 9l7 7 7-7"/>"#,
-        "clock"=>r#"<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>"#,
-        "Steam"=>r##"<circle fill="currentColor" stroke="none" cx="12" cy="12" r="11.5"/><g stroke="#182337" stroke-width="2.2"><path d="M1 13l7 3M9 14l5-6 3 3-6 6"/><circle cx="16" cy="8" r="3.6"/><circle cx="8" cy="16" r="2.4"/></g>"##,
-        "Epic"=>r#"<path stroke="none" fill="currentColor" d="M3 1h18q2 0 2 2v16l-11 4-11-4V3q0-2 2-2Z"/>"#,
-        "GOG"=>r#"<rect fill="currentColor" stroke="none" x="0" y="3" width="24" height="18" rx="3"/>"#,
+        "gear"=>r##"<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" />
+  <circle cx="12" cy="12" r="3" />"##,
+        "gift"=>r##"<path d="M12 7v14" />
+  <path d="M20 11v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8" />
+  <path d="M7.5 7a1 1 0 0 1 0-5A4.8 8 0 0 1 12 7a4.8 8 0 0 1 4.5-5 1 1 0 0 1 0 5" />
+  <rect x="3" y="7" width="18" height="4" rx="1" />"##,
+        "clock"=>r##"<circle cx="12" cy="12" r="10" />
+  <path d="M12 6v6l4 2" />"##,
+        "check"=>r##"<path d="M20 6 9 17l-5-5" />"##,
+        "checked"=>r##"<circle cx="12" cy="12" r="10" />
+  <path d="m16 9-5.5 5.5L8 12" />"##,
+        "down"=>r##"<path d="m6 9 6 6 6-6" />"##,
+        "refresh"=>r##"<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+  <path d="M21 3v5h-5" />
+  <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+  <path d="M8 16H3v5" />"##,
+        "IndieGala"=>r##"<line x1="6" x2="10" y1="11" y2="11" />
+  <line x1="8" x2="8" y1="9" y2="13" />
+  <line x1="15" x2="15.01" y1="12" y2="12" />
+  <line x1="18" x2="18.01" y1="10" y2="10" />
+  <path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59l-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258q-.01-.075-.017-.151A4 4 0 0 0 17.32 5" />"##,
+        "Steam"=>r##"<g fill="currentColor" stroke="none"><path d="M11.979 0C5.678 0 .511 4.86.022 11.037l6.432 2.658c.545-.371 1.203-.59 1.912-.59.063 0 .125.004.188.006l2.861-4.142V8.91c0-2.495 2.028-4.524 4.524-4.524 2.494 0 4.524 2.031 4.524 4.527s-2.03 4.525-4.524 4.525h-.105l-4.076 2.911c0 .052.004.105.004.159 0 1.875-1.515 3.396-3.39 3.396-1.635 0-3.016-1.173-3.331-2.727L.436 15.27C1.862 20.307 6.486 24 11.979 24c6.627 0 11.999-5.373 11.999-12S18.605 0 11.979 0zM7.54 18.21l-1.473-.61c.262.543.714.999 1.314 1.25 1.297.539 2.793-.076 3.332-1.375.263-.63.264-1.319.005-1.949s-.75-1.121-1.377-1.383c-.624-.26-1.29-.249-1.878-.03l1.523.63c.956.4 1.409 1.5 1.009 2.455-.397.957-1.497 1.41-2.454 1.012H7.54zm11.415-9.303c0-1.662-1.353-3.015-3.015-3.015-1.665 0-3.015 1.353-3.015 3.015 0 1.665 1.35 3.015 3.015 3.015 1.663 0 3.015-1.35 3.015-3.015zm-5.273-.005c0-1.252 1.013-2.266 2.265-2.266 1.249 0 2.266 1.014 2.266 2.266 0 1.251-1.017 2.265-2.266 2.265-1.253 0-2.265-1.014-2.265-2.265z"/></g>"##,
+        "Epic"=>r##"<g fill="currentColor" stroke="none"><path d="M3.537 0C2.165 0 1.66.506 1.66 1.879V18.44a4.262 4.262 0 00.02.433c.031.3.037.59.316.92.027.033.311.245.311.245.153.075.258.13.43.2l8.335 3.491c.433.199.614.276.928.27h.002c.314.006.495-.071.928-.27l8.335-3.492c.172-.07.277-.124.43-.2 0 0 .284-.211.311-.243.28-.33.285-.621.316-.92a4.261 4.261 0 00.02-.434V1.879c0-1.373-.506-1.88-1.878-1.88zm13.366 3.11h.68c1.138 0 1.688.553 1.688 1.696v1.88h-1.374v-1.8c0-.369-.17-.54-.523-.54h-.235c-.367 0-.537.17-.537.539v5.81c0 .369.17.54.537.54h.262c.353 0 .523-.171.523-.54V8.619h1.373v2.143c0 1.144-.562 1.71-1.7 1.71h-.694c-1.138 0-1.7-.566-1.7-1.71V4.82c0-1.144.562-1.709 1.7-1.709zm-12.186.08h3.114v1.274H6.117v2.603h1.648v1.275H6.117v2.774h1.74v1.275h-3.14zm3.816 0h2.198c1.138 0 1.7.564 1.7 1.708v2.445c0 1.144-.562 1.71-1.7 1.71h-.799v3.338h-1.4zm4.53 0h1.4v9.201h-1.4zm-3.13 1.235v3.392h.575c.354 0 .523-.171.523-.54V4.965c0-.368-.17-.54-.523-.54zm-3.74 10.147a1.708 1.708 0 01.591.108 1.745 1.745 0 01.49.299l-.452.546a1.247 1.247 0 00-.308-.195.91.91 0 00-.363-.068.658.658 0 00-.28.06.703.703 0 00-.224.163.783.783 0 00-.151.243.799.799 0 00-.056.299v.008a.852.852 0 00.056.31.7.7 0 00.157.245.736.736 0 00.238.16.774.774 0 00.303.058.79.79 0 00.445-.116v-.339h-.548v-.565H7.37v1.255a2.019 2.019 0 01-.524.307 1.789 1.789 0 01-.683.123 1.642 1.642 0 01-.602-.107 1.46 1.46 0 01-.478-.3 1.371 1.371 0 01-.318-.455 1.438 1.438 0 01-.115-.58v-.008a1.426 1.426 0 01.113-.57 1.449 1.449 0 01.312-.46 1.418 1.418 0 01.474-.309 1.58 1.58 0 01.598-.111 1.708 1.708 0 01.045 0zm11.963.008a2.006 2.006 0 01.612.094 1.61 1.61 0 01.507.277l-.386.546a1.562 1.562 0 00-.39-.205 1.178 1.178 0 00-.388-.07.347.347 0 00-.208.052.154.154 0 00-.07.127v.008a.158.158 0 00.022.084.198.198 0 00.076.066.831.831 0 00.147.06c.062.02.14.04.236.061a3.389 3.389 0 01.43.122 1.292 1.292 0 01.328.17.678.678 0 01.207.24.739.739 0 01.071.337v.008a.865.865 0 01-.081.382.82.82 0 01-.229.285 1.032 1.032 0 01-.353.18 1.606 1.606 0 01-.46.061 2.16 2.16 0 01-.71-.116 1.718 1.718 0 01-.593-.346l.43-.514c.277.223.578.335.9.335a.457.457 0 00.236-.05.157.157 0 00.082-.142v-.008a.15.15 0 00-.02-.077.204.204 0 00-.073-.066.753.753 0 00-.143-.062 2.45 2.45 0 00-.233-.062 5.036 5.036 0 01-.413-.113 1.26 1.26 0 01-.331-.16.72.72 0 01-.222-.243.73.73 0 01-.082-.36v-.008a.863.863 0 01.074-.359.794.794 0 01.214-.283 1.007 1.007 0 01.34-.185 1.423 1.423 0 01.448-.066 2.006 2.006 0 01.025 0zm-9.358.025h.742l1.183 2.81h-.825l-.203-.499H8.623l-.198.498h-.81zm2.197.02h.814l.663 1.08.663-1.08h.814v2.79h-.766v-1.602l-.711 1.091h-.016l-.707-1.083v1.593h-.754zm3.469 0h2.235v.658h-1.473v.422h1.334v.61h-1.334v.442h1.493v.658h-2.255zm-5.3.897l-.315.793h.624zm-1.145 5.19h8.014l-4.09 1.348z"/></g>"##,
+        "GOG"=>r##"<g fill="currentColor" stroke="none"><path d="M7.15 15.24H4.36a.4.4 0 0 0-.4.4v2c0 .21.18.4.4.4h2.8v1.32h-3.5c-.56 0-1.02-.46-1.02-1.03v-3.39c0-.56.46-1.02 1.03-1.02h3.48v1.32zM8.16 11.54c0 .58-.47 1.05-1.05 1.05H2.63v-1.35h3.78a.4.4 0 0 0 .4-.4V6.39a.4.4 0 0 0-.4-.4H4.39a.4.4 0 0 0-.41.4v2.02c0 .23.18.4.4.4H6v1.35H3.68c-.58 0-1.05-.46-1.05-1.04V5.68c0-.57.47-1.04 1.05-1.04H7.1c.58 0 1.05.47 1.05 1.04v5.86zM21.36 19.36h-1.32v-4.12h-.93a.4.4 0 0 0-.4.4v3.72h-1.33v-4.12h-.93a.4.4 0 0 0-.4.4v3.72h-1.33v-4.42c0-.56.46-1.02 1.03-1.02h5.61v5.44zM21.37 11.54c0 .58-.47 1.05-1.05 1.05h-4.48v-1.35h3.78a.4.4 0 0 0 .4-.4V6.39a.4.4 0 0 0-.4-.4h-2.03a.4.4 0 0 0-.4.4v2.02c0 .23.18.4.4.4h1.62v1.35H16.9c-.58 0-1.05-.46-1.05-1.04V5.68c0-.57.47-1.04 1.05-1.04h3.43c.58 0 1.05.47 1.05 1.04v5.86zM13.72 4.64h-3.44c-.58 0-1.04.47-1.04 1.04v3.44c0 .58.46 1.04 1.04 1.04h3.44c.57 0 1.04-.46 1.04-1.04V5.68c0-.57-.47-1.04-1.04-1.04m-.3 1.75v2.02a.4.4 0 0 1-.4.4h-2.03a.4.4 0 0 1-.4-.4V6.4c0-.22.17-.4.4-.4H13c.23 0 .4.18.4.4zM12.63 13.92H9.24c-.57 0-1.03.46-1.03 1.02v3.39c0 .57.46 1.03 1.03 1.03h3.39c.57 0 1.03-.46 1.03-1.03v-3.39c0-.56-.46-1.02-1.03-1.02m-.3 1.72v2a.4.4 0 0 1-.4.4v-.01H9.94a.4.4 0 0 1-.4-.4v-1.99c0-.22.18-.4.4-.4h2c.22 0 .4.18.4.4zM23.49 1.1a1.74 1.74 0 0 0-1.24-.52H1.75A1.74 1.74 0 0 0 0 2.33v19.34a1.74 1.74 0 0 0 1.75 1.75h20.5A1.74 1.74 0 0 0 24 21.67V2.33c0-.48-.2-.92-.51-1.24m0 20.58a1.23 1.23 0 0 1-1.24 1.24H1.75A1.23 1.23 0 0 1 .5 21.67V2.33a1.23 1.23 0 0 1 1.24-1.24h20.5a1.24 1.24 0 0 1 1.24 1.24v19.34z"/></g>"##,
         _=>return vec![]
     };
     let xml=format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" color="#{col:06x}" fill="none" stroke="#{col:06x}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">{shape}</svg>"##);
@@ -499,12 +548,8 @@ fn card_positions(a:&Loot,p:&Panel,b:i32,list:&[Offer])->Vec<(usize,RECT,bool)>{
     out
 }
 unsafe fn brand(dc:HDC,c:&Canvas,o:&Offer,x:i32,y:i32,right:i32,fg:u32){
-    let name=match o.platform.as_str(){"Epic"=>"Epic","GOG"=>"GOG",_=>"Steam"};
-    c.icon(name,x,y,21,0xf7faff);
-    if name!="Steam" {
-        let label=if name=="Epic"{"EPIC"}else{"GOG"};
-        text_px(dc,label,rect(x,y,x+21,y+20),0x121d31,8,true,true,false);
-    }
+    let name=match o.platform.as_str(){"Epic"=>"Epic","GOG"=>"GOG","Steam"=>"Steam",_=>"IndieGala"};
+    c.icon(name,x,y,21,fg);
     text_px(dc,store(o),rect(x+25,y-1,right,y+22),fg,13,false,false,false);
 }
 unsafe fn price(dc:HDC,o:&Offer,x:i32,y:i32,right:i32,fg:u32,muted:u32,size:i32){
@@ -528,8 +573,8 @@ pub unsafe fn draw(dc:HDC,s:&State,w:i32,b:i32,fg:u32,bits:*mut u32){
     let edge=ink(fg,86);let rule=ink(fg,59);
     let narrow=w<365;
     let history=a.history(p);
-    let list=a.filtered(&history);
-    let available=a.offers(false).iter().filter(|o|!history.iter().any(|c|loot::same(o,&c.offer))).count();
+    let list=a.filtered(p,&history);
+    let available=a.offers(p,false).iter().filter(|o|!history.iter().any(|c|loot::same(o,&c.offer))).count();
     let labels=[format!("Available  {available}"),"Upcoming".into(),"History".into()];
     let custom=custom_header(s,b);
     if custom{
@@ -542,7 +587,7 @@ pub unsafe fn draw(dc:HDC,s:&State,w:i32,b:i32,fg:u32,bits:*mut u32){
     let iy=if custom{19}else{HEADER+3};
     c.icon("refresh",w-78,iy,22,fg);c.icon("gear",w-39,iy,22,fg);
     let tabs=rect(14,74,w-14,111);
-    c.pane(tabs,11,ink(if dark{0x061121}else{0xffffff},62),edge);
+    c.pane(tabs,11,ink(fg,12),edge);
     let step=(w-28)/3;
     for(i,t)in labels.iter().enumerate(){
         let l=14+i as i32*step;
@@ -552,7 +597,7 @@ pub unsafe fn draw(dc:HDC,s:&State,w:i32,b:i32,fg:u32,bits:*mut u32){
         text_px(dc,t,r,fg,if w<320{12}else if narrow{14}else{16},i==a.tab,true,false);
     }
     text_px(dc,STORES[a.store],rect(22,114,92,157),fg,15,false,false,false);
-    c.icon("down",if a.store==0{91}else{69},128,16,fg);
+    c.icon("down",if a.store==0 || a.store==4{91}else{69},128,16,fg);
     if a.tab==0{
         c.icon("check",w-127,127,17,fg);
         text_px(dc,"Free to keep",rect(w-105,114,w-12,157),fg,15,false,false,false);
@@ -562,7 +607,7 @@ pub unsafe fn draw(dc:HDC,s:&State,w:i32,b:i32,fg:u32,bits:*mut u32){
     let positions=card_positions(a,p,b,&list);
     if positions.is_empty(){
         let msg=if !list.is_empty(){"Resize to show games"}else if a.tab==2{"No claims recorded yet"}else if a.rx.is_some(){"Checking the stores…"}
-            else if a.failures.iter().all(|x|*x){"Stores unavailable — use refresh"}
+            else if SOURCES.iter().all(|name|!enabled(p,name)){"Enable a store in settings"}else if SOURCES.iter().enumerate().all(|(i,name)|!enabled(p,name)||a.failures[i]){"Stores unavailable — use refresh"}
             else if a.tab==1{"No announced giveaways"}else{"No verified free games found"};
         let bottom=b-if a.tab==0{FOOT}else{38};
         if bottom>TOP+20{text_px(dc,msg,rect(12,TOP,w-12,(TOP+45).min(bottom)),fg,15,true,true,false);}
@@ -573,7 +618,7 @@ pub unsafe fn draw(dc:HDC,s:&State,w:i32,b:i32,fg:u32,bits:*mut u32){
         let (button,label)=if full{
             let info=if narrow{132}else{150};
             let y=r.bottom-info;
-            c.pane(r,11,ink(if dark{0x10162c}else{0xffffff},if p.extra.loot_theme==1{151}else{71}),rule);
+            c.pane(r,11,ink(fg,10),rule);
             artwork(dc,a,o,rect(r.left+1,r.top+1,r.right-1,y),0x293654,true);
             let x=r.left+17;
             text_px(dc,&o.title,rect(x,y+1,r.right-10,y+38),fg,if narrow{24}else{27},true,false,false);
@@ -584,7 +629,7 @@ pub unsafe fn draw(dc:HDC,s:&State,w:i32,b:i32,fg:u32,bits:*mut u32){
             text_px(dc,&countdown(&o.ends,false),rect(x+23,t,mid-3,t+24),fg,if narrow{13}else{15},false,false,false);
             c.pane(rect(mid,t+3,mid+1,t+21),0,0,edge);
             price(dc,o,mid+if narrow{14}else{30},t,r.right-6,fg,muted,if narrow{14}else{16});
-            (rect(r.left+12,r.bottom-if narrow{44}else{52},r.right-12,r.bottom-10),if retry{"Unverified · Retry claim"}else{"Claim game"})
+            (rect(r.left+12,r.bottom-if narrow{44}else{52},r.right-12,r.bottom-10),if p.extra.loot_list_only{"Open store"}else if retry{"Unverified · Retry claim"}else{"Claim game"})
         }else{
             let y=r.top;
             let height=r.bottom-r.top;
@@ -609,7 +654,7 @@ pub unsafe fn draw(dc:HDC,s:&State,w:i32,b:i32,fg:u32,bits:*mut u32){
                 "Details"
             }else{
                 price(dc,o,x,r.bottom-31,r.right,fg,muted,if narrow{13}else{15});
-                if retry{"Retry"}else{"Claim"}
+                if p.extra.loot_list_only{"Open"}else if retry{"Retry"}else{"Claim"}
             };
             (rect(r.right-bw,by,r.right,by+32),label)
         };
@@ -623,7 +668,7 @@ pub unsafe fn draw(dc:HDC,s:&State,w:i32,b:i32,fg:u32,bits:*mut u32){
         c.pane(r,11,ink(color,if list.is_empty(){8}else{30}),ink(color,if list.is_empty(){60}else{242}));
         let n=if w<320{13}else if narrow{15}else{17};
         c.icon("gift",w/2-(n*6+20),r.top+11,23,fg);
-        text_px(dc,"Claim all available games",rect(r.left+29,r.top,r.right,r.bottom),fg,n,true,true,false);
+        text_px(dc,if p.extra.loot_list_only{"Refresh available games"}else{"Claim all available games"},rect(r.left+29,r.top,r.right,r.bottom),fg,n,true,true,false);
     }
     if b>TOP+34{
         let mut checked=false;
@@ -632,8 +677,9 @@ pub unsafe fn draw(dc:HDC,s:&State,w:i32,b:i32,fg:u32,bits:*mut u32){
             let total=loot::dollars(prices.iter().sum());
             if prices.len()==list.len(){format!("{} claims · Value {total}",list.len())}else{format!("{} claims · {total} known · {} unpriced",list.len(),list.len()-prices.len())}
         }else if a.rx.is_some(){format!("Checking stores…  {}",a.remaining)}
-            else if a.failures.iter().any(|x|*x){let names=(0..4).filter(|i|a.failures[*i]).map(|i|["Epic","Steam","GOG","Epic search"][i]).collect::<Vec<_>>().join(", ");format!("Unavailable: {names} · Refresh to retry")}
-            else if let Some(t)=a.feeds.iter().map(|f|f.checked).filter(|t|*t>0).min(){
+            else if a.failures.iter().any(|x|*x){let names=(0..SOURCES.len()).filter(|i|a.failures[*i] && enabled(p,SOURCES[*i])).map(|i|["Epic","Steam","GOG","Epic search","IndieGala"][i]).collect::<Vec<_>>().join(", ");format!("Unavailable: {names} · Refresh to retry")}
+            else if SOURCES.iter().all(|name|!enabled(p,name)){"Store checks paused".into()}
+            else if let Some(t)=a.feeds.iter().enumerate().filter(|(i,_)|enabled(p,SOURCES[*i])).map(|(_,f)|f.checked).filter(|t|*t>0).min(){
                 checked=true;
                 let m=unix_now().saturating_sub(t)/60;
                 if m==0{"Checked just now".into()}else{format!("Checked {m} min ago")}
@@ -641,7 +687,7 @@ pub unsafe fn draw(dc:HDC,s:&State,w:i32,b:i32,fg:u32,bits:*mut u32){
         if checked{c.icon("checked",w/2-74,b-29,17,fg);}
         text_px(dc,&msg,rect(if checked{34}else{12},b-39,w-12,b-3),muted,13,false,true,false);
     }
-    if p.panel.side==0 && !s.up_now{c.pane(rect(0,0,w,b),p.radius,0,ink(fg,113));}
+    
 }
 
 fn launch_claim(h:HWND,games:Vec<Offer>,login:Option<&str>){
@@ -659,44 +705,58 @@ fn launch_claim(h:HWND,games:Vec<Offer>,login:Option<&str>){
 }
 unsafe fn settings(h:HWND){
     let mut menu=flyout::Menu::default();
-    let mode=state(h,|s|s.p.extra.loot_theme);
-    menu.add(106,"Clear Glass",mode==0);
-    menu.add(107,"Midnight",mode==1);
-    menu.add(108,"Match Fence",mode>=2);
+    let (only,skip)=state(h,|s|(s.p.extra.loot_list_only,s.p.extra.loot_skip_dlc));
+    menu.add(106,"List only, don’t claim",only);
+    menu.add(107,"Stores to check…",false);
+    menu.add(108,"Check frequency…",false);
+    menu.add(109,"Skip Steam DLC",skip);
     menu.divider();
+    menu.add(110,"Manual codes…",false);
+    menu.add(111,"Prime Gaming offers…",false);
+    menu.divider();
+    menu.add(112,"Sign in / manage IndieGala",false);
     menu.add(101,"Sign in / manage Epic Games",false);
     menu.add(102,"Sign in / manage Steam",false);
     menu.add(103,"Sign in / manage GOG",false);
     menu.divider();menu.add(104,"Refresh giveaways",false);
     menu.add(105,"About claim history",false);
     match tools::popup(h,menu){
-        choice @ 106..=108=>{
-            // Older Testing builds forced a solid navy snapshot on every Loot fence.
-            // On first Match, inherit only the background settings from a regular fence.
-            let source=if choice==108 && state(h,|s|s.p.opt.snapshot.is_some_and(|c|
-                c.bg==0x10141d && c.bar==0x10141d && c.accent==0x77e3ab && c.fg==0xf4f6fb)) {
-                WINDOWS.with(|v|v.borrow().iter().find(|(_,s)|s.p.extra.kind==0 && !s.p.extra.chain).map(|(_,s)|s.p.clone()))
-            }else{None};
-            state(h,|s|{
-                if let Some(src)=source{
-                    s.p.theme=src.theme;
-                    s.p.transparency=src.transparency;
-                    s.p.body_transparency=src.body_transparency;
-                    s.p.black_body=src.black_body;
-                    s.p.extra.clear_body=src.extra.clear_body;
-                    s.p.panel.glass=src.panel.glass;
-                    s.p.panel.light=src.panel.light;
-                    s.p.extra.acrylic=src.extra.acrylic;
-                    s.p.opt.source=src.opt.source;
-                    s.p.opt.snapshot=src.opt.snapshot;
-                    s.p.opt.follow_alpha=src.opt.follow_alpha;
+        choice @ 106..=109=>{
+            let mut sub=flyout::Menu::default();
+            if choice==107{
+                state(h,|s|for (i,name) in STORES.iter().enumerate().skip(1){
+                    sub.add(200+i as i32,*name,enabled(&s.p,name));
+                });
+            }else if choice==108{
+                let current=state(h,|s|s.p.extra.loot_interval);
+                for (i,label) in ["Every 30 minutes","Hourly","Every 6 hours","Every 12 hours","Every 24 hours"].iter().enumerate(){
+                    sub.add(220+i as i32,*label,current==i as u8);
                 }
-                s.p.extra.loot_theme=(choice-106) as u8;
-                s.widget.loot.blur_failed=false;
+            }
+            let pick=if choice==107 || choice==108 { tools::popup(h,sub) }else{choice};
+            state(h,|s|{
+                let e=&mut s.p.extra;
+                match pick {
+                    106=>e.loot_list_only=!only,
+                    109=>e.loot_skip_dlc=!skip,
+                    201..=204=>{
+                        let name=STORES[(pick-200)as usize];
+                        if e.loot_disabled.iter().any(|v|v==name){e.loot_disabled.retain(|v|v!=name);}
+                        else{e.loot_disabled.push(name.into());}
+                        s.widget.loot.store=0;
+                    },
+                    220..=224=>e.loot_interval=(pick-220)as u8,
+                    _=>return
+                }
+                s.widget.loot.offset=0;
+                s.widget.loot.view=None;
+                if pick>=200{s.widget.loot.refresh();}
             });
-            tools::effects(h);
             save();
         },
+        110=>launch_claim(h,vec![],Some("Codes")),
+        111=>launch_claim(h,vec![],Some("Prime Gaming")),
+        112=>launch_claim(h,vec![],Some("IndieGala")),
         101=>launch_claim(h,vec![],Some("Epic")),
         102=>launch_claim(h,vec![],Some("Steam")),
         103=>launch_claim(h,vec![],Some("GOG")),
@@ -724,6 +784,7 @@ pub unsafe fn click(h:HWND,x:i32,y:i32){
         }
         let list=a.list(&s.p);
         if a.tab==0&&b>=TOP+FOOT&&y>=b-FOOT+4&&y<b-42&&x>=13&&x<w-13{
+            if s.p.extra.loot_list_only{a.refresh();return Action::None}
             if list.is_empty(){return Action::None}
             return Action::Games(list);
         }
@@ -731,7 +792,7 @@ pub unsafe fn click(h:HWND,x:i32,y:i32){
             if y>=r.top&&y<r.bottom&&x>=r.left&&x<r.right{
                 let offer=&list[i];
                 if !loot::safe_url(&offer.url){return Action::None}
-                return if a.tab==0{Action::Games(vec![offer.clone()])}else{Action::Details(offer.url.clone())}
+                return if a.tab==0 && !s.p.extra.loot_list_only{Action::Games(vec![offer.clone()])}else{Action::Details(offer.url.clone())}
             }
         }
         Action::None
@@ -766,9 +827,9 @@ pub unsafe fn click(h:HWND,x:i32,y:i32){
 #[test]
 #[ignore = "live storefront request; run explicitly, not in offline unit tests"]
 fn live_store_sources(){
-    for i in 0..4{
+    for i in 0..SOURCES.len(){
         let result=fetch_store(i);
-        eprintln!("RustyLoot {}: {}",["Epic","Steam","GOG","Epic search"][i],match result{Some(g)=>format!("{} qualifying offers: {:?}",g.len(),g.iter().map(|o|(&o.title,&o.worth)).collect::<Vec<_>>()),None=>"feed unavailable".into()});
+        eprintln!("RustyLoot {}: {}",["Epic","Steam","GOG","Epic search","IndieGala"][i],match result{Some(g)=>format!("{} qualifying offers: {:?}",g.len(),g.iter().map(|o|(&o.title,&o.worth)).collect::<Vec<_>>()),None=>"feed unavailable".into()});
     }
 }
 
@@ -779,7 +840,7 @@ fn duplicate_and_filtered_history(){
     let mut priced=game.clone();priced.worth=loot::dollars(1999);
     a.feeds[0]=Feed{checked:unix_now(),games:vec![game.clone()]};
     a.feeds[3]=Feed{checked:unix_now(),games:vec![priced.clone()]};
-    assert_eq!(a.offers(false),vec![priced.clone()]);
+    assert_eq!(a.offers(&p,false),vec![priced.clone()]);
     a.history.push(Claim{offer:game,recorded_at:"2026-12-20".into(),confirmed:true});
     assert!(a.list(&p).is_empty());
     a.tab=2;a.store=2;assert!(a.list(&p).is_empty());
@@ -790,7 +851,7 @@ fn duplicate_and_filtered_history(){
 
 
 #[test]
-fn backgrounds_keep_layout_and_only_request_visible_covers(){
+fn fence_themes_keep_layout_and_only_request_visible_covers(){
     let mut p=Panel::default();
     p.extra.kind=loot::KIND;p.w=410;p.h=802;
     let mut a=Loot::default();
@@ -801,13 +862,9 @@ fn backgrounds_keep_layout_and_only_request_visible_covers(){
     assert_eq!(initial.len(),3);
     assert!(initial[0].1 && !initial[1].1 && !initial[2].1);
     for theme in 0..3{
-        p.extra.loot_theme=theme;
-        assert_eq!(preset(&p),theme!=2);
+        p.theme=theme;
         assert_eq!(a.visible_art(&p,&list),initial);
-        let json=serde_json::to_vec(&p).unwrap();
-        assert_eq!(serde_json::from_slice::<Panel>(&json).unwrap().extra.loot_theme,theme);
     }
-    assert!(colors(0,false).body>colors(1,false).body);
     a.offset=4;
     assert!(a.visible_art(&p,&list).iter().all(|k|!k.1 && !initial.contains(k)));
     a.offset=0;
@@ -822,7 +879,27 @@ fn backgrounds_keep_layout_and_only_request_visible_covers(){
 }
 #[test]
 fn loot_icons_have_visible_pixels(){
-    for key in ["gift","refresh","gear","clock","check","checked","down","Steam","Epic","GOG"] {
+    for key in ["gift","refresh","gear","clock","check","checked","down","Steam","Epic","GOG","IndieGala"] {
         assert!(glyph(key,0xffffff,22).iter().any(|px|*px!=0),"{key}");
     }
+}
+
+#[test]
+fn store_settings_and_legacy_style(){
+    let mut p=Panel::default();
+    p.extra.kind=loot::KIND;
+    p.opt.snapshot=Some(style::Colors{bg:0x10141d,bar:0x10141d,fg:0xf4f6fb,accent:0x77e3ab,..Default::default()});
+    p.transparency=0;p.body_transparency=Some(0);p.opt.follow_alpha=false;p.opt.source=0;p.panel.glass=false;
+    let mut normal=Panel::default();
+    normal.transparency=44;normal.theme=3;
+    let mut panels=[normal,p];
+    inherit_legacy(&mut panels);
+    let p=&mut panels[1];
+    assert_eq!(p.transparency,44);assert_eq!(p.theme,3);
+    let mut a=Loot::default();
+    a.feeds[1]=Feed{checked:unix_now(),games:vec![Offer{id:"steam:1".into(),title:"DLC · One".into(),platform:"Steam".into(),..Default::default()}]};
+    assert_eq!(a.list(p).len(),1);
+    p.extra.loot_skip_dlc=true;assert!(a.list(p).is_empty());
+    p.extra.loot_skip_dlc=false;p.extra.loot_disabled.push("Steam".into());assert!(a.list(p).is_empty());
+    p.extra.loot_interval=4;assert_eq!(interval(p),86400000);
 }

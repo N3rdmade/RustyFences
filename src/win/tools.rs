@@ -665,11 +665,7 @@ unsafe fn backing(h: HWND) {
     let (mut back, on, rad) = state(h, |s| {
         (
             s.back,
-            if loot_widget::preset(&s.p) {
-                s.p.extra.loot_theme == 0 && !s.widget.loot.blur_failed
-            } else {
-                s.p.extra.acrylic && !s.p.extra.chain && !s.p.extra.clear_body
-            },
+            s.p.extra.acrylic && !s.p.extra.chain && !s.p.extra.clear_body,
             s.p.radius,
         )
     });
@@ -711,11 +707,6 @@ unsafe fn backing(h: HWND) {
         {
             if !back.is_null() {
                 DestroyWindow(back);
-            }
-            if state(h, |s| loot_widget::preset(&s.p)) {
-                state(h, |s| s.widget.loot.blur_failed = true);
-                InvalidateRect(h, null(), 0);
-                return;
             }
             state(h, |s| s.p.extra.acrylic = false);
             if state(h, |s| s.p.panel.glass) {
@@ -1078,7 +1069,7 @@ pub unsafe fn global(m: &MSG) -> bool {
 }
 // Sample a few adjacent pixels for tone only. No screenshots or pixel data are stored.
 unsafe fn adaptive_tone(h: HWND) {
-    if !state(h, |s| s.p.panel.glass && !loot_widget::preset(&s.p)) || IsWindowVisible(h) == 0 {
+    if !state(h, |s| s.p.panel.glass) || IsWindowVisible(h) == 0 {
         return;
     }
     let mut r = zeroed();
@@ -1137,9 +1128,6 @@ unsafe fn adaptive_tone(h: HWND) {
     }
 }
 pub fn palette(s: &State, now: u64) -> style::Colors {
-    if loot_widget::preset(&s.p) {
-        return loot_widget::colors(s.p.extra.loot_theme, s.widget.loot.blur_failed);
-    }
     let mut c = s.p.colors(sync::current());
     let elapsed = now.saturating_sub(s.tone_start);
     if s.p.panel.glass && s.tone_start > 0 && elapsed < 300 {

@@ -24,7 +24,8 @@ namespace RustyLoot {
         internal static string Profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RustyFences", "RustyLootProfile");
         internal static JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 2*1024*1024 };
         internal static Dictionary<string,string> Homes = new Dictionary<string,string> {
-            {"Epic","https://store.epicgames.com/en-US/"}, {"Steam","https://store.steampowered.com/"}, {"GOG","https://www.gog.com/en/"} };
+            {"Epic","https://store.epicgames.com/en-US/"}, {"Steam","https://store.steampowered.com/"}, {"GOG","https://www.gog.com/en/"},
+            {"IndieGala","https://freebies.indiegala.com/"},{"Prime Gaming","https://luna.amazon.com/claims/home"} };
         internal static bool Valid(Game g) {
             Uri u;
             if (g == null || g.upcoming || g.membership || g.owned || String.IsNullOrWhiteSpace(g.title) ||
@@ -37,6 +38,8 @@ namespace RustyLoot {
             return (g.platform == "Epic" && u.Host == "store.epicgames.com" &&
                     (u.AbsolutePath.StartsWith("/en-US/p/") || u.AbsolutePath.StartsWith("/en-US/bundle/") || u.AbsolutePath == "/en-US/free-games")) ||
                    (g.platform == "Steam" && u.Host == "store.steampowered.com" && System.Text.RegularExpressions.Regex.IsMatch(u.AbsolutePath, @"^/app/\d+/?$")) ||
+                   (g.platform == "IndieGala" && u.Host=="freebies.indiegala.com" && u.Query=="" && u.Fragment=="" &&
+                    System.Text.RegularExpressions.Regex.IsMatch(u.AbsolutePath, @"^/[A-Za-z0-9_-]{1,180}/?$") && g.id=="indiegala:"+u.AbsolutePath.Trim('/')) ||
                    (g.platform == "GOG" && u.Host == "www.gog.com" && u.AbsolutePath == "/en/");
         }
         internal static bool Https(string url) { Uri u; return Uri.TryCreate(url,UriKind.Absolute,out u) && u.Scheme=="https" && u.UserInfo.Length==0 && u.IsDefaultPort; }
@@ -52,6 +55,8 @@ namespace RustyLoot {
                 using(var mutex=new Mutex(true,@"Local\RustyLootClaimWindow",out first)){
                     if(!first){MessageBox.Show("A RustyLoot claim window is already open.","RustyLoot");return;}
                     req.games=(req.games??new Game[0]).Where(Valid).Take(50).ToArray();
+                    Codes.RegisterStores();
+                    if(req.games.Length==0 && req.login=="Codes"){Application.Run(new Codes());return;}
                     if(req.games.Length==0 && (req.login==null || !Homes.ContainsKey(req.login))) {
                         MessageBox.Show("This offer is no longer available. Refresh RustyLoot and try again.","RustyLoot");return;}
                     Application.Run(new ClaimForm(req));
@@ -87,6 +92,11 @@ namespace RustyLoot {
             SetupButton(verify,"Check ownership",()=>Navigate()); SetupButton(external,"Open normal browser",()=>OpenBrowser());
             foreach(var b in new[]{record,verify,external,next})bar.Controls.Add(b);
             record.Visible=verify.Visible=game!=null;
+            if(req.login=="Prime Gaming"){
+                var codes=new Button();
+                SetupButton(codes,"Manual codes",()=>{using(var f=new Codes())f.ShowDialog(this);});
+                bar.Controls.Add(codes);
+            }
             web.Dock=DockStyle.Fill; Controls.Add(web);Controls.Add(bar);Controls.Add(top);
             timer.Interval=500;timer.Tick+=async(s,e)=>await Poll();
             FormClosed+=(s,e)=>{timer.Stop();web.Dispose();};
@@ -95,8 +105,15 @@ namespace RustyLoot {
         void SetupButton(Button b,string text,Action a){b.AutoSize=true;b.Height=30;b.Text=text;b.FlatStyle=FlatStyle.Flat;b.ForeColor=Color.White;
             b.BackColor=Color.FromArgb(45,57,72);b.Click+=(s,e)=>a();}
         void RefreshHeading(){
+            verify.Visible=game!=null && game.platform!="IndieGala";
+            if(game==null && (request.login=="Prime Gaming" || request.login.EndsWith(" codes"))){
+                heading.Text=request.login;
+                status.Text=request.login=="Prime Gaming"?"Sign in to Amazon to view eligible offers. Save any keys via Manual codes.":"Sign in and redeem your code on the store page. Remove the saved code after confirmation.";
+                return;
+            }
             heading.Text=game!=null?game.title+"  ·  "+game.platform+"  ("+(index+1)+"/"+request.games.Length+")":"Manage "+request.login+" account";
-            status.Text=game!=null && game.platform=="Steam"?"Select Add to Account on Steam. RustyLoot checks ownership and continues automatically.":game!=null?"Sign in if needed. Automatic steps require a verified free offer.":"Sign in normally here, then close this window. Your browser profile is kept locally.";
+            status.Text=game!=null && game.platform=="Steam"?"Looking for a matching free license. If needed, select Add to Account. RustyLoot checks ownership.":
+                game!=null && game.platform=="IndieGala"?"Add the freebie on IndieGala, then choose Record claimed after verifying ownership.":game!=null?"Sign in if needed. Automatic steps require a verified free offer.":"Sign in normally here, then close this window. Your browser profile is kept locally.";
         }
         async Task Init(){
             try{
@@ -146,6 +163,7 @@ namespace RustyLoot {
         }
         async Task Poll(){
             if(game==null||recording||IsDisposed)return;
+            if(game.platform=="IndieGala")return; // Manual confirmation. Allow time for login.
             if(DateTime.UtcNow>=deadline || !Program.Valid(game)){Fail();return;}
             if(!busy && !loading && DateTime.UtcNow>=retryAt){
                 retryAt=DateTime.MaxValue;rechecked=true;Navigate();return;
