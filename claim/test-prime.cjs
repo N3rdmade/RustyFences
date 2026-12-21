@@ -46,6 +46,23 @@ function run(href,lines,button='Get game',params=game){
  const fallbackCard={innerText:'Example + Get game',querySelectorAll:()=>[],querySelector:s=>
    s.startsWith('.item')?{textContent:'Example'}:s.startsWith('a[')?{getAttribute:()=>url}:null};
  assert.equal((await catalog(account,{items:[card('LIVE',true,false,url)],cards:[fallbackCard]})).games.length,0);
+ const epic=(name,slug)=>({
+   innerText:name+'\nClaim game',
+   querySelectorAll:()=>[],
+   querySelector:q=>q.startsWith('.item')?{textContent:name}:q.startsWith('a[')?{getAttribute:()=>'/claims/'+slug+'-epic/dp/'+slug+'.ID'}:
+    q.startsWith('img')?{getAttribute:k=>k==='data-src'?'//cdn.example.cloudfront.net/'+slug+'.jpg':null}:null
+ });
+ const internal={...card('LIVE',false,true,null),isFGWP:true,id:'internal',assets:{title:'One',cardMedia:{defaultMedia:{src1x:'https://assets.twitchcdn.net/one.jpg'}}}};
+ const linked={...card('LIVE',false,false,site+'/claims/two-epic/dp/two.ID'),id:'other'};
+ const partial=await catalog(account,{items:[internal,linked],cards:[epic('Two','two'),epic('Three','three'),epic('Three','three')]});
+ assert.equal(partial.games.length,3);
+ assert.equal(partial.games[0].image,'https://assets.twitchcdn.net/one.jpg');
+ assert.equal(partial.games[1].review,true);
+ assert.equal(partial.games[1].image,'https://cdn.example.cloudfront.net/two.jpg');
+ assert.equal(partial.games[2].url,site+'/claims/three-epic/dp/three.ID');
+ const fromPage=await catalog(account,{items:[card('LIVE',false,true,url)],cards:[{...fallbackCard,
+   querySelector:q=>q.startsWith('img')?{getAttribute:()=>null,currentSrc:'https://example.cloudfront.net/cover.png'}:fallbackCard.querySelector(q)}]});
+ assert.equal(fromPage.games.length,1);assert.equal(fromPage.games[0].image,'https://example.cloudfront.net/cover.png');
  const recovered=await catalog(account,{items:[],cards:[fallbackCard]});
  assert.equal(recovered.status,'cards');assert.equal(recovered.games[0].url,url);
  assert.equal((await catalog(account,{items:[],cards:[{...fallbackCard,innerText:'Try Prime to get game'}]})).status,'eligibility');

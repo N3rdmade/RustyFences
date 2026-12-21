@@ -39,6 +39,8 @@ pub struct Offer {
     pub upcoming: bool,
     pub membership: bool,
     #[serde(default)]
+    pub review: bool,
+    #[serde(default)]
     pub image: String,
     #[serde(default)]
     pub owned: bool,
@@ -125,7 +127,7 @@ pub fn parse_epic(v: &Value, now: &str) -> Option<Vec<Offer>> {
                     let offer = Offer { id: format!("epic:{id}"), title: title.clone(),
                         platform: "Epic".into(), url: url.clone(),
                         worth: epic_value(price),
-                        starts: start.to_owned(), ends: end.to_owned(), upcoming, membership: false,
+                        starts: start.to_owned(), ends: end.to_owned(), upcoming, membership: false, review:false,
                         image: epic_image(g), owned: false, steam:None };
                     if !offers.iter().any(|old: &Offer| old.id == offer.id && old.upcoming == upcoming) {
                         offers.push(offer);
@@ -149,7 +151,8 @@ pub fn image_url(s: &str) -> Option<(&str, &str)> {
     }
     let (host, path) = s.strip_prefix("https://")?.split_once('/')?;
     let allowed = ["epicgames.com", "unrealengine.com", "steamstatic.com", "gog-statics.com",
-        "media-amazon.com", "ssl-images-amazon.com", "indiegala.com", "www.indiegalacdn.com"]
+        "media-amazon.com", "ssl-images-amazon.com", "amazon.com", "amazon-luna.com",
+        "cloudfront.net","twitchcdn.net","twitch.tv","twitch.com","amazonaws.com","images-amazon.com", "indiegala.com", "www.indiegalacdn.com"]
         .iter().any(|d| host == *d || host.strip_suffix(*d).is_some_and(|p| p.ends_with('.')));
     if !allowed || host.contains('@') || host.contains(':') || host.contains('%') { return None; }
     Some((host, path))
@@ -402,4 +405,11 @@ fn steam_filters_use_visible_traits(){
     assert!(t.skip(false,false,0,"horror, sports"));
     assert!(t.skip(true,false,0,""));
     assert!(!t.skip(false,true,75,"war"));
+}
+
+#[test]
+fn amazon_cover_hosts_require_https_and_valid_domain_boundaries(){
+    assert!(image_url("https://example.cloudfront.net/promo.jpg").is_some());
+    assert!(image_url("https://images.example.cloudfront.net.bad.com/game").is_none());
+    assert!(image_url("http://images.amazon.com/promo.jpg").is_none());
 }

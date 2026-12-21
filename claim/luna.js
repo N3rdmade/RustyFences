@@ -8,31 +8,77 @@
   const href=location.pathname;
   let state=window[slot];
   if(!state || state.path!==href){
-    state=window[slot]={path:href,started:Date.now(),result:null};
+    state=window[slot]={path:href,started:Date.now(),result:null,blocked:new Set(),extra:new Map()};
     lookup().catch(()=>{state.result={status:'network',games:[]};});
     return null;
   }
   if(!state.result)return null;
-  if(['ok','no-prime','http-403','http-429'].includes(state.result.status))return state.result;
+  if(['no-prime','signed-out','http-403','http-429'].includes(state.result.status))return state.result;
+  // A successful catalog may list only the direct entitlements. Reconcile
+  // visible claim cards too, preserving the catalog's authoritative exclusions.
   const elapsed=Date.now()-state.started;
-  // React may still be mounting the list when navigation completes.
-  if(elapsed>=1200){
-    const cards=readPage();
-    if(cards && (cards.games.length || state.result.status!=='ok')){
-      const fingerprint=cards.games.map(g=>g.id).join('|');
-      if(state.list!==fingerprint){state.list=fingerprint;state.since=Date.now();}
-      if(Date.now()-state.since>=1200)return cards;
+  if(elapsed<1200)return null;
+  const cards=readPage();
+  if(cards){
+    const merged=new Map(state.result.games.map(g=>[identity(g),g]));
+    for(const g of cards.games){
+      const id=identity(g);
+      if(state.blocked.has(id) || state.blocked.has('title:'+g.title.toLowerCase()))continue;
+      const prior=merged.get(id);
+      if(prior){
+        if(g.image)prior.image=g.image;
+      }else{
+        const meta=state.extra.get(id);
+        if(meta){g.id=meta.id;g.ends=meta.ends;g.image=g.image||meta.image;}
+        g.review=!!meta?.review || !knownStore(g.url);
+        merged.set(id,g);
+      }
     }
+    const games=[...merged.values()].slice(0,200);
+    const fingerprint=games.map(g=>g.id+'|'+g.image).join(';');
+    if(state.list!==fingerprint){state.list=fingerprint;state.since=Date.now();}
+    if(elapsed>=3000 && Date.now()-state.since>=1200)return {status:'cards',games};
   }
-  return elapsed>=8500 ? state.result : null;
+  return elapsed>=6500 ? state.result : null;
 
+  function identity(g){
+    return g.url.endsWith('/home')?'direct:'+g.title.toLowerCase():g.url.split('/dp/').pop().toLowerCase();
+  }
+  function knownStore(url){
+    return url.endsWith('/home') || /-(gog|epic|aga|legacy|microsoft)\/dp\//i.test(url);
+  }
+  function cover(value){
+    if(typeof value!=='string'||!value.trim())return '';
+    try{
+      const u=new URL(value.trim().replace(/&amp;/g,'&'),location.origin);
+      if(u.protocol!=='https:'||u.port||u.username||u.password||u.href.length>2048 ||
+        !/(^|\.)(media-amazon\.com|ssl-images-amazon\.com|amazon\.com|amazon-luna\.com|cloudfront\.net|twitchcdn\.net|twitch\.tv|twitch\.com|amazonaws\.com|images-amazon\.com)$/i.test(u.hostname))return '';
+      if(/placeholder|transparent\.gif|\/icon\/128\.png/i.test(u.pathname))return '';
+      u.hash='';
+      return u.href;
+    }catch{return '';}
+  }
+  function cardImage(card){
+    const imgs=[...(card.querySelectorAll('img')||[])];
+    const single=card.querySelector('img.tw-image,img');
+    if(!imgs.length && single)imgs.push(single);
+    imgs.sort((a,b)=>(b.naturalWidth||0)-(a.naturalWidth||0));
+    for(const img of imgs){
+      for(const src of [img.getAttribute('data-src'),img.getAttribute('data-lazy'),img.currentSrc,img.src,
+        ...(img.getAttribute('srcset')||'').split(',').reverse().map(x=>x.trim().split(/\s/)[0])]){
+        const path=cover(src);if(path)return path;
+      }
+    }
+    const bg=card.querySelector('[style*="background-image"]')?.style?.backgroundImage;
+    return cover(bg?.match(/url\(["']?([^"')]+)/)?.[1]);
+  }
   function claimLink(value){
     if(!value)return null;
     try{
       const u=new URL(value,location.origin);
       if(u.username || u.password || !(region.test(u.origin)||u.origin==='https://gaming.amazon.com'))return null;
       const p=u.pathname.replace(/^\/claims\//,'/').replace(/\/details\/?$/,'').replace(/\/$/,'');
-      return /^\/[a-z0-9_-]+-(gog|epic|aga|legacy|microsoft)\/dp\/[a-z0-9_-]+$/i.test(p)?base+p:null;
+      return /^\/[a-z0-9_-]+\/dp\/[a-z0-9_.:-]+$/i.test(p)?base+p:null;
     }catch{return null;}
   }
   function make(title,url,id,image,end){
@@ -41,27 +87,30 @@
       (url===base+'/home'?'amazon:'+title.toLowerCase():url.slice(base.length+1));
     return {id:'prime:'+identity,title,platform:'Prime Gaming',url,worth:'',starts:'',
       ends:Number.isFinite(end)?new Date(end).toISOString():'',upcoming:false,membership:true,owned:false,
-      image:/^https:\/\/[\w.-]+\.(media-amazon|ssl-images-amazon)\.com\//i.test(image||'')?image:''};
+      image:cover(image),review:!knownStore(url)};
   }
   function readPage(){
     if(!document.querySelectorAll)return null;
     if(document.querySelector('[data-a-target="try-prime-button"],[data-a-target="sign-in-button"],a[href*="/ap/signin"]'))return null;
     const cards=[...document.querySelectorAll('.item-card__action')];
+    for(const link of document.querySelectorAll('a[href*="/dp/"]')){
+      const card=link.closest?.('article,li,[data-a-target*="card" i],.item-card');
+      if(card && !cards.some(v=>v===card || card.contains(v)))cards.push(card);
+    }
     if(!cards.length)return null;
     const offers=new Map();
     let collected=0;
     for(const card of cards){
-      const title=card.querySelector('.item-card-details__body__primary')?.textContent?.trim();
+      const title=card.querySelector('.item-card-details__body__primary')?.textContent?.trim() ||
+        card.querySelector('h2,h3,h4,[data-a-target*="title" i]')?.textContent?.trim();
       if(!title)continue;
       if([...card.querySelectorAll('p')].some(p=>/^(collected|claimed|already claimed)$/i.test(p.textContent.trim()))){collected++;continue;}
       const direct=card.querySelector('button[data-a-target="FGWPOffer"]');
       const link=card.querySelector('a[href*="/dp/"]');
-      const url=direct?base+'/home':claimLink(link?.getAttribute('href'));
+      const url=claimLink(link?.getAttribute('href')) || (direct?base+'/home':null);
       if(!url || direct?.disabled || /\b(try prime|sign in|join prime|start trial|expired|coming soon)\b/i.test(card.innerText))continue;
       if(!/\b(get game|claim(?: game)?|collect|get code|claim now|claim offer)\b/i.test(card.innerText))continue;
-      const img=card.querySelector('img.tw-image,img');
-      const cover=img?.getAttribute('data-src')||img?.getAttribute('data-lazy')||img?.src;
-      const game=make(title,url,null,cover,NaN);
+      const game=make(title,url,null,cardImage(card),NaN);
       if(game)offers.set(game.id,game);
     }
     return offers.size || collected===cards.length ? {status:'cards',games:[...offers.values()].slice(0,200)} : null;
@@ -101,17 +150,30 @@
       const title=typeof item?.assets?.title==='string'?item.assets.title.trim():'';
       if(!title || !Array.isArray(item.offers))continue;
       const live=item.offers.filter(o=>o?.offerSelfConnection?.eligibility?.offerState==='LIVE');
-      if(!live.length)continue;
-      if(live.some(x=>typeof x.offerSelfConnection.eligibility.isClaimed==='boolean'))known++;
-      if(live.some(x=>x.offerSelfConnection.eligibility.isClaimed===true))continue;
-      const offer=live.find(x=>x.offerSelfConnection.eligibility.isClaimed===false && x.offerSelfConnection.eligibility.canClaim!==false);
-      if(!offer)continue;
-      if(offer.offerSelfConnection.eligibility.canClaim===true)eligible=true;
       const link=item.assets.externalClaimLink;
       const url=link?claimLink(link):(item.isFGWP||item.isDirectEntitlement?base+'/home':null);
+      const reject=()=>state.blocked.add(url?identity({url,title}):'title:'+title.toLowerCase());
+      if(!live.length){
+        if(item.offers.some(o=>['ENDED','EXPIRED'].includes(o?.offerSelfConnection?.eligibility?.offerState)))reject();
+        continue;
+      }
+      if(live.some(x=>typeof x.offerSelfConnection.eligibility.isClaimed==='boolean'))known++;
+      if(live.some(x=>x.offerSelfConnection.eligibility.isClaimed===true)){reject();continue;}
+      const unclaimed=live.filter(x=>x.offerSelfConnection.eligibility.isClaimed===false);
+      const offer=unclaimed.find(x=>x.offerSelfConnection.eligibility.canClaim!==false)||unclaimed[0];
+      if(!offer)continue;
+      const can=offer.offerSelfConnection.eligibility.canClaim;
+      if(can===true)eligible=true;
       if(!url){unknown++;continue;}
       const game=make(title,url,item.id,item.assets.cardMedia?.defaultMedia?.src1x,Date.parse(offer.endTime));
-      if(game)offers.set(game.id,game);
+      if(!game){reject();continue;}
+      if(can===false){
+        game.review=true;
+        state.extra.set(identity(game),game);
+        // A visible Claim Game button can still lead to an account-link step.
+        continue;
+      }
+      offers.set(identity(game),game);
     }
     if(!eligible && user.isAmazonPrime===false && user.isTwitchPrime===false)return finish('no-prime');
     if(!known)return finish('eligibility');

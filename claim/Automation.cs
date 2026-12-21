@@ -29,7 +29,7 @@ namespace RustyLoot {
             foreach(var g in req.games){
                 string key=g.id+"|"+g.ends;
                 if(req.notify && seen.Add("notice:"+key)){fresh.Add(g.title);past.Add("notice:"+key);}
-                if(req.automatic && seen.Add("try:"+key)){claims.Add(g);past.Add("try:"+key);}
+                if(req.automatic && !g.review && seen.Add("try:"+key)){claims.Add(g);past.Add("try:"+key);}
             }
             if(fresh.Count==0 && claims.Count==0)return false;
             Write("automation.json",past.Skip(Math.Max(0,past.Count-4000)).ToArray());

@@ -1,3 +1,7 @@
+## 0.42.0-testing.14
+- Rotate featured games across stores above a two-column gallery. Pause on hover and use the arrows or store strip to browse.
+- Merge partial Luna results with visible claim cards, recover more cover images and keep manual review offers out of automated and bulk claims.
+
 ## 0.42.0-testing.13
 - Fix Prime catalog requests, missing eligibility fields and redirects. Read Luna game cards when the catalog is incomplete. Add Sync now and clearer status messages.
 - Keep artwork centered with a small margin. Respect the original proportions and avoid upscaling small covers.

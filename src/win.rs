@@ -1564,6 +1564,7 @@ unsafe fn tick(h: HWND) {
     let mut pt = zeroed();
     GetCursorPos(&mut pt);
     let inside = drop_surface::over_panel(h) || WindowFromPoint(pt) == h;
+    loot_widget::carousel(h,inside);
     let busy = state(h, |s| {
         if s.busy || !s.edit.is_null() {
             return true;
@@ -1816,6 +1817,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             apply(h);
             save();
         }
+        WM_TIMER if w == 73 => loot_widget::animation(h),
         WM_TIMER if w == 9 => {
             if state(h, |s| GetTickCount64().saturating_sub(s.tone_start) >= 300) {
                 KillTimer(h, 9);

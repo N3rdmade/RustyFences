@@ -16,7 +16,7 @@ namespace RustyLoot {
     public class Game {
         public string id {get;set;} public string title {get;set;} public string platform {get;set;}
         public string url {get;set;} public string worth {get;set;} public string starts {get;set;} public string ends {get;set;}
-        public string image {get;set;} public bool upcoming {get;set;} public bool membership {get;set;} public bool owned {get;set;}
+        public string image {get;set;} public bool upcoming {get;set;} public bool membership {get;set;} public bool review {get;set;} public bool owned {get;set;}
     }
     public class ClaimRequest { public Game[] games {get;set;} public string login {get;set;}
         public bool quiet {get;set;} public bool automatic {get;set;} public bool notify {get;set;}
@@ -43,7 +43,7 @@ namespace RustyLoot {
                 if (!DateTimeOffset.TryParse(g.ends,out end) || end <= DateTimeOffset.UtcNow) return false;
             }
             return (g.platform=="Prime Gaming" && g.id.StartsWith("prime:") && u.Host=="luna.amazon.com" &&
-                    u.Query=="" && u.Fragment=="" && System.Text.RegularExpressions.Regex.IsMatch(u.AbsolutePath,@"^/claims/(home|[A-Za-z0-9_-]+-(gog|epic|aga|legacy|microsoft)/dp/[A-Za-z0-9_-]+)$")) ||
+                    u.Query=="" && u.Fragment=="" && System.Text.RegularExpressions.Regex.IsMatch(u.AbsolutePath,@"^/claims/(home|[A-Za-z0-9_-]+/dp/[A-Za-z0-9_.:-]+)$")) ||
                    (g.platform == "Epic" && u.Host == "store.epicgames.com" &&
                     (u.AbsolutePath.StartsWith("/en-US/p/") || u.AbsolutePath.StartsWith("/en-US/bundle/") || u.AbsolutePath == "/en-US/free-games")) ||
                    (g.platform == "Steam" && u.Host == "store.steampowered.com" && System.Text.RegularExpressions.Regex.IsMatch(u.AbsolutePath, @"^/app/\d+/?$")) ||
@@ -141,7 +141,7 @@ namespace RustyLoot {
                 return;
             }
             heading.Text=game!=null?game.title+"  ·  "+game.platform+"  ("+(index+1)+"/"+request.games.Length+")":"Manage "+request.login+" account";
-            status.Text=game!=null && game.membership?"Sign in or link your account if required. Prime keys are saved in Manual codes.":game!=null && game.platform=="Steam"?"Looking for a matching free license. If needed, select Add to Account. RustyLoot checks ownership.":
+            status.Text=game!=null && game.review?"Check eligibility and link the required account here. Record only after confirming ownership.":game!=null && game.membership?"Sign in or link your account if required. Prime keys are saved in Manual codes.":game!=null && game.platform=="Steam"?"Looking for a matching free license. If needed, select Add to Account. RustyLoot checks ownership.":
                 game!=null && game.platform=="IndieGala"?"Checking IndieGala. If needed, claim manually and verify ownership before recording.":game!=null?"Sign in if needed. Automatic steps require a verified free offer.":"Sign in normally here, then close this window. Your browser profile is kept locally.";
         }
         async Task Init(){
@@ -201,6 +201,7 @@ namespace RustyLoot {
             if(!busy && !loading && DateTime.UtcNow>=retryAt){
                 retryAt=DateTime.MaxValue;rechecked=true;Navigate();return;
             }
+            if(game.review)return;
             if(game==null||busy||loading||web.CoreWebView2==null||IsDisposed||!Program.Valid(game))return;
             Uri u; if(!Uri.TryCreate(web.CoreWebView2.Source,UriKind.Absolute,out u))return;
             if(pending!=null){
