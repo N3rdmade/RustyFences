@@ -42,6 +42,8 @@ pub struct Offer {
     pub review: bool,
     #[serde(default)]
     pub image: String,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub image_fallback: Option<String>,
     #[serde(default)]
     pub owned: bool,
     #[serde(default,skip_serializing_if="Option::is_none")]
@@ -128,7 +130,7 @@ pub fn parse_epic(v: &Value, now: &str) -> Option<Vec<Offer>> {
                         platform: "Epic".into(), url: url.clone(),
                         worth: epic_value(price),
                         starts: start.to_owned(), ends: end.to_owned(), upcoming, membership: false, review:false,
-                        image: epic_image(g), owned: false, steam:None };
+                        image: epic_image(g), image_fallback:None, owned: false, steam:None };
                     if !offers.iter().any(|old: &Offer| old.id == offer.id && old.upcoming == upcoming) {
                         offers.push(offer);
                     }
@@ -152,7 +154,7 @@ pub fn image_url(s: &str) -> Option<(&str, &str)> {
     let (host, path) = s.strip_prefix("https://")?.split_once('/')?;
     let allowed = ["epicgames.com", "unrealengine.com", "steamstatic.com", "gog-statics.com",
         "media-amazon.com", "ssl-images-amazon.com", "amazon.com", "amazon-luna.com",
-        "cloudfront.net","twitchcdn.net","twitch.tv","twitch.com","amazonaws.com","images-amazon.com", "indiegala.com", "www.indiegalacdn.com"]
+        "cloudfront.net","twitchcdn.net","jtvnw.net","twitch.tv","twitch.com","amazonaws.com","images-amazon.com", "indiegala.com", "www.indiegalacdn.com"]
         .iter().any(|d| host == *d || host.strip_suffix(*d).is_some_and(|p| p.ends_with('.')));
     if !allowed || host.contains('@') || host.contains(':') || host.contains('%') { return None; }
     Some((host, path))

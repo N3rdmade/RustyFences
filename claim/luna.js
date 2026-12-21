@@ -18,18 +18,28 @@
   // visible claim cards too, preserving the catalog's authoritative exclusions.
   const elapsed=Date.now()-state.started;
   if(elapsed<1200)return null;
+  // Direct entitlements may have artwork but no /dp/ link or visible action.
+  const byTitle=new Map();
+  for(const img of document.querySelectorAll?.('img[alt]')||[]){
+    const key=img.getAttribute?.('alt')?.trim().toLowerCase();
+    if(key)byTitle.set(key,img);
+  }
+  for(const g of state.result.games){
+    const img=byTitle.get(g.title.toLowerCase());
+    if(img)images(g,...sources(img),g.image,g.image_fallback);
+  }
   const cards=readPage();
   if(cards){
-    const merged=new Map(state.result.games.map(g=>[identity(g),g]));
+    const merged=new Map(state.result.games.map(g=>[identity(g),{...g}]));
     for(const g of cards.games){
       const id=identity(g);
       if(state.blocked.has(id) || state.blocked.has('title:'+g.title.toLowerCase()))continue;
       const prior=merged.get(id);
       if(prior){
-        if(g.image)prior.image=g.image;
+        images(prior,g.image,prior.image,g.image_fallback,prior.image_fallback);
       }else{
         const meta=state.extra.get(id);
-        if(meta){g.id=meta.id;g.ends=meta.ends;g.image=g.image||meta.image;}
+        if(meta){g.id=meta.id;g.ends=meta.ends;images(g,g.image,meta.image,g.image_fallback);}
         g.review=!!meta?.review || !knownStore(g.url);
         merged.set(id,g);
       }
@@ -37,7 +47,7 @@
     const games=[...merged.values()].slice(0,200);
     const fingerprint=games.map(g=>g.id+'|'+g.image).join(';');
     if(state.list!==fingerprint){state.list=fingerprint;state.since=Date.now();}
-    if(elapsed>=3000 && Date.now()-state.since>=1200)return {status:'cards',games};
+    if(elapsed>=6500 || (elapsed>=3000 && Date.now()-state.since>=1200 && games.every(g=>g.image)))return {status:'cards',games};
   }
   return elapsed>=6500 ? state.result : null;
 
@@ -52,29 +62,35 @@
     try{
       const u=new URL(value.trim().replace(/&amp;/g,'&'),location.origin);
       if(u.protocol!=='https:'||u.port||u.username||u.password||u.href.length>2048 ||
-        !/(^|\.)(media-amazon\.com|ssl-images-amazon\.com|amazon\.com|amazon-luna\.com|cloudfront\.net|twitchcdn\.net|twitch\.tv|twitch\.com|amazonaws\.com|images-amazon\.com)$/i.test(u.hostname))return '';
+        !/(^|\.)(media-amazon\.com|ssl-images-amazon\.com|amazon\.com|amazon-luna\.com|cloudfront\.net|twitchcdn\.net|jtvnw\.net|twitch\.tv|twitch\.com|amazonaws\.com|images-amazon\.com)$/i.test(u.hostname))return '';
       if(/placeholder|transparent\.gif|\/icon\/128\.png/i.test(u.pathname))return '';
       u.hash='';
       return u.href;
     }catch{return '';}
   }
-  function cardImage(card){
-    const imgs=[...(card.querySelectorAll('img')||[])];
-    const single=card.querySelector('img.tw-image,img');
+  function images(game,...urls){
+    const candidates=[...new Set(urls.map(cover).filter(Boolean))];
+    game.image=candidates[0]||'';
+    game.image_fallback=candidates[1]||'';
+  }
+  function sources(img){
+    const variants=(img.getAttribute('srcset')||img.getAttribute('data-srcset')||'')
+      .split(',').map(x=>x.trim().split(/\s+/)).filter(([url])=>url)
+      .sort((a,b)=>(parseFloat(b[1])||1)-(parseFloat(a[1])||1));
+    return [...variants.map(([url])=>url),img.getAttribute('data-src'),img.getAttribute('data-lazy'),
+      img.currentSrc,img.src,img.getAttribute('src')];
+  }
+  function cardImages(card,title){
+    // The action and the cover can be siblings in the same Luna card.
+    const root=card.closest?.('.item-card,article,li,[data-a-target="item-card"]')||card;
+    const imgs=[...(root.querySelectorAll('img,picture source')||[])];
+    const single=root.querySelector('img.tw-image,img');
     if(!imgs.length && single)imgs.push(single);
-    imgs.sort((a,b)=>(b.naturalWidth||0)-(a.naturalWidth||0));
-    for(const img of imgs){
-      // A small embedded sync window can select a blurry thumbnail.
-      const variants=(img.getAttribute('srcset')||img.getAttribute('data-srcset')||'')
-        .split(',').map(x=>x.trim().split(/\s+/)).filter(([url])=>url)
-        .sort((a,b)=>(parseFloat(b[1])||1)-(parseFloat(a[1])||1));
-      for(const src of [...variants.map(([url])=>url),img.getAttribute('data-src'),
-        img.getAttribute('data-lazy'),img.currentSrc,img.src]){
-        const path=cover(src);if(path)return path;
-      }
-    }
-    const bg=card.querySelector('[style*="background-image"]')?.style?.backgroundImage;
-    return cover(bg?.match(/url\(["']?([^"')]+)/)?.[1]);
+    const rank=img=>(img.alt?.trim().toLowerCase()===title.toLowerCase()?10000:0)+(img.naturalWidth||0);
+    imgs.sort((a,b)=>rank(b)-rank(a));
+    const bg=root.querySelector('[style*="background-image"]')?.style?.backgroundImage;
+    return [...imgs.filter(img=>!(img.naturalWidth>0 && img.naturalWidth<96)).flatMap(sources),
+      bg?.match(/url\(["']?([^"')]+)/)?.[1],...(byTitle.has(title.toLowerCase())?sources(byTitle.get(title.toLowerCase())):[])];
   }
   function claimLink(value){
     if(!value)return null;
@@ -114,8 +130,11 @@
       const url=claimLink(link?.getAttribute('href')) || (direct?base+'/home':null);
       if(!url || direct?.disabled || /\b(try prime|sign in|join prime|start trial|expired|coming soon)\b/i.test(card.innerText))continue;
       if(!/\b(get game|claim(?: game)?|collect|get code|claim now|claim offer)\b/i.test(card.innerText))continue;
-      const game=make(title,url,null,cardImage(card),NaN);
-      if(game)offers.set(game.id,game);
+      const game=make(title,url,null,null,NaN);
+      if(game){
+        images(game,...cardImages(card,title),offers.get(game.id)?.image);
+        offers.set(game.id,game);
+      }
     }
     return offers.size || collected===cards.length ? {status:'cards',games:[...offers.values()].slice(0,200)} : null;
   }

@@ -59,15 +59,44 @@ fn epic_search()->Option<Vec<Offer>>{
     epic_source("store.epicgames.com","/graphql?query=query%20%7B%20Catalog%20%7B%20searchStore%28country%3A%22US%22%2ConSale%3Atrue%2CpriceRange%3A%22%5B0%2C%200%5D%22%2Ccount%3A40%2Cstart%3A0%2CsortBy%3A%22currentPrice%22%2CsortDir%3A%22ASC%22%29%7B%20elements%20%7B%20id%20title%20offerType%20productSlug%20countriesBlacklist%20categories%20%7B%20path%20%7D%20catalogNs%20%7B%20mappings%28pageType%3A%22productHome%22%29%7BpageSlug%7D%20%7D%20offerMappings%20%7BpageSlug%7D%20keyImages%20%7Btype%20url%7D%20price%28country%3A%22US%22%29%7BtotalPrice%7BoriginalPrice%20discountPrice%20fmtPrice%7BoriginalPrice%7D%7D%20lineOffers%7BappliedRules%7BendDate%7D%7D%7D%20promotions%7BpromotionalOffers%7BpromotionalOffers%7BstartDate%20endDate%20discountSetting%7BdiscountPercentage%7D%7D%7D%7D%20%7D%20%7D%20%7D%20%7D")
 }
 #[derive(Clone)]
-struct Art { w:u32,h:u32,source:(i32,i32),pixels:Vec<u8> }
-fn get_art(url:&str)->Option<Art>{
+struct Art { w:u32,h:u32,source:(i32,i32),file:PathBuf,pixels:Vec<u8> }
+// Amazon's size suffix is part of the filename. Keep the supplied version
+// as a fallback and never edit signed URLs or unrelated CDN paths.
+fn original_cover(url:&str)->Option<String>{
+    let (host,path)=loot::image_url(url)?;
+    if !(host.ends_with(".media-amazon.com") || host.ends_with(".ssl-images-amazon.com"))
+        || !path.starts_with("images/") || path.contains('?'){return None}
+    let (base,rest)=url.rsplit_once("._")?;
+    let (ops,ext)=rest.split_once("_.")?;
+    if !matches!(ext,"jpg"|"jpeg"|"png"|"webp") || ops.is_empty() ||
+        !ops.bytes().all(|c|c.is_ascii_alphanumeric() || b"_,.-".contains(&c)){return None}
+    Some(format!("{base}.{ext}"))
+}
+fn get_art(url:&str,backup:Option<&str>)->Option<Art>{
+    let mut best:Option<Art>=None;
+    for src in [Some(url),backup].into_iter().flatten(){
+        for candidate in original_cover(src).as_deref().into_iter().chain(std::iter::once(src)){
+            if let Some(a)=load_cover(candidate){
+                if a.source.0>=640{return Some(a)}
+                if best.as_ref().map_or(true,|old|old.source.0<a.source.0){best=Some(a);}
+            }
+        }
+    }
+    best
+}
+fn load_cover(url:&str)->Option<Art>{
     use sha2::{Digest,Sha256};
     loot::image_url(url)?;
     let dir=directory().join("covers");
     fs::create_dir_all(&dir).ok()?;
     let name=format!("{:x}",Sha256::digest(url.as_bytes()));
     let file=dir.join(name);
-    if !file.exists(){
+    if file.exists(){
+        if let Some(art)=unsafe{decode_art(&file,384.)}{return Some(art)}
+        // A corrupt or incomplete cached file should not poison future syncs.
+        let _=fs::remove_file(&file);
+    }
+    {
         let mut location=url.to_string();
         let mut hops=0;
         let data=loop{
@@ -93,9 +122,11 @@ fn get_art(url:&str)->Option<Art>{
             for entry in files.into_iter().filter(|e|e.path()!=file).take(remove){let _=fs::remove_file(entry.path());}
         }
     }
-    unsafe { decode_art(&file) }
+    let art=unsafe { decode_art(&file,384.) };
+    if art.is_none(){let _=fs::remove_file(&file);}
+    art
 }
-unsafe fn decode_art(file:&std::path::Path)->Option<Art>{
+unsafe fn decode_art(file:&std::path::Path,limit:f64)->Option<Art>{
     use windows::{core::PCWSTR,Win32::{Graphics::Imaging::*,System::Com as com,Foundation::GENERIC_READ}};
     com::CoInitializeEx(None,com::COINIT_MULTITHREADED).ok().ok()?;
     let result=(||{
@@ -105,10 +136,9 @@ unsafe fn decode_art(file:&std::path::Path)->Option<Art>{
         let frame=decoder.GetFrame(0).ok()?;
         let (mut w,mut h)=(0,0);
         frame.GetSize(&mut w,&mut h).ok()?;
-        if w==0||h==0||w>4096||h>4096{return None}
+        if w<64||h<32||w>4096||h>4096{return None}
         // Resize before copying; small cover cache stays lightweight.
         let source=(w as i32,h as i32);
-        let limit=512.0;
         let scale=(limit/w as f64).min(limit*9.0/16.0/h as f64).min(1.0);
         let (w,h)=((w as f64*scale).round().max(1.0) as u32,(h as f64*scale).round().max(1.0) as u32);
         let scaler=factory.CreateBitmapScaler().ok()?;
@@ -116,7 +146,7 @@ unsafe fn decode_art(file:&std::path::Path)->Option<Art>{
         let converter=WICConvertBitmapSource(&GUID_WICPixelFormat32bppBGRA,&scaler).ok()?;
         let mut pixels=vec![0;(w*h*4) as usize];
         converter.CopyPixels(null(),w*4,&mut pixels).ok()?;
-        Some(Art{w,h,source,pixels})
+        Some(Art{w,h,source,file:file.to_owned(),pixels})
     })();
     com::CoUninitialize();
     result
@@ -216,10 +246,10 @@ fn fetch_store(i:usize)->Option<Vec<Offer>>{
         _=>None
     }
 }
-// A single decoded copy serves both card sizes. Keep the last closed
+// Keep small grid copies and only two featured-size images. Keep the last closed
 // fence warm on the UI thread, without keeping its workers or state alive.
 const WARM:usize=18;
-const MAX_COVERS:usize=24; // 24 x 512 x 288 x BGRA = 13.5 MiB maximum
+const MAX_COVERS:usize=24; // 24 x 384 x 216 plus two 1024 x 576 covers, under 13 MiB
 type CoverList=std::collections::VecDeque<(String,Art)>;
 thread_local! {
     static CLOSED_COVERS:std::cell::RefCell<CoverList> = std::cell::RefCell::new(CoverList::new());
@@ -227,6 +257,10 @@ thread_local! {
 #[derive(Default)]
 struct Covers{
     ready:CoverList,
+    large:CoverList,
+    focus:Vec<String>,
+    enlarging:Option<Receiver<(String,Option<Art>)>>,
+    skipped:Vec<String>,
     failed:Vec<String>,
     rx:Option<Receiver<(String,Option<Art>)>>,
     pending:bool,
@@ -241,6 +275,39 @@ impl Drop for Covers{
 impl Covers{
     fn find(&self,url:&str)->Option<&Art>{
         self.ready.iter().find(|(key,_)|key==url).map(|(_,a)|a)
+    }
+    fn featured_art(&self,url:&str)->Option<&Art>{
+        self.large.iter().find(|(key,_)|key==url).map(|(_,a)|a)
+    }
+    fn poll_large(&mut self)->bool{
+        let mut changed=false;
+        if let Some(rx)=&self.enlarging{
+            match rx.try_recv(){
+                Err(TryRecvError::Empty)=>return false,
+                Ok((url,Some(art))) if self.focus.contains(&url)=>{
+                    self.large.push_front((url,art));
+                    self.large.truncate(2);
+                    changed=true;
+                }
+                _=>()
+            }
+            self.enlarging=None;
+        }
+        for url in &self.focus{
+            if self.skipped.contains(url) || self.featured_art(url).is_some(){continue}
+            let Some(art)=self.find(url) else{continue};
+            if art.source.0<=art.w as i32 && art.source.1<=art.h as i32{continue}
+            let path=art.file.clone();
+            let key=url.clone();
+            self.skipped.push(key.clone());
+            let (tx,rx)=mpsc::channel();
+            if std::thread::Builder::new().name("rustyloot-feature".into()).spawn(move||{
+                let art=unsafe{decode_art(&path,1024.)};
+                let _=tx.send((key,art));
+            }).is_ok(){self.enlarging=Some(rx);}
+            break
+        }
+        changed
     }
     fn poll(&mut self)->bool{
         let mut changed=false;
@@ -258,9 +325,12 @@ impl Covers{
                 }
             }
         }
-        changed
+        self.poll_large() || changed
     }
-    fn request(&mut self,urls:Vec<String>){
+    fn request(&mut self,urls:Vec<String>,list:&[Offer],focus:Vec<String>){
+        self.focus=focus;
+        self.large.retain(|(k,_)|self.focus.contains(k));
+        self.skipped.retain(|k|self.focus.contains(k));
         if self.ready.is_empty(){self.ready=CLOSED_COVERS.with(|cache|cache.take());}
         // Keep recently displayed cards ahead of speculative reads.
         for url in urls.iter().rev(){
@@ -273,7 +343,11 @@ impl Covers{
         if self.rx.is_some(){return}
         self.pending=false;
         self.failed.retain(|url|urls.contains(url));
-        let mut jobs:Vec<_>=urls.into_iter().filter(|url|self.find(url).is_none() && !self.failed.contains(url)).collect();
+        let mut jobs:Vec<_>=urls.into_iter().filter(|url|self.find(url).is_none() && !self.failed.contains(url)).map(|url|{
+            let backup=list.iter().find(|o|o.image==url).and_then(|o|o.image_fallback.clone())
+                .filter(|s|*s!=url && loot::image_url(s).is_some());
+            (url,backup)
+        }).collect();
         if jobs.is_empty(){return}
         // Drain a short batch continuously, independent of the UI timer.
         let count=jobs.len().min(3);
@@ -283,8 +357,8 @@ impl Covers{
         for _ in 0..count{
             let tx=tx.clone();let work=work.clone();
             let _=std::thread::Builder::new().name("rustyloot-cover".into()).spawn(move||loop{
-                let Some(url)=work.lock().unwrap().pop() else{break};
-                let art=get_art(&url);
+                let Some((url,backup))=work.lock().unwrap().pop() else{break};
+                let art=get_art(&url,backup.as_deref());
                 if tx.send((url,art)).is_err(){break}
             });
         }
@@ -381,7 +455,7 @@ impl Loot {
                         feed.games=snapshot.games.into_iter().filter(|g|g.platform==PRIME && g.membership &&
                             !g.owned && g.url.starts_with("https://luna.amazon.com/claims/")).collect();
                         self.prime_status=serde_json::from_slice::<Value>(&raw).ok().and_then(|v|v["status"].as_str().map(str::to_owned)).unwrap_or_default();
-                        self.prime=feed;
+                        self.art.failed.clear();self.prime=feed;
                         self.prime_stamp=stamp;self.sync_started=None;
                         changed=true;
                     }
@@ -457,7 +531,8 @@ impl Loot {
             self.offset=self.offset.min(self.max_offset(p,list.len()));
             self.view=Some((self.tab,self.store,self.offset,p.w,p.h));
             let wanted=self.cover_plan(p,&list);
-            self.art.request(wanted);
+            let focus=self.visible_art(p,&list).into_iter().filter_map(|(url,hero)|hero.then_some(url)).collect();
+            self.art.request(wanted,&list,focus);
             changed=true;
         }
         changed|=painted;
@@ -726,11 +801,12 @@ impl Canvas {
         }
     }
 }
-unsafe fn artwork(dc:HDC,a:&Loot,o:&Offer,r:RECT,bg:u32){
+unsafe fn artwork(dc:HDC,a:&Loot,o:&Offer,r:RECT,bg:u32,full:bool){
     let saved=SaveDC(dc);
     let region=CreateRoundRectRgn(r.left,r.top,r.right+1,r.bottom+1,17,17);
     ExtSelectClipRgn(dc,region,RGN_AND);DeleteObject(region);
-    if let Some(art)=a.art.find(&o.image){
+    let large=if full{a.art.featured_art(&o.image)}else{None};
+    if let Some(art)=large.or_else(||a.art.find(&o.image)){
         SetStretchBltMode(dc,HALFTONE as _);SetBrushOrgEx(dc,0,0,nil());
         draw_art(dc,art,r.left,r.top,r.right-r.left,r.bottom-r.top);
     }else{fill(dc,r,bg);text_px(dc,store(o),r,0xf7faff,14,true,true,false);}
@@ -902,10 +978,10 @@ unsafe fn gallery_card(dc:HDC,c:&Canvas,a:&Loot,p:&Panel,list:&[Offer],i:usize,r
         x=((1.-t).powi(3)*w as f32)as i32*dir;
         if x!=0 && old<list.len(){
             let shift=x-dir*w;
-            artwork(dc,a,&list[old],rect(art.left+shift,art.top,art.right+shift,art.bottom),0x202d40);
+            artwork(dc,a,&list[old],rect(art.left+shift,art.top,art.right+shift,art.bottom),0x202d40,true);
         }
     }
-    artwork(dc,a,o,rect(art.left+x,art.top,art.right+x,art.bottom),0x202d40);
+    artwork(dc,a,o,rect(art.left+x,art.top,art.right+x,art.bottom),0x202d40,full);
     RestoreDC(dc,saved);
     c.shade(r,art.bottom-reserve-if full{66}else{39});
     if full{
@@ -1026,7 +1102,7 @@ pub unsafe fn draw(dc:HDC,s:&State,w:i32,b:i32,fg:u32,bits:*mut u32){
             let height=r.bottom-r.top;
             c.pane(rect(r.left+2,y,r.right-2,y+1),0,0,rule);
             let iw=if w<310{55}else if narrow{(w-225).min(110)}else{(w-245).min(137)};
-            artwork(dc,a,o,rect(16,y+10,16+iw,r.bottom-9),0x293654);
+            artwork(dc,a,o,rect(16,y+10,16+iw,r.bottom-9),0x293654,false);
             let x=16+iw+if narrow{10}else{15};
             let bw=if a.tab==2{if narrow{68}else{88}}else if narrow{56}else{69};
             let right=r.right-bw-5;
@@ -1397,22 +1473,29 @@ fn store_settings_and_legacy_style(){
 }
 
 #[test]
+fn original_amazon_cover_keeps_signed_urls_intact(){
+    let url="https://m.media-amazon.com/images/I/abc._SX256_.jpg";
+    assert_eq!(original_cover(url).as_deref(),Some("https://m.media-amazon.com/images/I/abc.jpg"));
+    assert_eq!(original_cover(&format!("{url}?signature=123")),None);
+    assert_eq!(original_cover("https://cdn.steamstatic.com/images/foo._SX256_.jpg"),None);
+}
+#[test]
 fn covers_survive_scroll_and_reopen(){
     let mut c=Covers::default();
     let (tx,rx)=mpsc::channel();
     c.rx=Some(rx);
     for i in 0..30{
-        assert!(tx.send((i.to_string(),Some(Art{w:1,h:1,source:(1,1),pixels:vec![0;4]}))).is_ok());
+        assert!(tx.send((i.to_string(),Some(Art{w:1,h:1,source:(1,1),file:PathBuf::new(),pixels:vec![0;4]}))).is_ok());
     }
     drop(tx);
     assert!(c.poll());
     assert_eq!(c.ready.len(),MAX_COVERS);
-    c.request(vec!["12".into()]);
-    c.request(vec!["28".into()]);
+    c.request(vec!["12".into()],&[],vec![]);
+    c.request(vec!["28".into()],&[],vec![]);
     assert!(c.rx.is_none() && c.find("12").is_some());
     drop(c);
     let mut reopened=Covers::default();
-    reopened.request(vec!["12".into()]);
+    reopened.request(vec!["12".into()],&[],vec![]);
     assert!(reopened.rx.is_none() && reopened.find("12").is_some());
 }
 #[test]

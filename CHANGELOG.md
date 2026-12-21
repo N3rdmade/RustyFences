@@ -1,3 +1,7 @@
+## 0.42.0-testing.16
+- Use larger versions of the current and next featured covers while retaining the scrolling thumbnail cache.
+- Recover Luna artwork alongside claim actions and from matching image labels. Keep a backup image, try original Amazon artwork and replace unreadable cached files.
+
 ## 0.42.0-testing.15
 - Keep the grid still during rotation. Use one store filter bar with All across all tabs. Limit claim clicks to the displayed buttons.
 - Center artwork and fill the card without distortion. Prefer higher-resolution Luna images when available.

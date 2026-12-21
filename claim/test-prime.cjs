@@ -9,7 +9,7 @@ async function catalog(user,opts={}){
   let clock=0,posted=false;
   class Clock extends Date {static now(){return clock;}}
   const env=vm.createContext({URL,AbortSignal,Date:Clock,location:new URL(opts.home||site+'/claims/home'),window:{},
-    document:{querySelector:q=>q.startsWith('input')?{value:'fixture'}:null,querySelectorAll:()=>opts.cards||[]},
+    document:{querySelector:q=>q.startsWith('input')?{value:'fixture'}:null,querySelectorAll:q=>q==='.item-card__action'?opts.cards||[]:q==='img[alt]'?opts.images||[]:[]},
     fetch:async (endpoint,request)=>{
       const body=JSON.parse(request.body);
       posted=endpoint==='/graphql' && body.operationName==='PrimeFreeGames' && body.variables.pageSize===999 &&
@@ -66,6 +66,18 @@ function run(href,lines,button='Get game',params=game){
  const sharper=await catalog(account,{items:[],cards:[{...fallbackCard,
    querySelector:q=>q.startsWith('img')?{getAttribute:k=>k==='srcset'?'https://example.cloudfront.net/full.jpg 640w, https://example.cloudfront.net/tiny.jpg 256w':null,currentSrc:'https://example.cloudfront.net/tiny.jpg'}:fallbackCard.querySelector(q)}]});
  assert.equal(sharper.games[0].image,'https://example.cloudfront.net/full.jpg');
+ const outside={getAttribute:k=>k==='data-src'?'https://m.media-amazon.com/images/I/example.jpg':null,naturalWidth:640};
+ const direct={...fallbackCard,innerText:'One + Claim game',
+   closest:()=>({querySelectorAll:()=>[outside],querySelector:()=>null}),
+   querySelector:q=>q.startsWith('.item')?{textContent:'One'}:q.startsWith('button')?{disabled:false}:null};
+ const sibling=await catalog(account,{items:[internal],cards:[direct]});
+ assert.equal(sibling.games.length,1);
+ assert.equal(sibling.games[0].image,'https://m.media-amazon.com/images/I/example.jpg');
+ assert.equal(sibling.games[0].image_fallback,'https://assets.twitchcdn.net/one.jpg');
+ assert.equal(sharper.games[0].image_fallback,'https://example.cloudfront.net/tiny.jpg');
+ const detached=await catalog(account,{items:[{...internal,assets:{title:'One'}}],images:[
+   {getAttribute:k=>k==='alt'?'One':k==='src'?'https://assets.twitchcdn.net/direct.jpg':null}]});
+ assert.equal(detached.games[0].image,'https://assets.twitchcdn.net/direct.jpg');
  const recovered=await catalog(account,{items:[],cards:[fallbackCard]});
  assert.equal(recovered.status,'cards');assert.equal(recovered.games[0].url,url);
  assert.equal((await catalog(account,{items:[],cards:[{...fallbackCard,innerText:'Try Prime to get game'}]})).status,'eligibility');

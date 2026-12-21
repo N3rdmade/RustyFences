@@ -16,7 +16,7 @@ namespace RustyLoot {
     public class Game {
         public string id {get;set;} public string title {get;set;} public string platform {get;set;}
         public string url {get;set;} public string worth {get;set;} public string starts {get;set;} public string ends {get;set;}
-        public string image {get;set;} public bool upcoming {get;set;} public bool membership {get;set;} public bool review {get;set;} public bool owned {get;set;}
+        public string image {get;set;} public string image_fallback {get;set;} public bool upcoming {get;set;} public bool membership {get;set;} public bool review {get;set;} public bool owned {get;set;}
     }
     public class ClaimRequest { public Game[] games {get;set;} public string login {get;set;}
         public bool quiet {get;set;} public bool automatic {get;set;} public bool notify {get;set;}
