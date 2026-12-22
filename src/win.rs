@@ -1766,6 +1766,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
     } else {
         (x, y)
     };
+    if m==WM_LBUTTONDOWN && state(h,|s|s.p.extra.kind==crate::loot::KIND) && loot_widget::store_filter::click(h,x,y){return 0;}
+    if matches!(m,WM_CANCELMODE|0x02A3|WM_RBUTTONUP) || (m==WM_KEYDOWN && w==VK_ESCAPE as usize){
+        if state(h,|s|s.p.extra.kind==crate::loot::KIND) && loot_widget::store_filter::dismiss(h)
+            && matches!(m,WM_RBUTTONUP|WM_KEYDOWN){return 0;}
+    }
     if matches!(m,WM_MOUSEMOVE|WM_LBUTTONUP|WM_CAPTURECHANGED|WM_CANCELMODE|0x02A3) &&
         loot_widget::controls::mouse(h,m,x,y){return 0;}
     if matches!(
@@ -1823,6 +1828,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             apply(h);
             save();
         }
+        WM_TIMER if w == 75 => loot_widget::store_filter::timer(h),
         WM_TIMER if w == 74 => loot_widget::controls::show_preview(h),
         WM_TIMER if w == 73 => loot_widget::animation(h),
         WM_TIMER if w == 9 => {

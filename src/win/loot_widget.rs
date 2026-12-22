@@ -9,6 +9,8 @@ use art_sources::*;
 #[path="loot_controls.rs"]
 pub(super) mod controls;
 use controls::{session,dashboard};
+#[path="loot_filter.rs"]
+pub(super) mod store_filter;
 
 const POLL: u64 = 30 * 60 * 1000;
 const RETRY: u64 = 5 * 60 * 1000;
@@ -434,6 +436,7 @@ pub struct Loot{
     pending_keys:Option<Vec<Value>>,
     signed_out:Vec<String>,
     slider:bool,
+    picker:store_filter::Picker,
     hover_at:Option<(i32,i32)>,
     preview:bool,
     minute:u64,
@@ -479,7 +482,7 @@ impl Loot {
     pub(super) fn compact_title(&self,p:&Panel)->String{
         let h=self.history(p);
         let games=self.offers(p,false);
-        let active:Vec<_>=games.iter().filter(|o|!o.addon() && !h.iter().any(|c|loot::same(o,&c.offer))).collect();
+        let active:Vec<_>=games.iter().filter(|o|store_filter::included(p,&o.platform) && !o.addon() && !h.iter().any(|c|loot::same(o,&c.offer))).collect();
         let soon=active.iter().filter(|o|timestamp(&o.ends).is_some_and(|t|t<=unix_now()+86400)).count();
         if soon>0{format!("{}  ·  {} free  ·  {} ending",p.title,active.len(),soon)}
         else{format!("{}  ·  {} free",p.title,active.len())}
@@ -763,12 +766,14 @@ impl Loot {
             }
             list
         };
-        if self.store!=0{
+        if self.store==0{
+            items.retain(|o|store_filter::included(p,&o.platform));
+        }else{
             let selected=STORES[self.store];
             items.retain(|o|o.platform==selected || (matches!(self.tab,2|4) && redemption(o)==selected));
         }items
     }
-    pub fn scroll(&mut self,p:&Panel,delta:i32){self.offset=(self.offset as i32-delta).clamp(0,self.max_offset(p,self.list(p).len()) as i32) as usize;}
+    pub fn scroll(&mut self,p:&Panel,delta:i32){if self.picker.open{return}self.offset=(self.offset as i32-delta).clamp(0,self.max_offset(p,self.list(p).len()) as i32) as usize;}
 }
 unsafe fn text_px(dc:HDC,s:&str,mut r:RECT,color:u32,size:i32,bold:bool,center:bool,strike:bool){
     let f=CreateFontW(-size,0,0,0,if bold{600}else{400},0,0,strike as u32,1,0,0,4,0,wide("Segoe UI").as_ptr());
@@ -1089,17 +1094,17 @@ fn card_positions(a:&Loot,p:&Panel,b:i32,list:&[Offer])->Vec<(usize,RECT,bool)>{
     }
     out
 }
-unsafe fn store_bar(c:&Canvas,dc:HDC,a:&Loot,fg:u32,accent:u32){
+unsafe fn store_bar(c:&Canvas,dc:HDC,a:&Loot,p:&Panel,fg:u32,accent:u32){
     let w=c.w;
     c.pane(rect(9,FILTER_TOP,w-9,FILTER_END),9,ink(fg,14),ink(fg,42));
     for (i,&id) in FILTERS.iter().enumerate(){
         let r=filter_rect(w,i);
         let selected=a.store==id;
         if i>0{c.pane(rect(r.left,r.top+7,r.left+1,r.bottom-7),0,0,ink(fg,50));}
-        let label=match id{0=>"All",5=>"Prime",4 if w<438=>"Indie",_=>STORES[id]};
+        let label=match id{0=>store_filter::label(p),5=>"Prime",4 if w<438=>"Indie",_=>STORES[id]};
         let color=if selected{accent}else{fg};
         c.icon(store_icon(STORES[id]),(r.left+r.right)/2-10,r.top+4,20,color);
-        text_px(dc,label,rect(r.left,r.top+23,r.right,r.bottom-4),color,if w<305{10}else if w<390{11}else{13},selected,true,false);
+        text_px(dc,label,rect(r.left,r.top+23,r.right,r.bottom-4),color,if id==0 && w<285{9}else if w<305{10}else if w<390{11}else{13},selected,true,false);
         if selected{fill(dc,rect(r.left+7,r.bottom-3,r.right-7,r.bottom),accent);}
     }
 }
@@ -1241,7 +1246,7 @@ pub unsafe fn draw(dc:HDC,s:&State,w:i32,b:i32,fg:u32,bits:*mut u32){
         c.icon(TAB_ICONS[i],(r.left+r.right)/2-10,r.top+5,20,color);
         text_px(dc,t,rect(r.left,r.top+25,r.right,r.bottom-2),color,if w<325{10}else if w<480{12}else{14},i==a.tab,true,false);
     }
-    store_bar(&c,dc,a,fg,accent);
+    store_bar(&c,dc,a,p,fg,accent);
     if a.tab==2{
         text_px(dc,"Claimed keys",rect(11,TOP,w-112,TOP+27),fg,16,true,false,false);
         text_px(dc,"Overview  ›",rect(w-88,TOP,w-7,TOP+27),accent,14,true,true,false);
@@ -1252,7 +1257,7 @@ pub unsafe fn draw(dc:HDC,s:&State,w:i32,b:i32,fg:u32,bits:*mut u32){
     }
     let positions=card_positions(a,p,b,&list);
     if positions.is_empty(){
-        let msg=if !list.is_empty(){"Resize to show games"}else if a.tab==2{"No saved game keys in this view"}else if a.rx.is_some(){"Checking the stores…"}
+        let msg=if !list.is_empty(){"Resize to show games"}else if a.store==0 && store_filter::label(p)=="Filtered"{"No matches · Hover Filtered to edit"}else if a.tab==2{"No saved game keys in this view"}else if a.rx.is_some(){"Checking the stores…"}
             else if a.store==5 && !p.extra.loot_prime{"Enable Prime Gaming in settings"}else if p.extra.loot_prime && a.store==5 && a.gallery(){"No Prime offers to show"}else if !p.extra.loot_prime && SOURCES.iter().all(|name|!enabled(p,name)){"Enable a store in settings"}else if !p.extra.loot_prime && SOURCES.iter().enumerate().all(|(i,name)|!enabled(p,name)||a.failures[i]){"Stores unavailable — use refresh"}
             else if a.tab==4{"Nothing needs review"}else if a.tab==3{"No free DLC found"}else if a.tab==1{"No announced giveaways"}else{"No verified free games found"};
         let bottom=b-if a.gallery(){FOOT}else{38};
@@ -1327,7 +1332,7 @@ pub unsafe fn draw(dc:HDC,s:&State,w:i32,b:i32,fg:u32,bits:*mut u32){
         if checked{c.icon("checked",w/2-74,b-29,17,fg);}
         text_px(dc,&msg,rect(if checked{34}else{12},b-39,w-12,b-3),muted,13,false,true,false);
     }
-    controls::preview(dc,&c,a,p,&list);
+    if a.picker.open{store_filter::draw(dc,&c,p,a);}else{controls::preview(dc,&c,a,p,&list);}
 }
 
 fn start_helper(payload:Value)->bool {

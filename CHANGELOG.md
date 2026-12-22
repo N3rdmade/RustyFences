@@ -1,3 +1,8 @@
+## 0.42.0-testing.20
+
+- Hover over All to choose which stores appear together in RustyLoot. It reads Filtered whenever a store is unchecked. Select Reset to restore all five.
+- Each fence remembers its selection across tabs and restarts. Individual store buttons remain available. Claim all follows the displayed offers. Feed checks, scheduled claims and notifications keep their existing settings.
+
 ## 0.42.0-testing.19
 
 - Both navigation rows now show icons above the labels. Matching mini store badges appear in the lower-right corner of covers. Prime partner claims show the redemption store beside its name.

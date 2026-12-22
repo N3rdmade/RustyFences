@@ -15,6 +15,14 @@
 - Claim opens a small integrated window. Epic and GOG try narrowly scoped free-claim steps where the storefront currently exposes recognized buttons. Epic checkout automation needs the exact game, an unambiguous USD zero total and a free-only add-to-library button; otherwise finish manually. Steam submits only a matching zero-price free-license form and waits for the library banner. If the page differs, finish manually. IndieGala tries an exact add-to-library control. Use Record claimed if the site does not show a recognized ownership message. Claim all runs the currently displayed eligible offers sequentially in one window, not multiple tabs. It never tries to accept a nonzero order, CAPTCHA or payment prompt. Successful ownership is recorded; use Record claimed after verifying manually when the store does not provide a recognized ownership signal. Manually recorded entries are explicitly labelled Recorded. Existing browser-confirmed history from the beta preview is read if present, but the extension is not required or used.
 - Profile data lives under LOCALAPPDATA/RustyFences/RustyLootProfile and history under APPDATA/RustyFences/RustyLoot/history. The normal RustyFences layout is unaffected. This is a Testing build, not a promise of unattended claiming on every store.
 
+## Customize the All view
+
+Hover over **All** or **Filtered** and tick the stores you want to see together. Click anywhere in a store row to toggle it. The menu stays open for multiple selections. Move away or press Escape to close it. **Reset** checks every store and restores the **All** label.
+
+The selection is saved per fence. It applies to the combined view in every tab, the rolled-up count and manual **Claim all** in that view. Stores are grouped by giveaway source, so Prime games redeemed on GOG follow the Prime checkbox. An individual store button still works when that store is hidden from All. Overview retains the complete history.
+
+These checkboxes only affect viewing. Manage feed checks, notifications and scheduled claims separately in the gear menu.
+
 ## Testing.18 controls
 
 - **Games** and **DLC** share the gallery design. Drag **Size** above the tabs to adjust the target card width. Reset in the gear menu. The visible store filter and active tab define Claim all. Offers marked Review require individual action. Steam DLC can still be hidden by the Steam skip setting. DLC detection uses Steam's category and product page, Epic type and categories, available GOG metadata and explicit DLC wording. Unlabelled add-ons can still appear as games. Scheduled claims exclude identified add-ons.

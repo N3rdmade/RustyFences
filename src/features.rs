@@ -5,6 +5,8 @@ use std::path::Path;
 pub struct Extras {
     pub kind: u8,
     pub loot_disabled: Vec<String>,
+    #[serde(skip_serializing_if="Vec::is_empty")]
+    pub loot_hidden_from_all: Vec<String>,
     pub loot_list_only: bool,
     pub loot_interval: u8,
     pub loot_prime: bool,

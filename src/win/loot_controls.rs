@@ -99,11 +99,12 @@ pub(in crate::win) unsafe fn mouse(h:HWND,m:u32,x:i32,y:i32)->bool{
             if m==WM_MOUSEMOVE{set(s,x);}else{s.widget.loot.slider=false;}
             return true
         }
+        if m==WM_MOUSEMOVE{clear=store_filter::pointer(h,s,x,y);}
         let a=&mut s.widget.loot;
         if m==WM_MOUSEMOVE || m==0x02a3{
-            let pos=if m==WM_MOUSEMOVE && y>=TOP && a.gallery(){Some((x,y))}else{None};
+            let pos=if m==WM_MOUSEMOVE && !a.picker.open && y>=TOP && a.gallery(){Some((x,y))}else{None};
             if a.hover_at!=pos{
-                clear=a.preview;a.preview=false;a.hover_at=pos;timer=pos.is_some();
+                clear|=a.preview;a.preview=false;a.hover_at=pos;timer=pos.is_some();
             }
         }
         false
@@ -117,7 +118,7 @@ pub(in crate::win) unsafe fn show_preview(h:HWND){
     KillTimer(h,74);
     if state(h,|s|{
         let a=&mut s.widget.loot;
-        a.preview=s.p.extra.kind==loot::KIND && a.gallery() && a.hover_at.is_some() && !a.slider;
+        a.preview=s.p.extra.kind==loot::KIND && a.gallery() && a.hover_at.is_some() && !a.slider && !a.picker.open;
         a.preview
     }){InvalidateRect(h,null(),0);}
 }
