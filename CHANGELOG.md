@@ -1,3 +1,9 @@
+## 0.42.0-testing.19
+
+- Both navigation rows now show icons above the labels. Matching mini store badges appear in the lower-right corner of covers. Prime partner claims show the redemption store beside its name.
+- Claimed Keys replaces the History tab. Click the artwork or View key to open the selected game in Overview, then choose Copy code. Use Full history in Overview to see every retained receipt, including direct claims and previously owned games.
+- Newly redeemed codes stay encrypted until removed in Manage codes. Older codes that were deleted cannot be restored from receipts.
+
 ## 0.42.0-testing.18
 
 - RustyLoot now shows a live claim queue with separate results for confirmed, already owned, key issued, manually recorded and skipped offers. Keep the window open for sign-in and manual steps. When a supported store confirms the current offer, the queue moves on.

@@ -12,7 +12,9 @@ namespace RustyLoot {
         public string Store {get;set;}
         public string Title {get;set;}
         public string Code {get;set;}
-        public override string ToString() { return Store+"   •   "+Title; }
+        public string OfferId {get;set;}
+        public bool Redeemed {get;set;}
+        public override string ToString() { return Store+"   •   "+Title+(Redeemed?"   •   Redeemed":""); }
     }
 
     // No keys in the request, URL, logs, history, or roaming settings.
@@ -46,11 +48,11 @@ namespace RustyLoot {
                 ButtonFor("Copy code",CopyCode),ButtonFor("Open store",OpenStore),
                 ButtonFor("Remove…",Remove),ButtonFor("Close",Close)});
             Controls.Add(list);Controls.Add(inputs);Controls.Add(intro);Controls.Add(actions);Controls.Add(status);
-            status.Text="Select a saved code to copy it. After redeeming it at the store, remove it here.";
+            status.Text="Select a saved code to copy it. Removing a code also removes its copy from Claimed Keys.";
             try {
                 if(File.Exists(path)){
-                    var data=ProtectedData.Unprotect(File.ReadAllBytes(path),null,DataProtectionScope.CurrentUser);
-                    var entries=Program.Json.Deserialize<List<PendingCode>>(Encoding.UTF8.GetString(data));
+                    var entries=ReadVault();
+                    WriteIndex(entries);
                     foreach(var item in entries)list.Items.Add(item);
                 }
             }catch{
@@ -62,12 +64,46 @@ namespace RustyLoot {
             var b=new Button{Text=label,AutoSize=true,FlatStyle=FlatStyle.Flat,BackColor=Color.FromArgb(54,62,70),ForeColor=Color.White};
             b.Click+=(s,e)=>action();return b;
         }
-        internal static bool UpdateVault(PendingCode item,bool remove){
+        static List<PendingCode> ReadVault(){
+            if(!File.Exists(path))return new List<PendingCode>();
+            var bytes=ProtectedData.Unprotect(File.ReadAllBytes(path),null,DataProtectionScope.CurrentUser);
+            try{return Program.Json.Deserialize<List<PendingCode>>(Encoding.UTF8.GetString(bytes));}
+            finally{Array.Clear(bytes,0,bytes.Length);}
+        }
+        static void WriteIndex(List<PendingCode> entries){
+            // Never serialize the code or use a fragment of it as an identifier.
+            Automation.Write("pending-index.json",entries.Select(x=>new{
+                store=x.Store,title=x.Title,offerId=x.OfferId,redeemed=x.Redeemed
+            }).ToArray());
+        }
+        internal static void RefreshIndex(){
+            try{WriteIndex(ReadVault());}catch{/* Retain the old index if this Windows account cannot open the vault. */}
+        }
+        internal static PendingCode Match(IEnumerable<PendingCode> entries,Entry row){
+            if(row==null || !row.saved || String.IsNullOrEmpty(row.store) || String.IsNullOrEmpty(row.title))return null;
+            var matches=entries.Where(x=>x.Store==row.store && (!String.IsNullOrEmpty(x.OfferId)
+                ?x.OfferId==row.offerId:x.Title==row.title)).Take(2).ToArray();
+            return matches.Length==1?matches[0]:null;
+        }
+        internal static string CopyFor(Entry row){
+            PendingCode match;
+            try{match=Match(ReadVault(),row);}catch{return "Could not open the encrypted vault for this Windows account.";}
+            if(match==null || String.IsNullOrWhiteSpace(match.Code))
+                return "No unique saved code matches this game. Check Manage codes.";
+            try{Clipboard.SetText(match.Code);return "Copied the "+match.Store+" code for "+match.Title+". Clipboard history may retain a copy.";}
+            catch{return "Clipboard unavailable. Try copying again.";}
+        }
+        internal static bool UpdateVault(PendingCode item,bool redeemed){
             try{
-                var entries=File.Exists(path)?Program.Json.Deserialize<List<PendingCode>>(Encoding.UTF8.GetString(
-                    ProtectedData.Unprotect(File.ReadAllBytes(path),null,DataProtectionScope.CurrentUser))):new List<PendingCode>();
-                if(remove)entries.RemoveAll(x=>x.Store==item.Store && x.Code==item.Code);
-                else if(!entries.Any(x=>x.Store==item.Store && x.Code==item.Code))entries.Add(item);
+                var entries=ReadVault();
+                var old=entries.FirstOrDefault(x=>x.Store==item.Store && x.Code==item.Code);
+                if(old==null){
+                    if(redeemed)return false;
+                    entries.Add(item);
+                }else{
+                    if(String.IsNullOrEmpty(old.OfferId))old.OfferId=item.OfferId;
+                    if(redeemed)old.Redeemed=true;
+                }
                 return WriteEntries(entries);
             }catch{return false;}
         }
@@ -80,9 +116,10 @@ namespace RustyLoot {
             try{
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
                 var data=Encoding.UTF8.GetBytes(Program.Json.Serialize(entries));
-                File.WriteAllBytes(tmp,ProtectedData.Protect(data,null,DataProtectionScope.CurrentUser));
+                try{File.WriteAllBytes(tmp,ProtectedData.Protect(data,null,DataProtectionScope.CurrentUser));}
+                finally{Array.Clear(data,0,data.Length);}
                 if(File.Exists(path))File.Replace(tmp,path,null);else File.Move(tmp,path);
-                try{Automation.Write("pending-index.json",entries.Select(x=>new{store=x.Store,title=x.Title}).ToArray());}catch{}
+                try{WriteIndex(entries);}catch{}
                 return true;
             }catch{return false;}
             finally{try{File.Delete(tmp);}catch{}}

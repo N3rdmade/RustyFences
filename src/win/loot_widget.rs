@@ -13,7 +13,12 @@ use controls::{session,dashboard};
 const POLL: u64 = 30 * 60 * 1000;
 const RETRY: u64 = 5 * 60 * 1000;
 const ROW: i32 = 96;
-const TOP: i32 = HEADER + 116;
+const TAB_TOP:i32=58;
+const TAB_END:i32=TAB_TOP+51;
+const FILTER_TOP:i32=TAB_END+6;
+const FILTER_END:i32=FILTER_TOP+49;
+const TOP:i32=FILTER_END+8;
+const TAB_ICONS:[&str;5]=["games","calendar","key","puzzle","attention"];
 const FOOT: i32 = 92;
 fn directory() -> PathBuf { config().with_file_name("RustyLoot") }
 fn utc_now() -> String {
@@ -726,15 +731,25 @@ impl Loot {
         }
         out.sort_by_key(|o|(o.platform!="Epic",if upcoming{o.starts.clone()}else if o.ends.is_empty(){"9999".into()}else{o.ends.clone()},o.title.clone()));out
     }
+    // Only metadata crosses the helper boundary. Legacy vaults have no offer IDs.
+    fn saved_key(&self,c:&Claim)->bool{
+        self.pending_keys.as_ref().map_or(c.code_saved,|v|v.iter().any(|k|{
+            if k["store"]!=redemption(&c.offer){return false}
+            match k["offerId"].as_str().filter(|id|!id.is_empty()){
+                Some(id)=>id==c.offer.id,
+                None=>c.code_saved && k["title"]==c.offer.title
+            }
+        }))
+    }
     fn pending_key(&self,c:&Claim)->bool{
-        c.code_saved && self.pending_keys.as_ref().map_or(true,|v|v.iter().any(|k|k["title"]==c.offer.title && k["store"]==destination(&c.offer)))
+        c.code_saved && !c.confirmed && self.saved_key(c)
     }
     fn gallery(&self)->bool{matches!(self.tab,0|3)}
     fn list(&self,p:&Panel)->Vec<Offer>{
         self.filtered(p,&self.history(p))
     }
     fn filtered(&self,p:&Panel,history:&[Claim])->Vec<Offer>{
-        let mut items=if self.tab==2{history.iter().map(|c|c.offer.clone()).collect::<Vec<_>>()}else{
+        let mut items=if self.tab==2{history.iter().filter(|c|self.saved_key(c)).map(|c|c.offer.clone()).collect::<Vec<_>>()}else{
             let mut list=self.offers(p,self.tab==1);
             if self.tab!=1{
                 list.retain(|o|!history.iter().any(|c|loot::same(o,&c.offer)) && match self.tab{
@@ -748,7 +763,10 @@ impl Loot {
             }
             list
         };
-        if self.store!=0{items.retain(|o|o.platform==STORES[self.store]);}items
+        if self.store!=0{
+            let selected=STORES[self.store];
+            items.retain(|o|o.platform==selected || (matches!(self.tab,2|4) && redemption(o)==selected));
+        }items
     }
     pub fn scroll(&mut self,p:&Panel,delta:i32){self.offset=(self.offset as i32-delta).clamp(0,self.max_offset(p,self.list(p).len()) as i32) as usize;}
 }
@@ -757,6 +775,16 @@ unsafe fn text_px(dc:HDC,s:&str,mut r:RECT,color:u32,size:i32,bold:bool,center:b
     let old=SelectObject(dc,f);SetBkMode(dc,TRANSPARENT as i32);SetTextColor(dc,rgb(color));
     let v=wide(s);DrawTextW(dc,v.as_ptr(),v.len() as i32-1,&mut r,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX|if center{DT_CENTER}else{0});
     SelectObject(dc,old);DeleteObject(f);
+}
+fn redemption(o:&Offer)->&str{
+    if o.platform==PRIME{destination(o)}else{&o.platform}
+}
+fn store_icon(name:&str)->&'static str{
+    match name{
+        "All stores"=>"all","Steam"=>"Steam","GOG"=>"GOG","Epic"=>"Epic",
+        "IndieGala"=>"IndieGala",PRIME=>"Prime","Microsoft"=>"Microsoft",
+        "Legacy Games"=>"Legacy","Amazon Games"=>"Amazon",_=>"gift"
+    }
 }
 fn store(o:&Offer)->&str{if o.platform=="Epic"{"Epic Games"}else{&o.platform}}
 // Early builds overwrote the user's background with a fixed navy snapshot.
@@ -817,7 +845,16 @@ fn glyph(key:&str,col:u32,size:i32)->Vec<u32>{
   <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
   <path d="M8 16H3v5" />"##,
         "Prime"=>r##"<path d="M2 16q10 7 19 0m-5-1 6-1-1 6M4 11l-1-7 5 4 4-5 4 5 5-4-1 7Z"/>"##,
-        "IndieGala"=>r##"<line x1="6" x2="10" y1="11" y2="11" />
+        "all"=>r##"<rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/><rect x="14" y="14" width="7" height="7" rx="1.2"/>"##,
+        "calendar"=>r##"<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18"/>"##,
+        "key"=>r##"<path d="M10 11a6 6 0 1 1 4 4l-2 2h-2v2H8v2H3v-4Z"/><circle cx="16.5" cy="7.5" r=".9"/>"##,
+        "attention"=>r##"<circle cx="12" cy="12" r="9.5"/><path d="M12 6.5v7M12 17v.2"/>"##,
+        "puzzle"=>r##"<path d="M3 6h5a3 3 0 1 1 6 0h4v4a3 3 0 1 1 0 6v5h-5a3 3 0 1 0-6 0H3v-5a3 3 0 1 0 0-6Z"/>"##,
+        "IndieGala"=>r##"<path stroke-width="3" d="M7 6 3 18M21 7q-7-4-11 4t7 7l2-6h-4"/>"##,
+        "Microsoft"=>r##"<path fill="currentColor" stroke="none" d="M2 2h9v9H2zm11 0h9v9h-9zM2 13h9v9H2zm11 0h9v9h-9z"/>"##,
+        "Amazon"=>r##"<path d="M8 6c1-5 9-5 9 0v8m0-6c-11-1-10 10-3 6l3-3M3 17q8 7 18 0m-4 0 5-1-1 5"/>"##,
+        "Legacy"=>r##"<path d="M12 2 3 6v12l9 4 9-4V6zM9 7v10h6"/>"##,
+        "games"=>r##"<line x1="6" x2="10" y1="11" y2="11" />
   <line x1="8" x2="8" y1="9" y2="13" />
   <line x1="15" x2="15.01" y1="12" y2="12" />
   <line x1="18" x2="18.01" y1="10" y2="10" />
@@ -842,7 +879,7 @@ impl Canvas {
         GdiFlush();
         GLYPHS.with(|cache|{
             let mut map=cache.borrow_mut();
-            if map.len()>=40{map.clear();}
+            if map.len()>=96{map.clear();}
             let data=map.entry((key,col,n)).or_insert_with(||glyph(key,col,n));
             for (i,&src) in data.iter().enumerate(){
                 let (u,v)=(x+i as i32%n,y+i as i32/n);
@@ -897,12 +934,34 @@ unsafe fn artwork(dc:HDC,a:&Loot,o:&Offer,r:RECT,bg:u32,full:bool){
     }
     RestoreDC(dc,saved);
 }
+// A small, high-contrast redemption badge stays legible over light and dark covers.
+fn badge_rect(r:RECT)->RECT{
+    let n=if r.right-r.left<85{14}else{20};
+    rect(r.right-5-n,r.bottom-5-n,r.right-5,r.bottom-5)
+}
+unsafe fn cover_badge(c:&Canvas,o:&Offer,r:RECT){
+    let b=badge_rect(r);
+    let n=b.right-b.left;
+    let key=store_icon(redemption(o));
+    let light=key=="GOG";
+    let radius=if key=="Steam"{n/2}else{4};
+    c.pane(rect(b.left-1,b.top-1,b.right+1,b.bottom+1),radius+1,ink(0x080c14,210),ink(0x080c14,150));
+    c.pane(b,radius,ink(if light{0xffffff}else{0x0a101b},248),ink(0xffffff,if light{245}else{90}));
+    c.icon(key,b.left+1,b.top+1,n-2,if light{0x17181b}else{0xffffff});
+}
 const STRIP:[&str;5]=["Epic","Steam","GOG",PRIME,"IndieGala"];
 const GRID_TOP:i32=TOP;
 const FILTERS:[usize;6]=[0,1,2,3,5,4];
+fn tab_rect(w:i32,i:usize)->RECT{
+    let edge=|j:usize|9+(w-18)*j as i32/5;
+    rect(edge(i),TAB_TOP,edge(i+1),TAB_END)
+}
+fn tab_at(w:i32,x:i32,y:i32)->Option<usize>{
+    (0..5).find(|&i|hit(tab_rect(w,i),x,y))
+}
 fn filter_rect(w:i32,i:usize)->RECT{
-    let edge=|j:usize|13+(w-26)*j as i32/6;
-    rect(edge(i),119,edge(i+1),152)
+    let edge=|j:usize|9+(w-18)*j as i32/6;
+    rect(edge(i),FILTER_TOP,edge(i+1),FILTER_END)
 }
 fn hit(r:RECT,x:i32,y:i32)->bool{x>=r.left && x<r.right && y>=r.top && y<r.bottom}
 fn filter_at(w:i32,x:i32,y:i32)->Option<usize>{
@@ -1005,9 +1064,9 @@ fn card_positions(a:&Loot,p:&Panel,b:i32,list:&[Offer])->Vec<(usize,RECT,bool)>{
     if list.is_empty(){return out}
     if !a.gallery(){
         let row=if w<365{82}else{ROW};
-        let mut y=if matches!(a.tab,2|4){TOP+34}else{TOP};
+        let mut y=if a.tab==2{TOP+27}else if a.tab==4{TOP+34}else{TOP};
         for i in a.offset.min(list.len()-1)..list.len(){
-            if y+row>b-38{break}
+            if y+row>b-(if a.tab==2{0}else{38}){break}
             out.push((i,rect(12,y,w-12,y+row),false));y+=row;
         }
         return out
@@ -1032,13 +1091,16 @@ fn card_positions(a:&Loot,p:&Panel,b:i32,list:&[Offer])->Vec<(usize,RECT,bool)>{
 }
 unsafe fn store_bar(c:&Canvas,dc:HDC,a:&Loot,fg:u32,accent:u32){
     let w=c.w;
-    c.pane(rect(13,119,w-13,152),9,ink(fg,14),ink(fg,42));
+    c.pane(rect(9,FILTER_TOP,w-9,FILTER_END),9,ink(fg,14),ink(fg,42));
     for (i,&id) in FILTERS.iter().enumerate(){
         let r=filter_rect(w,i);
         let selected=a.store==id;
+        if i>0{c.pane(rect(r.left,r.top+7,r.left+1,r.bottom-7),0,0,ink(fg,50));}
         let label=match id{0=>"All",5=>"Prime",4 if w<438=>"Indie",_=>STORES[id]};
-        text_px(dc,label,r,if selected{accent}else{fg},if w<300{10}else if w<390{12}else{14},selected,true,false);
-        if selected{fill(dc,rect(r.left+4,r.bottom-3,r.right-4,r.bottom),accent);}
+        let color=if selected{accent}else{fg};
+        c.icon(store_icon(STORES[id]),(r.left+r.right)/2-10,r.top+4,20,color);
+        text_px(dc,label,rect(r.left,r.top+23,r.right,r.bottom-4),color,if w<305{10}else if w<390{11}else{13},selected,true,false);
+        if selected{fill(dc,rect(r.left+7,r.bottom-3,r.right-7,r.bottom),accent);}
     }
 }
 impl Canvas{
@@ -1079,6 +1141,8 @@ unsafe fn gallery_card(dc:HDC,c:&Canvas,a:&Loot,p:&Panel,list:&[Offer],i:usize,r
     RestoreDC(dc,saved);
     c.shade(r,art.bottom-reserve-if full{66}else{39});
     if full{
+        // Fit the badge below the action button without covering it.
+        cover_badge(c,o,rect(r.right-64,r.top,r.right-4,r.bottom));
         let left=r.left+14;
         let btn=gallery_button(r,true);
         if let Some(logo)=a.art.find(&logo_key(o)).filter(|_|p.extra.loot_grid_art && h>=164 && a.slide.is_none()){
@@ -1086,8 +1150,8 @@ unsafe fn gallery_card(dc:HDC,c:&Canvas,a:&Loot,p:&Panel,list:&[Offer],i:usize,r
         }else{
             text_px(dc,&o.title,rect(left,r.bottom-81,r.right-12,r.bottom-55),white,if w<350{19}else{22},true,false,false);
         }
-        let label=if o.membership && destination(o)==PRIME{"Prime Gaming".to_string()}else if o.membership{format!("Prime · {}",destination(o))}else{store(o).into()};
-        let key=match o.platform.as_str(){PRIME=>"Prime","Steam"=>"Steam","Epic"=>"Epic","GOG"=>"GOG",_=>"IndieGala"};
+        let label=if o.membership && destination(o)==PRIME{"Prime Gaming".to_string()}else if o.membership{format!("{} · Prime",destination(o))}else{store(o).into()};
+        let key=store_icon(redemption(o));
         c.icon(key,left,r.bottom-53,17,white);
         text_px(dc,&label,rect(left+22,r.bottom-56,btn.left-4,r.bottom-33),muted,13,false,false,false);
         if !o.ends.is_empty(){
@@ -1120,8 +1184,7 @@ unsafe fn gallery_card(dc:HDC,c:&Canvas,a:&Loot,p:&Panel,list:&[Offer],i:usize,r
         text_px(dc,&o.title,rect(left,bottom-56,r.right-5,bottom-31),white,if small{13}else{16},true,false,false);
         c.pane(btn,7,ink(0x0e221d,160),ink(mint,235));
         text_px(dc,action,btn,mint,12,true,true,false);
-        let key=match o.platform.as_str(){PRIME=>"Prime","Steam"=>"Steam","Epic"=>"Epic","GOG"=>"GOG",_=>"IndieGala"};
-        c.icon(key,r.right-26,bottom-27,16,muted);
+        cover_badge(c,o,r);
         if w>=175{
             let detail=if o.membership{"PRIME"}else{"FREE"};
             if w>=211 && !o.membership{price(dc,o,btn.right+7,bottom-32,r.right-29,white,muted,11);}
@@ -1130,9 +1193,9 @@ unsafe fn gallery_card(dc:HDC,c:&Canvas,a:&Loot,p:&Panel,list:&[Offer],i:usize,r
     }
 }
 unsafe fn brand(dc:HDC,c:&Canvas,o:&Offer,x:i32,y:i32,right:i32,fg:u32){
-    let name=match o.platform.as_str(){"Epic"=>"Epic","GOG"=>"GOG","Steam"=>"Steam",PRIME=>"Prime",_=>"IndieGala"};
-    c.icon(name,x,y,21,fg);
-    text_px(dc,if o.membership{destination(o)}else{store(o)},rect(x+25,y-1,right,y+22),fg,13,false,false,false);
+    let name=store_icon(redemption(o));
+    c.icon(name,x,y+1,18,fg);
+    text_px(dc,redemption(o),rect(x+23,y-1,right,y+22),fg,13,false,false,false);
 }
 unsafe fn price(dc:HDC,o:&Offer,x:i32,y:i32,right:i32,fg:u32,muted:u32,size:i32){
     if o.membership{text_px(dc,"PRIME",rect(x,y,right,y+24),fg,size,true,false,false);return}
@@ -1157,28 +1220,31 @@ pub unsafe fn draw(dc:HDC,s:&State,w:i32,b:i32,fg:u32,bits:*mut u32){
     let narrow=w<365;
     let history=a.history(p);
     let list=a.filtered(p,&history);
-    let labels=if w>=440{["Games","Upcoming","History","DLC","Attention"]}else if w>=310{["Games","Soon","History","DLC","Review"]}else{["Games","Soon","Past","DLC","Fix"]};
+    let labels=if w>=435{["Games","Upcoming","Claimed Keys","DLC","Attention"]}
+        else if w>=355{["Games","Upcoming","Keys","DLC","Attention"]}
+        else{["Games","Soon","Keys","DLC","Review"]};
     let custom=custom_header(s,b);
     if custom{
-        c.icon("gift",18,18,33,accent);
-        text_px(dc,&p.title,rect(61,8,w-86,42),fg,23,true,false,false);
+        c.icon("gift",12,7,26,accent);
+        text_px(dc,&p.title,rect(46,2,w-82,35),fg,if w<365{17}else{21},true,false,false);
     }
     controls::toolbar(dc,&c,p,a,custom,accent,muted);
-    let iy=if custom{19}else{HEADER+3};
-    c.icon("refresh",w-78,iy,22,fg);c.icon("gear",w-39,iy,22,fg);
-    let tabs=rect(14,74,w-14,111);
+    let (iy,n)=if custom{(8,21)}else{(HEADER-1,15)};
+    c.icon("refresh",w-74,iy,n,fg);c.icon("gear",w-34,iy,n,fg);
+    let tabs=rect(9,TAB_TOP,w-9,TAB_END);
     c.pane(tabs,11,ink(fg,12),edge);
-    let step=(w-28)/5;
     for(i,t)in labels.iter().enumerate(){
-        let l=14+i as i32*step;
-        let r=rect(l,74,if i==4{w-14}else{l+step},111);
-        if i==a.tab{c.pane(r,11,ink(accent,56),ink(accent,100));}
-        else if i>0 && i-1!=a.tab {c.pane(rect(l,83,l+1,102),0,0,rule);}
-        text_px(dc,t,r,fg,if w<310{10}else if w<440{12}else{14},i==a.tab,true,false);
+        let r=tab_rect(w,i);
+        let color=if i==a.tab{accent}else{fg};
+        if i==a.tab{c.pane(r,11,ink(accent,50),ink(accent,130));}
+        else if i>0 && i-1!=a.tab {c.pane(rect(r.left,r.top+9,r.left+1,r.bottom-9),0,0,rule);}
+        c.icon(TAB_ICONS[i],(r.left+r.right)/2-10,r.top+5,20,color);
+        text_px(dc,t,rect(r.left,r.top+25,r.right,r.bottom-2),color,if w<325{10}else if w<480{12}else{14},i==a.tab,true,false);
     }
     store_bar(&c,dc,a,fg,accent);
     if a.tab==2{
-        text_px(dc,"Clear history",rect(w-121,TOP,w-12,TOP+32),if dark{0xffbaba}else{fg},14,true,true,false);
+        text_px(dc,"Claimed keys",rect(11,TOP,w-112,TOP+27),fg,16,true,false,false);
+        text_px(dc,"Overview  ›",rect(w-88,TOP,w-7,TOP+27),accent,14,true,true,false);
     }
     if a.tab==4{
         text_px(dc,"Accounts",rect(12,TOP,w/2,TOP+32),accent,14,true,true,false);
@@ -1186,11 +1252,11 @@ pub unsafe fn draw(dc:HDC,s:&State,w:i32,b:i32,fg:u32,bits:*mut u32){
     }
     let positions=card_positions(a,p,b,&list);
     if positions.is_empty(){
-        let msg=if !list.is_empty(){"Resize to show games"}else if a.tab==2{"No claims recorded yet"}else if a.rx.is_some(){"Checking the stores…"}
+        let msg=if !list.is_empty(){"Resize to show games"}else if a.tab==2{"No saved game keys in this view"}else if a.rx.is_some(){"Checking the stores…"}
             else if a.store==5 && !p.extra.loot_prime{"Enable Prime Gaming in settings"}else if p.extra.loot_prime && a.store==5 && a.gallery(){"No Prime offers to show"}else if !p.extra.loot_prime && SOURCES.iter().all(|name|!enabled(p,name)){"Enable a store in settings"}else if !p.extra.loot_prime && SOURCES.iter().enumerate().all(|(i,name)|!enabled(p,name)||a.failures[i]){"Stores unavailable — use refresh"}
             else if a.tab==4{"Nothing needs review"}else if a.tab==3{"No free DLC found"}else if a.tab==1{"No announced giveaways"}else{"No verified free games found"};
         let bottom=b-if a.gallery(){FOOT}else{38};
-        let start=if matches!(a.tab,2|4){TOP+34}else{TOP};
+        let start=if a.tab==2{TOP+27}else if a.tab==4{TOP+34}else{TOP};
         if bottom>start+20{text_px(dc,msg,rect(12,start,w-12,(start+45).min(bottom)),fg,15,true,true,false);}
     }
     for(i,r,full)in positions{
@@ -1199,21 +1265,24 @@ pub unsafe fn draw(dc:HDC,s:&State,w:i32,b:i32,fg:u32,bits:*mut u32){
         let (button,label)={
             let y=r.top;
             let height=r.bottom-r.top;
-            c.pane(rect(r.left+2,y,r.right-2,y+1),0,0,rule);
-            let iw=if w<310{55}else if narrow{(w-225).min(110)}else{(w-245).min(137)};
-            artwork(dc,a,o,rect(16,y+10,16+iw,r.bottom-9),0x293654,false);
-            let x=16+iw+if narrow{10}else{15};
-            let bw=if a.tab==2{if narrow{68}else{88}}else if narrow{56}else{69};
+            if a.tab!=2 || i!=a.offset{c.pane(rect(r.left,y,r.right,y+1),0,0,rule);}
+            let iw=if w<310{55}else if narrow{(w-225).min(110)}else{(w-245).min(139)};
+            let cover=rect(11,y+9,11+iw,r.bottom-9);
+            artwork(dc,a,o,cover,0x293654,false);
+            cover_badge(&c,o,cover);
+            let x=cover.right+if narrow{9}else{11};
+            let bw=if a.tab==2{if narrow{69}else{80}}else if narrow{56}else{69};
             let right=r.right-bw-5;
             let by=y+(height-32)/2;
-            text_px(dc,&o.title,rect(x,y+4,r.right,y+31),fg,if narrow{15}else{18},true,false,false);
+            let ty=if a.tab==2 && !narrow{10}else{4};
+            text_px(dc,&o.title,rect(x,y+ty,r.right,y+ty+24),fg,if narrow{14}else{16},true,false,false);
             brand(dc,&c,o,x,y+if narrow{31}else{35},right,muted);
             let label=if a.tab==2{
                 let claim=history.iter().find(|c|loot::same(&c.offer,o));
                 let date=claim.and_then(|c|c.recorded_at.get(..10)).unwrap_or("");
-                let value=loot::cents(&o.worth).map(loot::dollars).unwrap_or_else(||"Unpriced".into());
-                text_px(dc,&format!("{date} · {value}"),rect(x,r.bottom-30,r.right,r.bottom-6),muted,13,false,false,false);
-                if claim.is_some_and(|c|c.already_owned){"Owned"}else if claim.is_some_and(|c|c.code_saved){"Key issued"}else if claim.is_some_and(|c|c.confirmed){"Claimed"}else{"Recorded"}
+                let state=loot::cents(&o.worth).map(loot::dollars).unwrap_or_else(||"Unpriced".into());
+                text_px(dc,&format!("{date} · {state}"),rect(x,r.bottom-30,r.right,r.bottom-6),muted,13,false,false,false);
+                "View key"
             }else{
                 if a.tab==4{
                     let key=history.iter().any(|c|a.pending_key(c) && loot::same(o,&c.offer));
@@ -1228,8 +1297,12 @@ pub unsafe fn draw(dc:HDC,s:&State,w:i32,b:i32,fg:u32,bits:*mut u32){
             };
             (rect(r.right-bw,by,r.right,by+32),label)
         };
-        c.pane(button,10,ink(accent,31),ink(accent,130));
-        text_px(dc,label,button,accent,if narrow{13}else{15},true,true,false);
+        if a.tab==2{
+            let b=rect(button.left,button.top+2,button.right,button.bottom-2);
+            c.pane(b,7,ink(accent,22),ink(accent,175));
+            c.icon("key",b.left+5,b.top+7,14,accent);
+            text_px(dc,label,rect(b.left+18,b.top,b.right-3,b.bottom),accent,if narrow{11}else{13},true,true,false);
+        }else{c.pane(button,10,ink(accent,31),ink(accent,130));text_px(dc,label,button,accent,if narrow{13}else{15},true,true,false);}
     }
     if a.gallery() && b>=TOP+FOOT{
         let r=rect(13,b-FOOT+4,w-13,b-42);
@@ -1239,13 +1312,9 @@ pub unsafe fn draw(dc:HDC,s:&State,w:i32,b:i32,fg:u32,bits:*mut u32){
         c.icon("gift",w/2-(n*6+20),r.top+11,23,fg);
         text_px(dc,if p.extra.loot_list_only{"Refresh available games"}else if a.tab==3{"Claim all available DLC"}else{"Claim all available games"},rect(r.left+29,r.top,r.right,r.bottom),fg,n,true,true,false);
     }
-    if b>TOP+34{
+    if b>TOP+34 && a.tab!=2{
         let mut checked=false;
-        let msg=if a.tab==2{
-            let prices:Vec<_>=history.iter().filter(|c|!c.code_saved && !c.already_owned && (a.store==0 || c.offer.platform==STORES[a.store])).filter_map(|c|loot::cents(&c.offer.worth)).collect();
-            let total=loot::dollars(prices.iter().sum());
-            if prices.len()==list.len(){format!("{} claims · Value {total}",list.len())}else{format!("{} claims · {total} known · {} excluded",list.len(),list.len()-prices.len())}
-        }else if a.rx.is_some(){format!("Checking stores…  {}",a.remaining)}
+        let msg=if a.rx.is_some(){format!("Checking stores…  {}",a.remaining)}
             else if a.failures.iter().any(|x|*x){let names=(0..SOURCES.len()).filter(|i|a.failures[*i] && enabled(p,SOURCES[*i])).map(|i|["Epic","Steam","GOG","Epic search","IndieGala"][i]).collect::<Vec<_>>().join(", ");format!("Unavailable: {names} · Refresh to retry")}
             else if p.extra.loot_prime && !a.prime_ok(){a.prime_message()}
             else if p.extra.loot_prime && a.store==5 && a.prime_status=="cards"{"Synced from Luna page".into()}
@@ -1370,9 +1439,11 @@ unsafe fn settings(h:HWND){
     menu.add(102,"Sign in / manage Steam",false);
     menu.add(103,"Sign in / manage GOG",false);
     menu.divider();menu.add(104,"Refresh giveaways",false);
+    menu.add(118,"Full claim history…",false);
     menu.add(105,"About claim history",false);
     match tools::popup(h,menu){
         109=>skip_menu(h),
+        118=>controls::open_overview(h,"History",None),
         114=>dashboard(h,false),
         115=>dashboard(h,true),
         116=>{
@@ -1446,19 +1517,18 @@ unsafe fn settings(h:HWND){
 }
 pub unsafe fn click(h:HWND,x:i32,y:i32){
     if controls::begin(h,x,y){return}
-    enum Action{None,Settings,Summary,Accounts,Codes,Clear(usize,Vec<Claim>),Games(Vec<Offer>),Details(String)}
+    enum Action{None,Settings,Summary,Accounts,Codes,Key(Option<Offer>),Games(Vec<Offer>),Details(String)}
     let action=state(h,|s|{
         let w=s.p.w;let b=s.roll.height;
-        if (44..72).contains(&y) && (custom_header(s,b) || x<w-86){return Action::Summary}
+        let custom=custom_header(s,b);
+        if y>=(if custom{34}else{HEADER}) && y<TAB_TOP && (custom || x<w-86){return Action::Summary}
         let a=&mut s.widget.loot;
-        if y<HEADER+30{
+        if y<TAB_TOP{
             if x>=w-47{return Action::Settings}
             if x>=w-86{a.refresh();}
             return Action::None
         }
-        if y<111{
-            if !hit(rect(14,74,w-14,111),x,y){return Action::None}
-            let step=((w-28)/5).max(1);let tab=((x-14)/step).min(4) as usize;
+        if let Some(tab)=tab_at(w,x,y){
             if a.tab!=tab{a.tab=tab;a.reset_grid();a.store=0;}
             return Action::None
         }
@@ -1469,9 +1539,7 @@ pub unsafe fn click(h:HWND,x:i32,y:i32){
             return Action::None
         }
         if a.tab==4 && y<TOP+32{return if x<w/2{Action::Accounts}else{Action::Codes}}
-        if a.tab==2 && hit(rect(w-121,TOP,w-12,TOP+32),x,y){
-            return Action::Clear(a.store,a.history(&s.p).into_iter().filter(|c|a.store==0||c.offer.platform==STORES[a.store]).collect())
-        }
+        if a.tab==2 && hit(rect(w-88,TOP,w-7,TOP+27),x,y){return Action::Key(None)}
         let list=a.list(&s.p);
         if a.gallery()&&b>=TOP+FOOT&&y>=b-FOOT+4&&y<b-42&&x>=13&&x<w-13{
             if s.p.extra.loot_list_only{a.refresh();return Action::None}
@@ -1489,9 +1557,11 @@ pub unsafe fn click(h:HWND,x:i32,y:i32){
                 }
                 if a.gallery() && !hit(gallery_button(r,full),x,y){return Action::None}
                 let offer=&list[i];
+                if a.tab==2 || (a.tab==4 && a.history(&s.p).iter().any(|c|a.pending_key(c) && loot::same(&c.offer,offer))){
+                    return Action::Key(Some(offer.clone()))
+                }
                 if !loot::safe_url(&offer.url){return Action::None}
                 if a.tab==4{
-                    if a.history(&s.p).iter().any(|c|a.pending_key(c) && loot::same(&c.offer,offer)){return Action::Codes}
                     if !hit(rect(r.right-if w<365{56}else{69},r.top+(r.bottom-r.top-32)/2,r.right,r.top+(r.bottom-r.top-32)/2+32),x,y){return Action::None}
                 }
                 return if (a.gallery() || a.tab==4) && !s.p.extra.loot_list_only{Action::Games(vec![offer.clone()])}else{Action::Details(offer.url.clone())}
@@ -1505,17 +1575,7 @@ pub unsafe fn click(h:HWND,x:i32,y:i32){
         Action::Accounts=>dashboard(h,true),
         Action::Codes=>launch_claim(h,vec![],Some("Codes")),
         Action::Settings=>settings(h),
-        Action::Clear(filter,entries)=>{
-            if entries.is_empty(){return}
-            let prompt=format!("Clear {} claim records for {}? Active offers will return to Available. Your store libraries are unchanged.",entries.len(),STORES[filter]);
-            if MessageBoxW(h,wide(prompt).as_ptr(),wide("RustyLoot").as_ptr(),MB_YESNO|MB_DEFBUTTON2)!=IDYES{return}
-            let mut old=cleared_entries();
-            for c in entries{old.push((c.offer.id,c.recorded_at));}
-            let tmp=directory().join("clear.tmp");
-            let _=fs::create_dir_all(directory());
-            if fs::write(&tmp,serde_json::to_vec(&old).unwrap()).and_then(|_|fs::rename(tmp,directory().join("cleared.json"))).is_err(){alert(h,"Could not clear history.");return}
-            state(h,|s|{s.widget.loot.cleared=old;s.widget.loot.reset_grid();});
-        },
+        Action::Key(offer)=>controls::open_overview(h,"Keys",offer.as_ref()),
         Action::Games(games)=>launch_claim(h,games,None),
         Action::Details(url)=>{let _=ShellExecuteW(h,wide("open").as_ptr(),wide(url).as_ptr(),null(),null(),SW_SHOWNORMAL);}
     }
@@ -1542,7 +1602,7 @@ fn duplicate_and_filtered_history(){
     a.history.push(Claim{offer:game,recorded_at:"2026-12-20".into(),confirmed:true,code_saved:false,already_owned:false});
     assert!(a.list(&p).is_empty());
     a.tab=2;a.store=2;assert!(a.list(&p).is_empty());
-    a.store=1;assert_eq!(a.list(&p),vec![priced]);
+    a.store=1;assert!(a.list(&p).is_empty());assert_eq!(a.history(&p)[0].offer,priced);
     a.cleared.push(("epic:a".into(),"2026-12-20".into()));
     assert!(a.list(&p).is_empty());a.tab=0;assert_eq!(a.list(&p).len(),1);
 }
@@ -1674,11 +1734,11 @@ fn store_buttons_share_draw_and_click_bounds(){
     for w in [255,335,410,606]{
         for (i,id) in FILTERS.into_iter().enumerate(){
             let r=filter_rect(w,i);
-            assert_eq!(filter_at(w,r.left,119),Some(id));
-            assert_eq!(filter_at(w,r.right-1,151),Some(id));
+            assert_eq!(filter_at(w,r.left,r.top),Some(id));
+            assert_eq!(filter_at(w,r.right-1,r.bottom-1),Some(id));
         }
-        assert_eq!(filter_at(w,22,155),None);
-        assert_eq!(filter_at(w,22,115),None);
+        assert_eq!(filter_at(w,22,FILTER_END),None);
+        assert_eq!(filter_at(w,22,FILTER_TOP-1),None);
     }
 }
 #[test]
@@ -1728,5 +1788,78 @@ fn dlc_and_review_are_independent_of_claim_all(){
             }
         }
         assert_eq!(seen.len(),offers.len());
+    }
+}
+
+#[test]
+fn claimed_keys_keep_only_matching_receipts_and_preserve_store_art(){
+    let p=Panel::default();
+    let mut a=Loot::default();
+    let receipt=|id:&str,slug:&str|Claim{
+        offer:Offer{id:id.into(),title:"WarBreeds".into(),platform:PRIME.into(),membership:true,
+            url:format!("https://luna.amazon.com/claims/{slug}/dp/TEST"),
+            image:"https://cdn.steamstatic.com/game.jpg".into(),..Default::default()},
+        code_saved:true,..Default::default()
+    };
+    let gog=receipt("prime:g","warbreeds-gog");
+    let mut epic=receipt("prime:e","warbreeds-epic");
+    epic.code_saved=false;epic.already_owned=true;
+    a.history=vec![epic.clone(),gog.clone()];
+    a.tab=2;
+    assert_eq!(a.list(&p),vec![gog.offer.clone()]);
+    a.pending_keys=Some(vec![serde_json::json!({"store":"GOG","title":"WarBreeds"})]);
+    for filter in [0,3,5]{a.store=filter;assert_eq!(a.list(&p),vec![gog.offer.clone()]);}
+    a.store=1;assert!(a.list(&p).is_empty());
+    a.store=0;
+    a.pending_keys=Some(vec![serde_json::json!({"store":"GOG","title":"WarBreeds","offerId":"prime:other"})]);
+    assert!(a.list(&p).is_empty());
+    a.pending_keys=Some(vec![serde_json::json!({"store":"GOG","title":"WarBreeds","offerId":"prime:g","redeemed":true})]);
+    a.history[1].confirmed=true;
+    a.history[1].code_saved=false;
+    assert_eq!(a.list(&p),vec![gog.offer.clone()]);
+    a.tab=4;assert!(a.list(&p).is_empty());
+    a.pending_keys=Some(vec![]);a.tab=2;
+    assert!(a.list(&p).is_empty());assert_eq!(a.history(&p).len(),2);
+}
+
+#[test]
+fn redemption_icons_are_distinct_and_badges_stay_inside_artwork(){
+    let mut images=Vec::new();
+    for (slug,expected) in [("game-epic","Epic"),("game-gog","GOG"),("game-microsoft","Microsoft"),
+        ("game-legacy","Legacy"),("game-aga","Amazon"),("game-other","Prime")]{
+        let o=Offer{platform:PRIME.into(),membership:true,url:format!("https://luna.amazon.com/claims/{slug}/dp/1"),..Default::default()};
+        assert_eq!(store_icon(redemption(&o)),expected);
+        let mut pixels=vec![0u32;139*78];
+        let c=Canvas{w:139,h:78,bits:pixels.as_mut_ptr()};
+        unsafe{cover_badge(&c,&o,rect(0,0,139,78));}
+        assert!(pixels.iter().enumerate().filter(|(_,v)|**v!=0).all(|(i,_)|{
+            (113..135).contains(&(i%139)) && (52..74).contains(&(i/139))
+        }));
+        assert!(pixels.iter().any(|v|*v!=0));
+        assert!(!images.contains(&pixels));images.push(pixels);
+    }
+    for name in ["Epic","GOG","Steam","IndieGala"]{
+        let o=Offer{platform:name.into(),..Default::default()};
+        assert_eq!(store_icon(redemption(&o)),name);
+    }
+}
+
+#[test]
+fn tabs_and_store_icons_render_at_widget_sizes(){
+    let mut shapes=Vec::new();
+    for key in TAB_ICONS.into_iter().chain(FILTERS.into_iter().map(|i|store_icon(STORES[i]))){
+        let img=glyph(key,0xffffff,20);
+        assert_eq!(img.len(),400,"{key}");
+        assert!(img.iter().any(|v|*v!=0),"{key}");
+        assert!(!shapes.contains(&img),"{key}");
+        shapes.push(img);
+    }
+    for w in [255,335,410,469,606]{
+        for i in 0..5{
+            let r=tab_rect(w,i);
+            assert_eq!(tab_at(w,r.left,r.top),Some(i));
+            assert_eq!(tab_at(w,r.right-1,r.bottom-1),Some(i));
+            assert_eq!(tab_at(w,r.left,FILTER_TOP),None);
+        }
     }
 }

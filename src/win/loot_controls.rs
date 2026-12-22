@@ -11,6 +11,9 @@ fn age(t:u64)->String{
     if m<1{"Just now".into()}else if m<60{format!("{m}m ago")}else if m<1440{format!("{}h ago",m/60)}else{format!("{}d ago",m/1440)}
 }
 pub(super) unsafe fn dashboard(h:HWND,accounts:bool){
+    open_overview(h,if accounts{"Accounts"}else{"Overview"},None);
+}
+pub(super) unsafe fn open_overview(h:HWND,section:&str,focus:Option<&Offer>){
     let rows=state(h,|s|{
         let a=&s.widget.loot;let p=&s.p;
         let mut rows=Vec::new();
@@ -29,12 +32,13 @@ pub(super) unsafe fn dashboard(h:HWND,accounts:bool){
         }
         let history=a.history(p);
         for c in &history{
-            if c.already_owned || (c.code_saved && !a.pending_key(c)){continue}
             let price=loot::cents(&c.offer.worth).unwrap_or(0);
-            let status=if c.code_saved{"Redeem code"}else if c.confirmed{"Verified"}else{"Recorded"};
+            let key=a.saved_key(c);
+            let status=if c.already_owned{"Already owned"}else if key && c.confirmed{"Redeemed"}else if c.code_saved{"Key issued"}else if c.confirmed{"Verified"}else{"Recorded"};
             let label=if price>0 && !c.code_saved{format!("{status} · {}",loot::dollars(price))}else{status.to_string()};
-            rows.push(serde_json::json!({"group":if c.code_saved{"key"}else{"claim"},"title":c.offer.title,
-                "store":if c.offer.membership{destination(&c.offer)}else{c.offer.platform.as_str()},
+            rows.push(serde_json::json!({"group":if c.already_owned || c.code_saved{"receipt"}else{"claim"},
+                "title":c.offer.title,"store":redemption(&c.offer),"offerId":c.offer.id,
+                "saved":key,"focus":focus.is_some_and(|o|o.id==c.offer.id && redemption(o)==redemption(&c.offer)),
                 "note":label,"date":c.recorded_at.get(..10).unwrap_or(""),"cents":price}));
         }
         for o in a.offers(p,false){
@@ -44,29 +48,30 @@ pub(super) unsafe fn dashboard(h:HWND,accounts:bool){
         }
         rows
     });
-    if !start_helper(serde_json::json!({"login":if accounts{"Accounts"}else{"Overview"},"entries":rows})){
+    if !start_helper(serde_json::json!({"login":section,"entries":rows})){
         alert(h,"Could not open the RustyLoot overview.");
     }
 }
-fn track(w:i32)->RECT{rect(w-(w/3).clamp(72,150),46,w-16,69)}
+fn track(w:i32,custom:bool)->RECT{
+    let right=if custom{w-13}else{w-86};
+    let y=if custom{44}else{50};
+    rect(right-(w/3).clamp(72,160),y-10,right,y+11)
+}
 pub(super) unsafe fn toolbar(dc:HDC,c:&Canvas,p:&Panel,a:&Loot,custom:bool,accent:u32,fg:u32){
     let w=p.w;
-    let mut r=track(w);
-    if !custom{r.left-=76;r.right-=76;}
+    let r=track(w,custom);let y=r.top+10;
     let val=if p.extra.loot_card_width==0{((w-36)/2).clamp(112,360)}else{i32::from(p.extra.loot_card_width).clamp(112,360)};
     let x=r.left+(r.right-r.left)*(val-112)/248;
-    let start=if custom{16}else{12};
+    let start=12;
     let label=if a.slider{format!("{} px · {} across",val,columns(p))}else if w<350{"Overview".into()}else{"Overview  ›".into()};
-    text_px(dc,&label,rect(start,44,r.left-45,70),accent,13,true,false,false);
-    text_px(dc,"Size",rect(r.left-43,44,r.left-8,70),fg,12,false,true,false);
-    c.pane(rect(r.left,56,r.right,59),1,ink(fg,100),0);
-    c.pane(rect(r.left,56,x,59),1,ink(accent,245),0);
-    c.pane(rect(x-6,51,x+7,64),7,ink(accent,255),ink(fg,100));
+    text_px(dc,&label,rect(start,y-11,r.left-42,y+11),accent,13,true,false,false);
+    text_px(dc,"Size",rect(r.left-43,y-11,r.left-8,y+11),fg,12,false,true,false);
+    c.pane(rect(r.left,y-1,r.right,y+1),1,ink(fg,100),0);
+    c.pane(rect(r.left,y-1,x,y+1),1,ink(accent,245),0);
+    c.pane(rect(x-6,y-6,x+7,y+7),7,ink(accent,255),ink(fg,100));
 }
 fn bounds(s:&State)->RECT{
-    let mut r=track(s.p.w);
-    if !custom_header(s,s.roll.height){r.left-=76;r.right-=76;}
-    r
+    track(s.p.w,custom_header(s,s.roll.height))
 }
 fn set(s:&mut State,x:i32){
     let r=bounds(s);
@@ -76,10 +81,10 @@ fn set(s:&mut State,x:i32){
     s.widget.loot.preview=false;
 }
 pub(super) unsafe fn begin(h:HWND,x:i32,y:i32)->bool{
-    if !(44..72).contains(&y){return false}
+    if !(34..TAB_TOP).contains(&y){return false}
     let drag=state(h,|s|{
         let r=bounds(s);
-        if x<r.left-7 || x>r.right+7{return false}
+        if y<r.top || y>=r.bottom || x<r.left-7 || x>r.right+7{return false}
         s.widget.loot.slider=true;set(s,x);true
     });
     if drag{SetCapture(h);InvalidateRect(h,null(),0);}

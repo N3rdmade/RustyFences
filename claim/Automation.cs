@@ -121,7 +121,7 @@ namespace RustyLoot {
             string store=url.AbsolutePath.Contains("-gog/dp/")?"GOG":url.AbsolutePath.Contains("-microsoft/dp/")?"Microsoft":
                 url.AbsolutePath.Contains("-legacy/dp/")?"Legacy Games":null;
             if(store==null || !Regex.IsMatch(key,@"^[A-Z0-9-]{12,32}$"))return;
-            var saved=new PendingCode{Title=game.title,Store=store,Code=key};
+            var saved=new PendingCode{Title=game.title,Store=store,Code=key,OfferId=game.id};
             if(!Codes.UpdateVault(saved,false)){
                 status.Text="Could not save the key. Copy it directly from the store before continuing.";
                 if(request.quiet)Fail();return;

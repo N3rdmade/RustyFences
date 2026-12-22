@@ -2078,7 +2078,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
         }
         WM_LBUTTONDOWN => {
             end_edit(h, true);
-            if y < HEADER && state(h, |s| loot_widget::custom_header(s, s.roll.height) && x >= s.p.w - 86) {
+            if y < HEADER && state(h, |s| loot_widget::custom_header(s, s.roll.height) && (x >= s.p.w - 86 || y >= 34)) {
                 loot_widget::click(h, x, y);
                 return 0;
             }

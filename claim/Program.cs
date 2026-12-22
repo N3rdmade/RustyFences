@@ -75,7 +75,10 @@ namespace RustyLoot {
                         else MessageBox.Show("No supported store preview is available for this offer.","RustyLoot");
                         return;
                     }
-                    if(!silent && (req.login=="Overview" || req.login=="Accounts")){Application.Run(new Overview(req));return;}
+                    if(!silent && (req.login=="Overview" || req.login=="Accounts" || req.login=="History" || req.login=="Keys")){
+                        if(req.login=="Keys")Codes.RefreshIndex();
+                        Application.Run(new Overview(req));return;
+                    }
                     if(!Automation.Prepare(req))return;
                     if(req.games.Length==0 && req.login=="Codes"){Application.Run(new Codes());return;}
                     if(req.games.Length==0 && (req.login==null || !Homes.ContainsKey(req.login))) {
