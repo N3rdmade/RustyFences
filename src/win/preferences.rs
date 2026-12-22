@@ -515,7 +515,7 @@ impl Ui {
                     (
                         "\u{E74E}",
                         "Save profile",
-                        "Capture current positions, tabs and styles.",
+                        "Save layout, roll modes, filters and settings.",
                         "Save as…",
                     ),
                     (
@@ -533,7 +533,7 @@ impl Ui {
                     (
                         "\u{E81C}",
                         "Restore backup",
-                        "Recover one of the last ten automatic backups.",
+                        "Choose a backup or undo the last restore.",
                         "Restore…",
                     ),
                 ]
@@ -1150,6 +1150,8 @@ impl Ui {
                     self.chip(dc, rect(230, 213, 410, 249), 80, "Choose folder…", false);
                     self.chip(dc, rect(420, 213, 584, 249), 81, "Unlink folder", false);
                     self.chip(dc, rect(594, 213, 792, 249), 82, "Show hidden items", false);
+                } else if p.extra.kind == crate::loot::KIND {
+                    label(dc, "RustyLoot settings are in the gear on the fence.", rect(230, 150, 790, 208), DIM, false, false);
                 } else {
                     self.row(
                         dc,
@@ -1302,6 +1304,10 @@ unsafe fn redraw(win: HWND, h: HWND) {
     UpdateWindow(h);
     InvalidateRect(win, null(), 0);
 }
+pub(super) fn preview_startup() -> Option<bool> {
+    WINDOWS.with(|v| v.borrow().iter().any(|(_,s)| s.saved_style.is_some()))
+        .then(|| UI.with(|u| u.borrow().start))
+}
 unsafe fn title(h: HWND) {
     let e = EDIT.with(Cell::get);
     if e.is_null() {
@@ -1406,6 +1412,7 @@ unsafe fn change(win: HWND, h: HWND, id: i32, x: i32) {
         return;
     }
     if (260..=262).contains(&id) {
+        if id == 260 { title(h); }
         tools::profile(win, id - 150);
         return;
     }

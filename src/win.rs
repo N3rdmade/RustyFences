@@ -18,6 +18,7 @@ mod net;
 mod personal;
 mod pipette;
 mod preferences;
+mod snapshots;
 mod rusty;
 mod shell_drop;
 mod stack;
@@ -29,6 +30,7 @@ mod sync;
 mod tools;
 mod updates;
 mod widgets;
+mod loot_widget;
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -270,17 +272,19 @@ unsafe fn persist(excluded: &[HWND], rotate: bool) -> bool {
             }
         }
     });
-    let data = WINDOWS.with(|v| {
-        serde_json::to_vec_pretty(
-            &v.borrow()
-                .iter()
-                .filter(|(k, _)| !excluded.contains(k))
-                .map(|(_, s)| s.saved_style.as_ref().unwrap_or(&s.p))
-                .collect::<Vec<_>>(),
-        )
-        .unwrap()
-    });
-    if let Some(old) = fs::read(&path).ok().filter(|_| rotate) {
+    let Ok(data) = snapshots::capture(excluded, false) else {
+        alert(nil(), "Could not encode the layout. The last save is unchanged.");
+        return false;
+    };
+    let previous = match fs::read(&path) {
+        Ok(bytes) => Some(bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => {
+            alert(nil(), "Cannot read your existing layout. It was not overwritten.");
+            return false;
+        }
+    };
+    if let Some(old) = previous.filter(|_| rotate) {
         if let Err(_) = features::backup(&path.with_file_name("backups"), &old, &data) {
             alert(nil(), "Backup failed. Layout was not overwritten.");
             return false;
@@ -729,8 +733,12 @@ unsafe fn paint(h: HWND) {
             let p = &s.p;
             let palette = tools::palette(s, frame);
             let (accent, fg) = (palette.accent, palette.fg);
-            if s.edit.is_null() {
-                stack::header(dc, p, palette);
+            if s.edit.is_null() && !loot_widget::custom_header(s, b) {
+                if b<=HEADER && p.extra.kind==crate::loot::KIND && p.tab_count()==1 && p.panel.side==0{
+                    let mut header=p.clone();
+                    header.title=s.widget.loot.compact_title(p);
+                    stack::header(dc,&header,palette);
+                }else{stack::header(dc, p, palette);}
             }
             if b <= HEADER {
                 return;
@@ -746,7 +754,7 @@ unsafe fn paint(h: HWND) {
                 accent
             };
             if p.extra.kind != 0 {
-                widgets::draw(dc, s, b, fg, accent);
+                if p.extra.kind == crate::loot::KIND { loot_widget::draw(dc, s, w, b, fg, ptr.cast::<u32>()); } else { widgets::draw(dc, s, b, fg, accent); }
                 return;
             }
             if s.files.is_empty() && !matches!(s.glide.mode, glide::Mode::Gap(..)) {
@@ -1563,6 +1571,7 @@ unsafe fn tick(h: HWND) {
     let mut pt = zeroed();
     GetCursorPos(&mut pt);
     let inside = drop_surface::over_panel(h) || WindowFromPoint(pt) == h;
+    loot_widget::carousel(h,inside);
     let busy = state(h, |s| {
         if s.busy || !s.edit.is_null() {
             return true;
@@ -1760,6 +1769,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
     } else {
         (x, y)
     };
+    if m==WM_LBUTTONDOWN && state(h,|s|s.p.extra.kind==crate::loot::KIND) && loot_widget::store_filter::click(h,x,y){return 0;}
+    if matches!(m,WM_CANCELMODE|0x02A3|WM_RBUTTONUP) || (m==WM_KEYDOWN && w==VK_ESCAPE as usize){
+        if state(h,|s|s.p.extra.kind==crate::loot::KIND) && loot_widget::store_filter::dismiss(h)
+            && matches!(m,WM_RBUTTONUP|WM_KEYDOWN){return 0;}
+    }
+    if matches!(m,WM_MOUSEMOVE|WM_LBUTTONUP|WM_CAPTURECHANGED|WM_CANCELMODE|0x02A3) &&
+        loot_widget::controls::mouse(h,m,x,y){return 0;}
     if matches!(
         m,
         WM_MOUSEMOVE
@@ -1815,6 +1831,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             apply(h);
             save();
         }
+        WM_TIMER if w == 76 => {
+            KillTimer(h, 76);
+            persist(&[], false);
+        }
+        WM_TIMER if w == 75 => loot_widget::store_filter::timer(h),
+        WM_TIMER if w == 74 => loot_widget::controls::show_preview(h),
+        WM_TIMER if w == 73 => loot_widget::animation(h),
         WM_TIMER if w == 9 => {
             if state(h, |s| GetTickCount64().saturating_sub(s.tone_start) >= 300) {
                 KillTimer(h, 9);
@@ -1913,8 +1936,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
                 stack::activate(h, i);
                 return 0;
             }
+            // Coalesce wheel bursts without consuming numbered backups.
+            SetTimer(h, 76, 500, None);
             if state(h, |s| s.p.extra.kind != 0) {
                 state(h, |s| {
+                    if s.p.extra.kind == crate::loot::KIND { s.widget.loot.scroll(&s.p, dir); return; }
                     s.widget.scroll(dir);
                     if s.p.extra.graph == 8 {
                         s.widget.offset =
@@ -2067,8 +2093,15 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
         }
         WM_LBUTTONDOWN => {
             end_edit(h, true);
+            if y < HEADER && state(h, |s| loot_widget::custom_header(s, s.roll.height) && (x >= s.p.w - 86 || y >= 34)) {
+                loot_widget::click(h, x, y);
+                return 0;
+            }
             if y < HEADER && stack::hit(h, x) {
                 return 0;
+            }
+            if y >= HEADER && state(h, |s| s.p.extra.kind == crate::loot::KIND) {
+                loot_widget::click(h, x, y); return 0;
             }
             if y >= HEADER && state(h, |s| s.p.extra.kind != 0) {
                 if let Some(i) = state(h, |s| widgets::hit(s, x, y)) {
@@ -2118,12 +2151,19 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
         }
         WM_RBUTTONUP => {
             end_edit(h, true);
+            if loot_widget::controls::context(h,x,y){return 0;}
             let index = state(h, |s| s.hit(x, y));
             menu(h, index, y)
         }
         WM_KEYDOWN if w == VK_F2 as usize => edit(h),
         WM_DROPFILES | drops::RECEIVED => drops::consume(h, h, m, w, None),
         thumbs::READY => thumbs::deliver(h),
+        WM_QUERYENDSESSION => {
+            if WINDOWS.with(|v| v.borrow().first().is_some_and(|(k,_)| *k == h)) {
+                persist(&[], false);
+            }
+            return 1;
+        }
         WM_CLOSE => PostQuitMessage(0),
         WM_DESTROY => {
             drops::revoke(h);
@@ -2205,15 +2245,15 @@ unsafe fn create_handle(mut p: Panel) -> Option<HWND> {
         strip: None,
         armed: false,
         intent: Default::default(),
-        widget: Default::default(),
-        inactive: vec![],
+        widget: widgets::Widget::from_panel(&p),
+        inactive: p.panel.pages.iter().map(widgets::Widget::from_panel).collect(),
         tone_start: 0,
         alpha: 255,
         back: nil(),
         back_radius: -1,
         roll: Roll::new(p.height(false)),
+        scroll: p.extra.view.scroll.clamp(0, 100_000_000),
         p,
-        scroll: 0,
         hot: -1,
         prev_hot: -1,
         hover_start: 0,
@@ -2336,18 +2376,18 @@ pub unsafe fn run() {
             return;
         }
     }
+    let legacy = features::take_preferences(&mut panels).is_none();
     keep::migrate(&mut panels);
+    if legacy { loot_widget::inherit_legacy(&mut panels); }
     if panels.iter().any(|p| p.opt.source != 0) {
         sync::poll(true)
     }
-    if panels.is_empty() {
-        create(Panel::default())
-    }
+    if panels.is_empty() { panels.push(Panel::default()); }
     for p in panels {
-        create(p)
-    }
-    if WINDOWS.with(|v| v.borrow().is_empty()) {
-        return;
+        if create_handle(p).is_none() {
+            alert(nil(), "Startup stopped before saving a partial desktop. Your saved layout is unchanged.");
+            return;
+        }
     }
     save();
     tools::init();
@@ -2389,3 +2429,4 @@ pub unsafe fn run() {
     }
     CloseHandle(mutex);
 }
+

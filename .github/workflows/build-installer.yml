@@ -31,6 +31,25 @@ jobs:
       - name: Build
         run: cargo build --release --locked
 
+      - name: Live storefront diagnostic
+        timeout-minutes: 3
+        continue-on-error: true
+        run: cargo test --locked live_store_sources -- --ignored --nocapture
+
+      - name: Build integrated WebView2 claim window
+        shell: pwsh
+        run: |
+          dotnet build claim/RustyLootClaim.csproj -c Release -o claim-dist
+          if ($LASTEXITCODE -ne 0) { throw "WebView2 claim window failed to build" }
+          if (-not (Test-Path claim-dist/WebView2Loader.dll)) {
+            $loader = Get-ChildItem "$env:USERPROFILE/.nuget/packages/microsoft.web.webview2/1.0.2903.40" -Filter WebView2Loader.dll -Recurse | Where-Object { $_.FullName -match 'x64' } | Select-Object -First 1
+            if (-not $loader) { throw "No x64 WebView2 loader" }
+            Copy-Item $loader.FullName claim-dist/WebView2Loader.dll
+          }
+          foreach ($file in @("RustyLootClaim.exe","Microsoft.Web.WebView2.Core.dll","Microsoft.Web.WebView2.WinForms.dll","WebView2Loader.dll")) {
+            if (-not (Test-Path "claim-dist/$file")) { throw "Missing $file" }
+          }
+
       - name: Build installer
         shell: pwsh
         run: |
@@ -57,7 +76,8 @@ jobs:
           New-Item -ItemType Directory dist -Force | Out-Null
           Move-Item "RustyFences-$short-Setup.exe" "dist\$name"
           Copy-Item target\release\RustyFences.exe dist\RustyFences.exe
-          Get-FileHash dist\* -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } | Set-Content dist\SHA256SUMS.txt
+          Copy-Item claim-dist dist\RustyLoot -Recurse
+          Get-ChildItem dist -File -Recurse | Get-FileHash -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } | Set-Content dist\SHA256SUMS.txt
           "VERSION=$v" | Out-File -Append $env:GITHUB_ENV -Encoding utf8
           "INSTALLER=$name" | Out-File -Append $env:GITHUB_ENV -Encoding utf8
 

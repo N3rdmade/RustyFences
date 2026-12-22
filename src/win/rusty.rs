@@ -3,7 +3,7 @@ use std::path::Path;
 fn stored() -> PathBuf {
     config().with_file_name("rustyfiles-path.txt")
 }
-fn valid(path: &Path) -> bool {
+pub(super) fn valid(path: &Path) -> bool {
     path.is_absolute()
         && path
             .file_name()

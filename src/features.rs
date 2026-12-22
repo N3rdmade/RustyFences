@@ -3,7 +3,31 @@ use std::path::Path;
 #[derive(Default, Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Extras {
+    #[serde(skip_serializing_if = "View::empty")]
+    pub view: View,
+    // Written only on the first root of a snapshot. Never attached to a live tab.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preferences: Option<Preferences>,
     pub kind: u8,
+    pub loot_disabled: Vec<String>,
+    #[serde(skip_serializing_if="Vec::is_empty")]
+    pub loot_hidden_from_all: Vec<String>,
+    pub loot_list_only: bool,
+    pub loot_interval: u8,
+    pub loot_prime: bool,
+    pub loot_prime_skip: Vec<String>,
+    pub loot_automatic: bool,
+    pub loot_skip_ai: bool,
+    pub loot_skip_mature: bool,
+    pub loot_minimum: u8,
+    pub loot_tags: String,
+    pub loot_daily_minute: u16,
+    pub loot_notify: bool,
+    pub loot_redeem: bool,
+    pub loot_card_width: u16,
+    pub loot_grid_art: bool,
+    pub loot_skip_dlc: bool,
+    pub loot_claims: Vec<crate::loot::Claim>,
     pub labels: Vec<(PathBuf, String)>,
     pub desktop_pins: Vec<PathBuf>,
     pub graph: u8,
@@ -48,6 +72,35 @@ pub struct Extras {
     pub tabs: Vec<PathBuf>,
     pub rule: String,
     pub art: Vec<(PathBuf, PathBuf)>,
+}
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct View {
+    pub scroll: i32,
+    pub monitor: usize,
+    pub tab: usize,
+    pub store: usize,
+    pub offset: usize,
+    pub turn: usize,
+}
+impl View {
+    fn empty(&self) -> bool { self == &Self::default() }
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Preferences {
+    pub startup: bool,
+    pub automatic_updates: bool,
+    pub channel: String,
+    pub icons: Option<PathBuf>,
+    pub rustyfiles: Option<PathBuf>,
+}
+pub fn take_preferences(panels: &mut [Panel]) -> Option<Preferences> {
+    let saved = panels.first_mut()?.extra.preferences.take();
+    for p in panels {
+        p.extra.preferences = None;
+        take_preferences(&mut p.panel.pages);
+    }
+    saved
 }
 pub fn matches(p: &Path, rule: &str) -> bool {
     let name = p
@@ -105,6 +158,11 @@ pub fn write_synced(path: &Path, data: &[u8]) -> std::io::Result<()> {
     std::io::Write::write_all(&mut file, data)?;
     file.sync_all()
 }
+pub fn snapshot_text(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_extension("tmp");
+    write_synced(&tmp, data)?;
+    fs::rename(tmp, path)
+}
 /// Parses a layout file, tolerating the byte order mark some editors add.
 pub fn parse_layout(data: &[u8]) -> serde_json::Result<Vec<Panel>> {
     serde_json::from_slice(data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data))
@@ -137,13 +195,16 @@ pub fn profile_name(raw: &str) -> Option<String> {
 /// Keeps `data` as `dir/name.json`, replacing an earlier one. Unlike the numbered backups it is
 /// never pushed out by later saves.
 pub fn snapshot(dir: &Path, name: &str, data: &[u8]) -> std::io::Result<()> {
+    if !parse_layout(data).is_ok_and(|v| !v.is_empty()) {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "Invalid or empty layout"));
+    }
     fs::create_dir_all(dir)?;
     let tmp = dir.join("pending.tmp");
     write_synced(&tmp, &artwork::pack(data, &dir.with_file_name("Icons")))?;
     fs::rename(tmp, dir.join(format!("{name}.json")))
 }
 pub fn backup(dir: &Path, old: &[u8], new: &[u8]) -> std::io::Result<()> {
-    if old == new || serde_json::from_slice::<Vec<Panel>>(old).map_or(true, |p| p.is_empty()) {
+    if old == new || parse_layout(old).map_or(true, |p| p.is_empty()) {
         return Ok(());
     }
     fs::create_dir_all(dir)?;
@@ -534,3 +595,4 @@ fn stacked_pins_stay_in_use() {
     p.in_use(&mut out);
     assert_eq!(out, [PathBuf::from("Tab.lnk")]);
 }
+

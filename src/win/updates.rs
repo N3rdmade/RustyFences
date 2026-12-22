@@ -106,7 +106,7 @@ fn pref() -> PathBuf {
 fn channel_file() -> PathBuf {
     config().with_file_name("update-channel")
 }
-fn saved_channel() -> Channel {
+pub(super) fn saved_channel() -> Channel {
     match fs::read_to_string(channel_file()) {
         Ok(v) if v.trim() == "beta" => Channel::Beta,
         Ok(v) if v.trim() == "testing" => Channel::Testing,
@@ -119,6 +119,9 @@ pub fn channel() -> Channel {
 /// Moves to the other build line and offers its latest build, even if that is an older version.
 /// This is how someone returns to the working build from a beta.
 pub fn switch_to(channel: Channel) {
+    set_channel(channel, true)
+}
+pub(super) fn set_channel(channel: Channel, check: bool) {
     let file = channel_file();
     let saved = if channel != Channel::Stable {
         fs::create_dir_all(file.parent().unwrap()).and_then(|_| fs::write(&file, channel.name()))
@@ -138,11 +141,12 @@ pub fn switch_to(channel: Channel) {
             return;
         }
         d.channel = channel;
+        d.status.clear();
         // Anything downloaded or still downloading belongs to the other channel.
         d.ready = None;
         d.job = None;
     });
-    if saved.is_ok() {
+    if saved.is_ok() && check {
         start("switch");
     }
 }

@@ -269,7 +269,8 @@ pub unsafe fn profile(h: HWND, op: i32) {
         let slots: Vec<(String, String)> = if backups {
             (1..=10)
                 .map(|i| (format!("backup-{i}"), format!("backup-{i}")))
-                .chain([(
+                .chain([("before-restore".to_owned(), "Before last restore".to_owned()),
+                (
                     "before-screen-change".to_owned(),
                     "Before the last screen change".to_owned(),
                 )])
@@ -328,16 +329,8 @@ pub unsafe fn profile(h: HWND, op: i32) {
         if path.exists() && !confirm(h, &format!("Replace the saved profile {label}?")) {
             return;
         }
-        let data = WINDOWS.with(|v| {
-            serde_json::to_vec_pretty(&v.borrow().iter().map(|(_, s)| &s.p).collect::<Vec<_>>())
-                .unwrap()
-        });
-        let data = artwork::pack(&data, &config().with_file_name("Icons"));
-        let tmp = path.with_extension("tmp");
-        if fs::create_dir_all(dir)
-            .and_then(|_| features::write_synced(&tmp, &data))
-            .and_then(|_| fs::rename(tmp, path))
-            .is_err()
+        if snapshots::capture(&[], true)
+            .and_then(|data| features::snapshot(&dir, &file, &data)).is_err()
         {
             alert(h, "Could not save this profile.")
         } else {
@@ -531,7 +524,10 @@ pub unsafe fn command(h: HWND, id: i32, file: Option<PathBuf>) {
             PEEK.with(|v| v.set(enabled));
             peek_timer();
             for k in handles() {
-                state(k, |s| s.p.extra.peek = enabled)
+                state(k, |s| {
+                    s.p.extra.peek = enabled;
+                    for page in &mut s.p.panel.pages { page.extra.peek = enabled; }
+                })
             }
         }
         106 => {
@@ -1034,8 +1030,17 @@ pub unsafe fn global(m: &MSG) -> bool {
         return true;
     }
     if m.hwnd.is_null() && m.message == WM_APP + 99 {
-        let panels = RESTORE.with(|v| v.take());
+        let mut panels = RESTORE.with(|v| v.take());
         if !panels.is_empty() {
+            // Capture live state before creating any replacement windows. The chosen
+            // backup is already in memory, including when undoing the last restore.
+            if snapshots::capture(&[], false).and_then(|data|
+                features::snapshot(&config().with_file_name("backups"), "before-restore", &data)
+            ).is_err() {
+                alert(nil(), "Could not back up your current setup. Restore cancelled.");
+                return true;
+            }
+            let prefs = features::take_preferences(&mut panels);
             let old = handles();
             let draw = !panels.iter().any(|p| p.extra.disable_draw);
             let peek = panels.iter().any(|p| p.extra.peek);
@@ -1050,7 +1055,8 @@ pub unsafe fn global(m: &MSG) -> bool {
                 for k in old {
                     DestroyWindow(k);
                 }
-                save();
+                if let Some(prefs) = prefs { snapshots::offer(prefs); }
+                persist(&[], false);
             } else {
                 for k in handles() {
                     if !old.contains(&k) {

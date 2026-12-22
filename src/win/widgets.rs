@@ -62,6 +62,7 @@ fn start(kind: u8) -> Worker {
 }
 #[derive(Default)]
 pub struct Widget {
+    pub loot: loot_widget::Loot,
     worker: Option<Worker>,
     pub next: u64,
     pending: bool,
@@ -75,6 +76,20 @@ fn text(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
 impl Widget {
+    pub(super) fn from_panel(p: &Panel) -> Self {
+        let v = &p.extra.view;
+        Self {
+            offset: v.monitor.min(65535),
+            loot: loot_widget::Loot::restore_view(v),
+            ..Self::default()
+        }
+    }
+    pub(super) fn view(&self, scroll: i32) -> features::View {
+        let mut v = features::View { scroll, monitor: self.offset, ..Default::default() };
+        self.loot.capture_view(&mut v);
+        v
+    }
+
     pub fn pause(&mut self) {
         self.worker = None;
         self.pending = false;
@@ -89,6 +104,7 @@ impl Widget {
     }
     pub fn tick(&mut self, p: &Panel) -> bool {
         let kind = p.extra.kind;
+        if kind == crate::loot::KIND { return self.loot.tick(p); }
         if kind != 1 {
             return false;
         }
@@ -426,3 +442,4 @@ pub fn tile_color(i: usize, fg: u32) -> u32 {
         [0x6bd3ff, 0xb9a2ff, 0x5de0b8, 0xffb863, 0xfe8ba5][i % 5]
     }
 }
+

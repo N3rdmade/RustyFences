@@ -162,7 +162,7 @@ pub fn pack(data: &[u8], dir: &Path) -> Vec<u8> {
             return;
         }
         let Ok(bytes) = fs::read(&*path) else { return };
-        if !looks_like(&kind, &bytes) {
+        if !looks_like(&kind, &bytes) || (kind == "png" && decode(&bytes, 16).is_none()) {
             return;
         }
         let key = format!("{}.{kind}", hash(&bytes));
@@ -187,7 +187,8 @@ pub fn unpack(data: &[u8], dir: &Path) -> Option<Vec<Panel>> {
     if let Ok(old) = features::parse_layout(data) {
         return Some(old);
     }
-    let Archive { mut panels, icons, files } = serde_json::from_slice(data).ok()?;
+    let Archive { mut panels, icons, files } =
+        serde_json::from_slice(data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data)).ok()?;
     if panels.is_empty() || icons.len() > 4096 {
         return None;
     }
@@ -216,10 +217,11 @@ pub fn unpack(data: &[u8], dir: &Path) -> Option<Vec<Panel>> {
         {
             *p = dest.clone();
         } else if let Some(dest) = files.get(&from).and_then(|key| paths.get(key)) {
-            // A picture kept somewhere else is only replaced when it is no longer there.
-            if !p.is_file() {
-                *p = dest.clone();
-            }
+            // Preserve the saved pixels even when an external file changed in place.
+            // Never overwrite the person's newer file.
+            let unchanged = p.metadata().is_ok_and(|m| m.is_file() && m.len() <= LARGEST)
+                && fs::read(&*p).is_ok_and(|b| dest.file_stem().is_some_and(|s| s == hash(&b).as_str()));
+            if !unchanged { *p = dest.clone(); }
         }
     });
     Some(panels)
@@ -276,6 +278,10 @@ fn pictures_kept_anywhere_travel_with_the_backup() {
     // Still there: the person's own files are left as they are.
     let same = unpack(&saved, &root.join("Icons")).unwrap();
     assert_eq!(same[0].extra.art[0].1, ico);
+    fs::write(&ico, b"replacement").unwrap();
+    let changed = unpack(&saved, &root.join("Icons")).unwrap();
+    assert_eq!(fs::read(&changed[0].extra.art[0].1).unwrap(), ico_bytes);
+    assert_eq!(fs::read(&ico).unwrap(), b"replacement");
     // Gone, or on another computer: the copies in the backup take their place.
     fs::remove_dir_all(&pictures).unwrap();
     let there = root.join("Elsewhere");

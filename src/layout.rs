@@ -113,6 +113,7 @@ impl Panel {
         self.panel.keep_horizontal = p.panel.keep_horizontal;
         self.panel.up = p.panel.up;
         self.extra.disable_draw = p.extra.disable_draw;
+        self.extra.peek = p.extra.peek;
         self.extra.locked = p.extra.locked;
         self.extra.chain_size = p.extra.chain_size;
         self.extra.group = p.extra.group;

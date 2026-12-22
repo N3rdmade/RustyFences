@@ -46,7 +46,7 @@ pub fn folder() -> PathBuf {
 /// Remembers the icon folder the person chose.
 pub fn remember(folder: &Path) {
     if let Ok(bytes) = serde_json::to_vec(folder) {
-        let _ = fs::write(remembered(), bytes);
+        let _ = features::snapshot_text(&remembered(), &bytes);
     }
 }
 pub unsafe fn choose(h: HWND) -> Option<PathBuf> {

@@ -160,10 +160,11 @@ pub unsafe fn activate(h: HWND, i: usize) {
             current - usize::from(current > i),
             std::mem::replace(&mut s.widget, next),
         );
+        s.p.extra.view.scroll = s.scroll;
         s.p.switch(i);
         s.tone_start = 0;
         s.undo = None;
-        s.scroll = 0;
+        s.scroll = s.p.extra.view.scroll.max(0);
         s.refresh();
     });
     apply(h);
@@ -218,7 +219,7 @@ pub unsafe fn try_merge(h: HWND, old: &Panel) -> bool {
     if target.is_null() {
         return false;
     }
-    let source = state(h, |s| s.p.clone());
+    let source = state(h, |s| s.snapshot(true));
     let name = state(target, |s| s.p.title.clone());
     if !tools::confirm(h,&format!("Combine “{}” with “{}” as tabs?\n\nYou can detach the active tab from the right-click menu.",source.title,name)){return false}
     let source_widgets = state(h, |s| {
@@ -246,9 +247,11 @@ pub unsafe fn handle(h: HWND, id: i32) {
             let idx = s.p.panel.active;
             s.inactive
                 .resize_with(s.p.panel.pages.len(), Default::default);
+            s.p.extra.view = s.widget.view(s.scroll);
             let p = s.p.detach();
             if p.is_some() {
                 s.widget = s.inactive.remove(idx.saturating_sub(1));
+                s.scroll = s.p.extra.view.scroll.max(0);
             }
             s.tone_start = 0;
             s.undo = None;

@@ -1,3 +1,91 @@
+## 0.42.0-beta.7
+
+- RustyLoot brings free games, DLC, upcoming offers, claimed keys and manual claim follow-up to Beta. Hover over All to choose stores. Each fence remembers its filters.
+- Profiles and backups now capture the current RustyLoot tab, store, carousel and scroll position, monitor and folder scrolling, including inactive tabs. Keep open, Roll up and Hover retain their chosen behavior.
+- Restore backup → Before last restore lets you undo the most recent load. If a safety copy cannot be written, the current desktop stays in place. Older saves still load with defaults for missing settings.
+- When saved startup, update, icon folder or RustyFiles preferences differ, you can apply them separately. Sign-ins, encrypted keys and API credentials stay on the PC. A profile saves links to your programs, folders and fonts, so keep those available. Live offers can change.
+
+## 0.42.0-testing.20
+
+- Hover over All to choose which stores appear together in RustyLoot. It reads Filtered whenever a store is unchecked. Select Reset to restore all five.
+- Each fence remembers its selection across tabs and restarts. Individual store buttons remain available. Claim all follows the displayed offers. Feed checks, scheduled claims and notifications keep their existing settings.
+
+## 0.42.0-testing.19
+
+- Both navigation rows now show icons above the labels. Matching mini store badges appear in the lower-right corner of covers. Prime partner claims show the redemption store beside its name.
+- Claimed Keys replaces the History tab. Click the artwork or View key to open the selected game in Overview, then choose Copy code. Use Full history in Overview to see every retained receipt, including direct claims and previously owned games.
+- Newly redeemed codes stay encrypted until removed in Manage codes. Older codes that were deleted cannot be restored from receipts.
+
+## 0.42.0-testing.18
+
+- RustyLoot now shows a live claim queue with separate results for confirmed, already owned, key issued, manually recorded and skipped offers. Keep the window open for sign-in and manual steps. When a supported store confirms the current offer, the queue moves on.
+- Games and DLC have separate store filters and bulk actions. Identified add-ons stay out of scheduled automatic claims. Drag Size to fit more or fewer cards across the fence.
+- Open Overview to filter collection totals, estimated USD value, this month's claims, pending redemptions and offers ending within a day. Accounts separates the last observed session state from feed availability. Review failed claims, sign-in and manual steps in Attention.
+- Hover for supplied game details. Right-click for the store's preview, artwork diagnostics or one-cover retry. Missing covers retry on a delay and use store colors. SteamGridDB artwork and featured logos are optional and use the icon picker's saved key.
+- Rolled-up single fences show available games and expiring offers.
+
+## 0.42.0-testing.17
+- Merge duplicate Luna catalog and page entries, including cached offers. Keep available artwork and match claim history across Amazon link variants. Separate redemption stores remain independently claimable.
+
+## 0.42.0-testing.16
+- Use larger versions of the current and next featured covers while retaining the scrolling thumbnail cache.
+- Recover Luna artwork alongside claim actions and from matching image labels. Keep a backup image, try original Amazon artwork and replace unreadable cached files.
+
+## 0.42.0-testing.15
+- Keep the grid still during rotation. Use one store filter bar with All across all tabs. Limit claim clicks to the displayed buttons.
+- Center artwork and fill the card without distortion. Prefer higher-resolution Luna images when available.
+- Load visible covers first with three background workers. Reuse a bounded decoded cache across scrolling, carousel changes and reopening the fence.
+
+## 0.42.0-testing.14
+- Rotate featured games across stores above a two-column gallery. Pause on hover and use the arrows or store strip to browse.
+- Merge partial Luna results with visible claim cards, recover more cover images and keep manual review offers out of automated and bulk claims.
+
+## 0.42.0-testing.13
+- Fix Prime catalog requests, missing eligibility fields and redirects. Read Luna game cards when the catalog is incomplete. Add Sync now and clearer status messages.
+- Keep artwork centered with a small margin. Respect the original proportions and avoid upscaling small covers.
+
+## 0.42.0-testing.12
+- Fit and center full covers in featured and compact cards without cropping. Fix the IndieGala filter.
+- Sync eligible US Prime Gaming offers through Luna. Add destination controls, encrypted key capture and optional redemption attempts.
+- Add opt-in scheduled claims, notifications, daily local check time, and Steam skip rules. Keep sign-in, consent and account linking interactive.
+
+## 0.42.0-testing.11
+- Read IndieGala titles with multiple CSS classes and accept covers from the official IndieGala image server.
+
+## 0.42.0-testing.10
+- RustyLoot follows the normal fence theme. Remove the extra background layer, preserve the layout and replace the icons.
+- Add public IndieGala discovery and manual claims, the Prime Gaming offers window and a local encrypted list for manually saved codes.
+- Add store selection, list-only mode, check intervals and a Steam DLC filter. Try an exact free Steam license form on user-initiated claims and wait for ownership.
+
+## 0.42.0-testing.9
+- RustyLoot uses a featured game, compact rows, store icons, crossed-out prices and a countdown. Switch between Clear Glass, Midnight and Match Fence in the cog.
+- Resize covers for their displayed role, release offscreen covers and avoid rereading unchanged history. Keep claim verification and store filters.
+
+## 0.42.0-testing.8
+- Remove the GOG free catalog. Keep featured giveaways and existing claim history.
+
+## 0.42.0-testing.7
+- Add GOG zero-price catalog, keep permanent freebies separate from Claim All and clarify Steam manual claims.
+
+## 0.42.0-testing.6
+- Recognize Steam library banners on redirected app pages, save ownership to History and continue the queue.
+
+## 0.42.0-testing.5
+- Preserve catalog prices across duplicate offers and cache available values for older claims.
+
+## 0.42.0-testing.4
+- Steam game and DLC discovery, store-filtered history clearing, USD values, and automatic continuation after verification failures.
+
+## 0.42.0-testing.3
+- Recognize compact Epic free checkouts in WebView2 frames after per-queue approval. Recheck ownership at the launcher prompt and advance when confirmed.
+
+## 0.42.0-testing.2
+- Check US Epic promotions and publisher offers independently. Refresh on giveaway rollover.
+
+## 0.42.0-testing.1
+- RustyLoot artwork-first free-to-keep fence, direct Epic, Steam and GOG feeds, upcoming offers, and persistent claim records.
+- Integrated on-demand WebView2 claim window, no extension setup. Steam is manual; Epic/GOG use conservative opt-in click automation with ownership checks and manual fallback.
+
 ## 0.42.0-beta.6
 - Add a separate Testing update channel in About & updates, isolated from Stable and Beta.
 
