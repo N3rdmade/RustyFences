@@ -1,3 +1,8 @@
+## 0.42.0-beta.11
+
+- Open + on Rusty•Gamepad to search launchers, filter by visibility, and switch individual tabs on or off. Show all and Hide all apply to the results in view. Choose the row count in the same panel, then click Apply. Hiding a tab keeps its games in All, including their original launcher assignments.
+- Single-click a tab to filter games. Double-click its name or logo to open the installed launcher. For custom installations, use the launcher's ••• menu to choose an app or shortcut, or reset the selection to automatic detection. Saved app choices and visibility settings follow each fence through backups.
+
 ## 0.42.0-beta.10
 
 - Rusty•Gamepad and Rusty•Loot now use color logos on launcher tabs, store filters, menus and game badges. The same colors stay visible when you select a tab or change the fence theme. The labels and underline still show the active tab.

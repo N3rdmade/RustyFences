@@ -8,6 +8,10 @@ pub struct Library {
     pub rows: u8,
     pub tabs: Vec<String>,
     pub selected: String,
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub hidden: std::collections::BTreeSet<String>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub launchers: std::collections::BTreeMap<String,PathBuf>,
     pub groups: Vec<(PathBuf,String)>,
 }
 impl Library {
@@ -21,7 +25,34 @@ impl Library {
         self.tabs.push(name.into());
         true
     }
+    pub fn visible(&self, name:&str) -> bool {
+        !self.hidden.contains(name) && self.tabs.iter().any(|n|n==name)
+    }
+    pub fn show(&mut self,name:&str,on:bool) -> bool {
+        // Restoring a tab removed by older builds is also a visibility action.
+        if !self.tabs.iter().any(|n|n==name) {
+            return on && self.add(name)
+        }
+        if on {
+            self.hidden.remove(name);
+        } else {
+            self.hidden.insert(name.to_owned());
+            if self.selected==name {self.selected.clear();}
+        }
+        true
+    }
+    pub fn capacity(&self,w:i32) -> (usize,usize) {
+        (((w-85)/68-1).clamp(1,10) as usize, ((w-16)/68).clamp(1,11) as usize)
+    }
+    pub fn used_rows(&self,w:i32) -> usize {
+        if self.row_count()==1 {return 1}
+        let (first,rest)=self.capacity(w);
+        let visible=self.tabs.iter().filter(|n|!self.hidden.contains(*n)).count();
+        (1+visible.saturating_sub(first).div_ceil(rest)).min(self.row_count())
+    }
     pub fn remove(&mut self, name:&str) {
+        self.hidden.remove(name);
+        self.launchers.remove(name);
         self.tabs.retain(|s|s!=name);
         self.groups.retain(|(_,s)|s!=name);
         if self.selected==name { self.selected.clear(); }
@@ -35,7 +66,7 @@ impl Library {
         if !name.is_empty(){self.groups.push((path.into(),name.into()));}
     }
     pub fn filter(&self, files:&mut Vec<PathBuf>) {
-        if !self.selected.is_empty() && self.tabs.contains(&self.selected){
+        if !self.selected.is_empty() && self.visible(&self.selected){
             let members:std::collections::HashSet<_>=self.groups.iter()
                 .filter(|(_,g)|g==&self.selected).map(|(p,_)|p).collect();
             files.retain(|p|members.contains(p));
@@ -46,7 +77,7 @@ impl Panel {
     pub fn launcher_rows(&self) -> usize {
         // Shorter stacked pages can temporarily fit fewer rows. Retain the preference.
         let room = ((self.h - HEADER - 6 - self.size - 16) / 52).max(1) as usize;
-        self.extra.library.as_ref().map_or(0, |l| l.row_count().min(room))
+        self.extra.library.as_ref().map_or(0, |l| l.used_rows(self.w).min(room))
     }
     pub fn grid_top(&self) -> i32 {
         let rows = self.launcher_rows() as i32;
@@ -95,4 +126,32 @@ fn game_library_groups_move_without_losing_other_pins_or_order(){
     let mut shown=q.items().0;q.show_group(&mut shown);
     assert_eq!(shown.len(),3);
     assert_eq!(q.extra.library.unwrap().group(&a),None);
+}
+
+#[test]
+fn hiding_a_launcher_preserves_games_and_app_choices_through_restore(){
+    let mut p=Panel::default();
+    let mut l:Library=serde_json::from_str(r#"{"tabs":["Steam","Xbox"],"selected":"Steam"}"#).unwrap();
+    assert!(l.visible("Steam") && l.launchers.is_empty());
+    let a=PathBuf::from("my game.url");
+    let target=PathBuf::from("D:/Apps/Steam.exe");
+    l.launchers.insert("Steam".into(),target.clone());
+    l.assign(&a,"Steam");
+    assert!(l.show("Steam",false));
+    p.extra.library=Some(l);
+    let mut restored=features::parse_layout(&serde_json::to_vec(&[p.clone()]).unwrap()).unwrap().remove(0);
+    assert_eq!(restored,p);
+    let lib=restored.extra.library.as_mut().unwrap();
+    assert!(lib.selected.is_empty() && !lib.visible("Steam"));
+    assert_eq!(lib.group(&a),Some("Steam"));
+    assert_eq!(lib.launchers["Steam"],target);
+    let mut files=vec![a.clone(),PathBuf::from("other.exe")];
+    lib.filter(&mut files);
+    assert_eq!(files.len(),2);
+    assert!(lib.show("Steam",true));
+    lib.selected="Steam".into();
+    lib.filter(&mut files);
+    assert_eq!(files,vec![a]);
+    lib.remove("Steam");
+    assert!(lib.launchers.is_empty());
 }

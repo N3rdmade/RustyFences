@@ -510,6 +510,7 @@ impl Panel {
         }
         if let Some(lib)=&mut self.extra.library {
             for (p,_) in &mut lib.groups {replace(p);}
+            for p in lib.launchers.values_mut() {replace(p);}
         }
         for (p, _) in &mut self.extra.labels {
             replace(p)

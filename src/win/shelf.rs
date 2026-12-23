@@ -3,6 +3,8 @@ use crate::library::Library;
 use loot_widget::{ink, text_px, Canvas};
 use std::path::Path;
 use desktop::games;
+#[path="gamepad_menu.rs"]
+mod manager;
 
 pub(super) fn catalog() -> Library {
     let mut lib=Library::default();
@@ -73,16 +75,17 @@ pub(super) fn assign(p:&mut Panel, path:&Path, guessed:Option<&str>){
 pub(super) enum Button { All, Tab(usize), Next, Manage }
 fn buttons(lib:&Library,w:i32,rows:usize)->Vec<(Button,RECT)>{
     // Reserve space for All and both controls only on the first line.
-    let first_cap=((w-85)/68-1).clamp(1,10) as usize;
-    let rest=((w-16)/68).clamp(1,11) as usize;
+    let (first_cap,rest)=lib.capacity(w);
+    let visible:Vec<_>=lib.tabs.iter().enumerate().filter_map(|(i,n)|
+        (!lib.hidden.contains(n)).then_some(i)).collect();
     let capacity=first_cap+rows.saturating_sub(1)*rest;
-    let selected=lib.tabs.iter().position(|s|s==&lib.selected).unwrap_or(0);
+    let selected=visible.iter().position(|&i|lib.tabs[i]==lib.selected).unwrap_or(0);
     let mut index=selected/capacity*capacity;
-    let next=lib.tabs.len()>capacity;
+    let next=visible.len()>capacity;
     let mut out=Vec::new();
     for row in 0..rows {
         let first=row==0;
-        let count=(if first{first_cap}else{rest}).min(lib.tabs.len()-index);
+        let count=(if first{first_cap}else{rest}).min(visible.len()-index);
         if count==0 && !first { break }
         let right=if !first{w-8}else if next{w-77}else{w-43};
         let cols=count+first as usize;
@@ -91,7 +94,7 @@ fn buttons(lib:&Library,w:i32,rows:usize)->Vec<(Button,RECT)>{
         for i in 0..cols {
             let key=if first && i==0{Button::All}else{
                 index+=1;
-                Button::Tab(index-1)
+                Button::Tab(visible[index-1])
             };
             out.push((key,rect(edge(i),top,edge(i+1),top+50)));
         }
@@ -110,10 +113,11 @@ fn at(p:&Panel,x:i32,y:i32)->Option<Button>{
 fn destination(lib:&Library,w:i32,rows:usize,b:Button)->Option<String>{
     match b {
         Button::All=>Some(String::new()),
-        Button::Tab(i)=>lib.tabs.get(i).cloned(),
+        Button::Tab(i)=>lib.tabs.get(i).filter(|s|!lib.hidden.contains(*s)).cloned(),
         Button::Next=>{
             let last=buttons(lib,w,rows).into_iter().filter_map(|v|match v.0{Button::Tab(i)=>Some(i),_=>None}).last()?;
-            lib.tabs.get((last+1)%lib.tabs.len()).cloned()
+            lib.tabs[last+1..].iter().chain(&lib.tabs[..=last])
+                .find(|name|!lib.hidden.contains(*name)).cloned()
         }
         Button::Manage=>None
     }
@@ -162,61 +166,70 @@ fn select(s:&mut State,name:String){
     (s.files,s.ok)=s.p.items();
     s.p.show_group(&mut s.files);
 }
-unsafe fn manage(h:HWND,mut lib:Library){
-    let mut menu=flyout::Menu::default();
-    menu.add(305,format!("Launcher rows ({})  ›",lib.row_count()),false);
-    menu.add(301,"Add custom launcher…",false);
-    if !lib.selected.is_empty(){menu.add(302,format!("Remove {} tab",short(&lib.selected)),false);}
-    menu.divider();
-    menu.add(303,"All games",lib.selected.is_empty());
-    for (i,name) in lib.tabs.iter().enumerate(){menu.add_icon(1000+i as i32,name,name==&lib.selected,brands::key(name));}
-    let missing:Vec<_>=catalog().tabs.into_iter().filter(|s|!lib.tabs.contains(s)).collect();
-    if !missing.is_empty(){menu.add(304,"Restore a launcher…",false);}
-    match tools::popup(h,menu){
-        305=>{
-            let mut m=flyout::Menu::default();
-            for n in 1..=5 {
-                let label=if n==1{"1 row".to_string()}else{format!("{n} rows")};
-                m.add(400+n,label,n as usize==lib.row_count());
-            }
-            let n=tools::popup(h,m)-400;
-            if !(1..=5).contains(&n){return}
-            lib.rows=n as u8;
-            state(h,|s|{
-                let needed=HEADER+6+n*52+s.p.row().max(s.p.size)+16;
-                if s.p.h<needed {
-                    s.p.h=needed;
-                    s.roll=Roll::new(needed);
-                }
-            });
-        }
-        301=>{
-            let Some(name)=tools::input(h,"New launcher name","",&[]) else{return};
-            if !lib.add(&name){alert(h,"Choose a unique name of 1–40 characters. Each fence holds up to 64 tabs.");return}
-            lib.selected=name.trim().into();
-        }
-        302=>{
-            if !tools::confirm(h,"Remove this tab? Its games will stay in All."){return}
-            lib.remove(&lib.selected.clone());
-        }
-        303=>lib.selected.clear(),
-        304=>{
-            let mut m=flyout::Menu::default();
-            for(i,name)in missing.iter().enumerate(){m.add_icon(1000+i as i32,name,false,brands::key(name));}
-            let Some(name)=missing.get((tools::popup(h,m)-1000) as usize) else{return};
-            if !lib.add(name){alert(h,"Remove a launcher before adding another.");return}
-            lib.selected=name.clone();
-        }
-        k if k>=1000 && (k-1000) < lib.tabs.len() as i32=>lib.selected=lib.tabs[(k-1000) as usize].clone(),
-        _=>return
+// The launch target is independent of a game's pin. Never infer it from a game
+// or interpret a custom group name as an executable or protocol.
+fn target_name(p:&Panel,x:i32,y:i32)->Option<String>{
+    let Button::Tab(i)=at(p,x,y)? else{return None};
+    let lib=p.extra.library.as_ref()?;
+    // The first click must have selected this same tab.
+    lib.tabs.get(i).filter(|name|**name==lib.selected).cloned()
+}
+
+unsafe fn open_launcher(h:HWND,name:&str){
+    let saved=state(h,|s|s.p.extra.library.as_ref()?.launchers.get(name).cloned());
+    if let Some(file)=saved.as_ref().filter(|p|games::usable_launcher(p)){
+        launch(h,file.clone());
+        return
     }
+    if saved.is_none() {
+        if name.eq_ignore_ascii_case("Xbox") && games::open_xbox(h){return}
+        if let Some(file)=games::installed(name){
+            launch(h,file);
+            return
+        }
+    }
+    let msg=format!("Choose the app or shortcut for {name}? Rusty•Gamepad will remember it for this fence.");
+    if !tools::confirm(h,&msg){return}
+    if let Some(file)=games::choose_app(h) {
+        if IsWindow(h)==0{return}
+        state(h,|s|{
+            if let Some(lib)=&mut s.p.extra.library {
+                lib.launchers.insert(name.to_owned(),file.clone());
+            }
+        });
+        save();
+        launch(h,file);
+    }
+}
+
+pub(super) unsafe fn double_click(h:HWND,x:i32,y:i32)->bool{
+    let Some(name)=state(h,|s|target_name(&s.p,x,y)) else{return false};
+    state(h,|s|s.busy=true);
+    open_launcher(h,&name);
+    if IsWindow(h)!=0 {state(h,|s|s.busy=false);}
+    true
+}
+
+unsafe fn manage(h:HWND,lib:Library){
+    let Some((updated,open))=manager::show(h,lib) else{return};
+    if IsWindow(h)==0{return}
     state(h,|s|{
-        let name=lib.selected.clone();
-        s.p.extra.library=Some(lib);
+        let name=updated.selected.clone();
+        let grow=s.p.extra.library.as_ref().is_some_and(|old|old.row_count()!=updated.row_count()
+            || old.used_rows(s.p.w)<updated.used_rows(s.p.w));
+        if grow {
+            let needed=HEADER+6+updated.used_rows(s.p.w) as i32*52+s.p.row().max(s.p.size)+16;
+            if s.p.h<needed {
+                s.p.h=needed;
+                s.roll=Roll::new(needed);
+            }
+        }
+        s.p.extra.library=Some(updated);
         select(s,name);
     });
     apply(h);
     save();
+    if let Some(name)=open {open_launcher(h,&name);}
 }
 pub(super) unsafe fn click(h:HWND,x:i32,y:i32)->bool{
     let Some(b)=state(h,|s|at(&s.p,x,y)) else{return false};
@@ -224,6 +237,7 @@ pub(super) unsafe fn click(h:HWND,x:i32,y:i32)->bool{
         state(h,|s|s.busy=true);
         let lib=state(h,|s|s.p.extra.library.clone().unwrap());
         manage(h,lib);
+        if IsWindow(h)==0{return true}
         state(h,|s|s.busy=false);
     }else{
         state(h,|s|{
@@ -330,9 +344,10 @@ mod tests {
         let mut p=Panel::default();
         let mut lib:Library=serde_json::from_str("{}").unwrap();
         assert_eq!(lib.row_count(),1);
+        lib=catalog();
         lib.rows=5;
         p.extra.library=Some(serde_json::from_str(&serde_json::to_string(&lib).unwrap()).unwrap());
-        p.h=640;
+        p.h=640;p.w=320;
         assert_eq!(p.grid_top(),HEADER+266);
         p.h=164;
         assert_eq!(p.launcher_rows(),1);
@@ -364,4 +379,41 @@ mod tests {
         assert_eq!(detect("com.epicgames.launcher://apps/123"),Some("Epic Games"));
         assert_eq!(detect("https://example.org"),None);
     }
+}
+
+#[test]
+fn paging_and_launching_skip_hidden_tabs_and_controls(){
+    let mut p=Panel::default();
+    p.w=255;
+    p.h=610;
+    let mut lib=catalog();
+    lib.rows=3;
+    for (i,name) in lib.tabs.clone().iter().enumerate(){
+        if i%2==0{lib.show(name,false);}
+    }
+    let mut reached=std::collections::HashSet::new();
+    for _ in 0..lib.tabs.len() {
+        p.extra.library=Some(lib.clone());
+        let rows=p.launcher_rows();
+        for (b,r) in buttons(&lib,p.w,rows){
+            let x=(r.left+r.right)/2;
+            let y=r.bottom-10;
+            assert_eq!(at(&p,x,y),Some(b));
+            if let Button::Tab(i)=b {
+                assert!(lib.visible(&lib.tabs[i]));
+                p.extra.library.as_mut().unwrap().selected=lib.tabs[i].clone();
+                assert_eq!(target_name(&p,x,y),Some(lib.tabs[i].clone()));
+                reached.insert(i);
+            }else{assert_eq!(target_name(&p,x,y),None);}
+        }
+        if reached.len()==lib.tabs.len()/2{break}
+        lib.selected=destination(&lib,p.w,rows,Button::Next).unwrap();
+    }
+    assert_eq!(reached.len(),lib.tabs.len()/2);
+    for n in lib.tabs.clone(){lib.show(&n,false);}
+    p.extra.library=Some(lib.clone());
+    assert_eq!(p.launcher_rows(),1);
+    let controls:Vec<_>=buttons(&lib,p.w,1).iter().map(|v|v.0).collect();
+    assert_eq!(controls,[Button::All,Button::Manage]);
+    assert!(destination(&lib,p.w,1,Button::Next).is_none());
 }

@@ -90,11 +90,59 @@ unsafe fn save_xbox(link: &windows::Win32::UI::Shell::IShellLinkW) -> Option<Pat
     Some(path)
 }
 
+// Resolve one known launcher only on demand. Do not enumerate drives or
+// interpret the text in a user-created tab as a Windows command.
+pub(in crate::win) unsafe fn installed(name:&str)->Option<PathBuf> {
+    let &(app,links,files)=APPS.iter().find(|row|row.0.eq_ignore_ascii_case(name))?;
+    if app=="Steam" {
+        if let Some(path)=steam_exe(){return Some(path)}
+    }
+    let menus:Vec<_>=roots(&["APPDATA","ProgramData"]).into_iter()
+        .map(|d|d.join(r"Microsoft\Windows\Start Menu\Programs")).collect();
+    let mut dirs=roots(&["ProgramFiles(x86)","ProgramFiles","ProgramW6432","LOCALAPPDATA"]);
+    dirs.extend(roots(&["LOCALAPPDATA"]).into_iter().map(|d|d.join("Programs")));
+    find(&menus,links).or_else(||find(&dirs,files))
+        .or_else(||if app=="Riot Client"{
+            find(&system_root(),&[r"Riot Games\Riot Client\RiotClientServices.exe"])
+        }else{None})
+        .or_else(||{
+            let desktops=[desk_items::folder(),desk_items::shared_folder()]
+                .into_iter().flatten().collect::<Vec<_>>();
+            find(&desktops,links)
+        })
+}
+
+// The packaged Xbox app is a shell item, with no portable executable path.
+pub(in crate::win) unsafe fn open_xbox(h:HWND)->bool{
+    let mut pidl=nil();
+    if SHParseDisplayName(wide(XBOX_ITEM).as_ptr(),nil(),&mut pidl,0,nil())<0 || pidl.is_null(){
+        return false
+    }
+    let mut req:SHELLEXECUTEINFOW=zeroed();
+    req.cbSize=size_of::<SHELLEXECUTEINFOW>() as u32;
+    req.hwnd=h;
+    req.fMask=SEE_MASK_IDLIST|SEE_MASK_NOASYNC|SEE_MASK_FLAG_NO_UI;
+    req.lpIDList=pidl.cast();
+    req.nShow=SW_SHOWNORMAL;
+    let opened=ShellExecuteExW(&mut req)!=0;
+    CoTaskMemFree(pidl.cast());
+    opened
+}
+
+pub(in crate::win) fn usable_launcher(p:&std::path::Path)->bool{
+    p.is_absolute() && (items::suffix(p,"exe") || items::suffix(p,"lnk")) && p.is_file()
+}
+pub(in crate::win) unsafe fn choose_app(h:HWND)->Option<PathBuf>{
+    pick(h,"Launcher app or shortcut\0*.exe;*.lnk\0").filter(|p|usable_launcher(p))
+}
 unsafe fn browse(h: HWND) -> Option<PathBuf> {
+    pick(h,"Game launchers\0*.exe;*.lnk;*.url\0")
+}
+unsafe fn pick(h: HWND, pattern:&str) -> Option<PathBuf> {
     use windows_sys::Win32::UI::Controls::Dialogs::*;
     use std::os::windows::ffi::OsStringExt;
     let mut buf = vec![0u16; 32768];
-    let filter = wide("Game launchers\0*.exe;*.lnk;*.url\0");
+    let filter = wide(pattern);
     let title = wide("Choose a game launcher");
     let mut dialog: OPENFILENAMEW = zeroed();
     dialog.lStructSize = size_of::<OPENFILENAMEW>() as u32;
@@ -360,4 +408,21 @@ fn launcher_catalog_is_unique() {
         assert!(links.iter().all(|l| l.ends_with(".lnk")));
         assert!(files.iter().all(|l| l.ends_with(".exe")));
     }
+}
+
+#[test]
+fn custom_names_are_never_interpreted_as_launcher_commands(){
+    for name in ["steam://rungameid/123","Launcher.exe","https://example.com","Xbox extra",""] {
+        assert!(unsafe{installed(name)}.is_none());
+    }
+    let folder=std::env::temp_dir().join(format!("RustyGamepad-test-{}",std::process::id()));
+    fs::create_dir_all(&folder).unwrap();
+    for name in ["App.lnk","App.EXE","Other.txt","Other.cmd"]{
+        let path=folder.join(name);
+        fs::write(&path,[]).unwrap();
+        assert_eq!(usable_launcher(&path),name.starts_with("App"));
+        fs::remove_file(&path).unwrap();
+        assert!(!usable_launcher(&path));
+    }
+    fs::remove_dir(&folder).unwrap();
 }

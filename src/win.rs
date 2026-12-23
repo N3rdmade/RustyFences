@@ -788,7 +788,7 @@ unsafe fn paint(h: HWND) {
                 );
                 label(
                     dc,
-                    if p.extra.library.is_some(){"+ manages launchers · Hover a tab to move"}else{"Right-click for folder and style options"},
+                    if p.extra.library.is_some(){"+ manages tabs · Double-click a tab to launch"}else{"Right-click for folder and style options"},
                     rect(6, middle + 18, w - 6, middle + 44),
                     accent,
                     false,
@@ -1845,6 +1845,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
 
             InvalidateRect(h, null(), 0);
         }
+        WM_LBUTTONDBLCLK if y >= HEADER && shelf::double_click(h,x,y) => return 0,
         WM_LBUTTONDBLCLK if y < HEADER => {
             let rolled = state(h, |s| s.p.rolled);
             toggle(h, !rolled);
