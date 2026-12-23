@@ -874,6 +874,8 @@ fn glyph(key:&str,col:u32,size:i32)->Vec<u32>{
         "monitor"=>r##"<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4M7 21h10"/>"##,
         "chain"=>r##"<path d="M10 13a5 5 0 0 0 7.5.4l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7.5-.4l-3 3a5 5 0 0 0 7 7l2-2"/>"##,
         "flask"=>r##"<path d="M8 3h8M10 3v7L4 19q-1 2 2 2h12q3 0 2-2l-6-9V3M8 14h8"/>"##,
+        "eye"=>r##"<path d="M1.7 12Q5.8 4.7 12 4.7T22.3 12Q18.2 19.3 12 19.3T1.7 12Z" stroke-width="2.3"/><circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none"/>"##,
+        "eye-off"=>r##"<path d="M3 3l18 18M9 5q8-2 13 7l-3 4M6 7q-3 2-4 5 5 9 14 7M9 10a3 3 0 0 0 5 5" stroke-width="2.2"/>"##,
         "gear"=>r##"<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" />
   <circle cx="12" cy="12" r="3" />"##,
         "gift"=>r##"<path d="M12 7v14" />
@@ -1972,7 +1974,7 @@ fn brand_colors_survive_theme_selection_and_small_badges(){
             assert!(colored>=3,"{key} at {size}px");
         }
     }
-    for key in ["all","gear","games","gift","steam-menu"] {
+    for key in ["all","gear","games","gift","steam-menu","eye","eye-off"] {
         assert_ne!(glyph(key,0xffffff,20),glyph(key,0x17181b,20),"{key}");
     }
 }

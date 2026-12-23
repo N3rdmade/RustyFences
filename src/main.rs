@@ -136,6 +136,7 @@ impl Panel {
     }
     fn normalize(&mut self) {
         self.panel.normalize();
+        if let Some(lib)=&mut self.extra.library {lib.reconcile_selection();}
         if self.extra.kind == 1 && self.title == "System Monitor" {
             self.title = "Rusty•Monitor".into()
         }

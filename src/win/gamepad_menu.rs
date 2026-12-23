@@ -2,24 +2,25 @@
 use super::*;
 
 const WIDTH:i32=394;
-const TOP:i32=128;
-const ROW:i32=38;
-const FOOT:i32=94;
-const BASE:u32=0x151d25;
-const WELL:u32=0x23303c;
+const TOP:i32=138;
+const ROW:i32=35;
+const FOOT:i32=108;
+const BASE:u32=0x121b23;
+const WELL:u32=0x202e39;
 const TEXT:u32=0xf4f7fa;
 const DIM:u32=0xadc0cb;
 const MINT:u32=0x96f3cb;
 
 #[derive(PartialEq,Eq,Clone,Copy,Debug)]
 enum Hit {
-    Add, Filter(usize), Bulk, Name(usize), Toggle(usize), More(usize),
+    Add, Visibility, IncludeAll, Name(usize), Toggle(usize), More(usize),
     Track, Rows(u8), Cancel, Apply,
 }
 struct View {
     lib:Library,
     query:String,
-    filter:usize,
+    hidden_view:bool,
+    total:usize,
     names:Vec<String>,
     first:usize,
     lines:usize,
@@ -27,8 +28,9 @@ struct View {
 }
 impl View {
     fn new(lib:Library,lines:usize)->Self{
-        let mut v=Self{lib,query:String::new(),filter:0,names:vec![],first:0,lines,hot:None};
+        let mut v=Self{lib,query:String::new(),hidden_view:false,total:0,names:vec![],first:0,lines,hot:None};
         v.rebuild();
+        if v.total==0 {v.flip_view();}
         v
     }
     fn bottom(&self)->i32{TOP+self.lines as i32*ROW}
@@ -39,44 +41,48 @@ impl View {
         for n in catalog().tabs {
             if !names.iter().any(|s|s.eq_ignore_ascii_case(&n)){names.push(n);}
         }
+        names.retain(|n|self.lib.visible(n)!=self.hidden_view);
+        self.total=names.len();
         let q=self.query.trim().to_lowercase();
         names.retain(|n|{
-            let on=self.lib.visible(n);
             let alias=match n.as_str(){
                 "Xbox"=>"microsoft store","Blizzard Battle.net"=>"battlenet",
                 "Amazon Games"=>"prime gaming","EA app"=>"electronic arts",_=>""
             };
-            (self.filter==0 || (self.filter==1)==on) &&
-                (q.is_empty() || n.to_lowercase().contains(&q) ||
-                    short(n).to_lowercase().contains(&q) || alias.contains(&q))
+            q.is_empty() || n.to_lowercase().contains(&q) ||
+                short(n).to_lowercase().contains(&q) || alias.contains(&q)
         });
         names.sort_by_cached_key(|s|s.to_lowercase());
         self.names=names;
         self.first=self.first.min(self.limit());
         self.hot=None;
     }
-    fn all_on(&self)->bool{self.names.iter().all(|n|self.lib.visible(n))}
-    fn toggle(&mut self,target:Option<usize>)->bool{
-        let on=target.map_or_else(||!self.all_on(),|i|!self.lib.visible(&self.names[i]));
-        let mut ok=true;
-        for (i,n) in self.names.iter().enumerate(){
-            if target.is_none() || target==Some(i){ok &= self.lib.show(n,on);}
-        }
+    fn flip_view(&mut self) {
+        self.hidden_view=!self.hidden_view;
+        self.first=0;
+        self.rebuild();
+    }
+    fn flip_all_tab(&mut self) {
+        self.lib.hide_all_tab=!self.lib.hide_all_tab;
+        self.lib.reconcile_selection();
+    }
+    fn toggle(&mut self,i:usize)->bool{
+        let ok=self.lib.show(&self.names[i],self.hidden_view);
         self.rebuild();
         ok
     }
     fn hit(&self,x:i32,y:i32)->Option<Hit>{
         if !(12..WIDTH-10).contains(&x){return None}
         if (9..43).contains(&y) && x>=273{return Some(Hit::Add)}
-        if (88..120).contains(&y){
-            if x>=282 && !self.names.is_empty(){return Some(Hit::Bulk)}
-            if (16..265).contains(&x){return Some(Hit::Filter(((x-16)/83) as usize))}
+        if (90..129).contains(&y) {
+            if (16..118).contains(&x){return Some(Hit::Visibility)}
+            if (219..378).contains(&x){return Some(Hit::IncludeAll)}
         }
         if (TOP..self.bottom()).contains(&y){
-            if x>=369 && self.limit()>0{return Some(Hit::Track)}
+            if x>=372 && self.limit()>0{return Some(Hit::Track)}
             let i=self.first+((y-TOP)/ROW) as usize;
             if i>=self.names.len(){return None}
-            return Some(if x>=317{Hit::Toggle(i)}else if x>=275{Hit::More(i)}else{Hit::Name(i)})
+            return Some(if x>=324{Hit::Toggle(i)}else if x>=282{Hit::More(i)}else{Hit::Name(i)})
         }
         let dy=y-self.bottom();
         if (7..39).contains(&dy) && (211..376).contains(&x){
@@ -94,6 +100,13 @@ unsafe fn draw(v:&View,dc:HDC,c:&Canvas){
     let text=|s:&str,r:RECT,color:u32,size:i32,bold:bool,center:bool|{
         text_px(dc,s,r,color,size,bold,center,false);
     };
+    let switch=|x:i32,y:i32,on:bool|{
+        let track=if on{MINT}else{0x485763};
+        c.pane(rect(x,y,x+38,y+20),10,ink(track,255),ink(track,255));
+        let knob=if on{0x163c30}else{0xdbe1e5};
+        let left=x+if on{21}else{3};
+        c.pane(rect(left,y+3,left+14,y+17),7,ink(knob,255),ink(knob,255));
+    };
     let chip=|s:&str,r:RECT,on:bool,hit:Hit|{
         if on || v.hot==Some(hit){
             c.pane(r,7,ink(if on{MINT}else{0x334856},255),0);
@@ -104,18 +117,27 @@ unsafe fn draw(v:&View,dc:HDC,c:&Canvas){
     c.pane(rect(0,0,WIDTH,v.height()),13,0,ink(0x495968,240));
     c.icon("games",17,14,24,MINT);
     text("Launchers",rect(51,6,201,45),TEXT,20,true,false);
-    let visible=v.lib.tabs.iter().filter(|n|v.lib.visible(n)).count();
-    text(&format!("{visible} visible"),rect(170,9,273,45),DIM,13,false,false);
+    let count=if v.hidden_view{"hidden"}else{"visible"};
+    text(&format!("{} {count}",v.total),rect(170,9,273,45),DIM,13,false,false);
     chip("+ Add custom",rect(273,10,379,42),false,Hit::Add);
     c.pane(rect(16,48,378,81),8,ink(WELL,255),ink(0x4c6571,255));
-    for (i,label) in ["All","Visible","Hidden"].iter().enumerate(){
-        let x=16+i as i32*83;
-        chip(label,rect(x,90,x+80,119),v.filter==i,Hit::Filter(i));
-    }
-    if !v.names.is_empty(){
-        chip(if v.all_on(){"Hide all"}else{"Show all"},rect(282,90,378,119),false,Hit::Bulk);
-    }else{
-        text("No matching launchers",rect(16,TOP,378,v.bottom()),DIM,15,false,true);
+    c.pane(rect(16,90,378,129),8,ink(WELL,255),ink(WELL,255));
+    let eye=if v.hidden_view{"eye-off"}else{"eye"};
+    let eye_color=if v.hidden_view{MINT}else{0x0c2822};
+    let eye_bg=if v.hidden_view{WELL}else if v.hot==Some(Hit::Visibility){0xb5ffdd}else{MINT};
+    c.pane(rect(23,96,113,123),8,ink(eye_bg,255),ink(MINT,255));
+    c.icon(eye,34,101,17,eye_color);
+    text(if v.hidden_view{"Hidden"}else{"Visible"},rect(55,96,109,123),eye_color,13,true,true);
+    text("Include “All” tab",rect(221,90,331,129),if v.hot==Some(Hit::IncludeAll){MINT}else{TEXT},14,false,true);
+    switch(335,99,!v.lib.hide_all_tab);
+    if v.names.is_empty(){
+        let hint=match (v.hidden_view,v.total) {
+            (true,0)=>"No hidden launchers",
+            (false,0)=>"Click Visible to see hidden launchers",
+            (true,_)=>"No hidden launchers match your search",
+            (false,_)=>"No visible launchers match your search",
+        };
+        text(hint,rect(16,TOP,378,v.bottom()),DIM,15,false,true);
     }
     for (row,(i,name)) in v.names.iter().enumerate().skip(v.first).take(v.lines).enumerate(){
         let y=TOP+row as i32*ROW;
@@ -125,14 +147,10 @@ unsafe fn draw(v:&View,dc:HDC,c:&Canvas){
         if active || hot {
             c.pane(rect(13,y+1,369,y+ROW-1),7,ink(if active{0x20443e}else{WELL},255),0);
         }
-        c.icon(brands::key(name),23,y+9,20,TEXT);
-        text(name,rect(54,y,275,y+ROW),if active{MINT}else if on{TEXT}else{DIM},15,active,false);
-        chip("•••",rect(277,y+4,312,y+ROW-4),false,Hit::More(i));
-        let track=if on{MINT}else{0x485763};
-        c.pane(rect(323,y+9,361,y+29),10,ink(track,255),ink(track,255));
-        let x=if on{344}else{326};
-        let knob=if on{0x163c30}else{0xdbe1e5};
-        c.pane(rect(x,y+12,x+14,y+26),7,ink(knob,255),ink(knob,255));
+        c.icon(brands::key(name),23,y+8,20,TEXT);
+        text(name,rect(55,y,281,y+ROW),if active{MINT}else if on{TEXT}else{DIM},15,active,false);
+        chip("•••",rect(286,y+3,321,y+ROW-3),false,Hit::More(i));
+        switch(332,y+8,on);
     }
     let y=v.bottom();
     if v.limit()>0{
@@ -276,14 +294,14 @@ pub(super) unsafe fn show(owner:HWND,lib:Library)->Option<(Library,Option<String
                 Some(Hit::Apply)=>break true,
                 Some(Hit::Cancel)=>break false,
                 Some(Hit::Rows(n))=>v.lib.rows=n,
-                Some(Hit::Filter(n))=>{v.filter=n;v.first=0;v.rebuild();}
+                Some(Hit::Visibility)=>v.flip_view(),
+                Some(Hit::IncludeAll)=>v.flip_all_tab(),
                 Some(Hit::Name(i))=>{
                     let n=v.names[i].clone();
                     if v.lib.visible(&n){v.lib.selected=n.clone();}
                     last_name=Some(n);
                 }
-                Some(Hit::Toggle(_)|Hit::Bulk)=>{
-                    let i=if let Some(Hit::Toggle(i))=hit{Some(i)}else{None};
+                Some(Hit::Toggle(i))=>{
                     if !v.toggle(i){alert(win,"This fence holds 64 launchers. Remove a custom launcher to restore another.");}
                 }
                 Some(Hit::Track)=>{
@@ -298,7 +316,7 @@ pub(super) unsafe fn show(owner:HWND,lib:Library)->Option<(Library,Option<String
                             alert(win,"Choose a unique name of 1–40 characters. Use Hidden to restore a built-in launcher.");
                         }else{
                             v.lib.selected=name.into();
-                            v.filter=0;
+                            v.hidden_view=false;
                             SetWindowTextW(edit,null());
                             v.query.clear();
                             v.rebuild();
@@ -322,7 +340,7 @@ pub(super) unsafe fn show(owner:HWND,lib:Library)->Option<(Library,Option<String
                         601=>{open=Some(name);break true}
                         602=>if let Some(path)=games::choose_app(win){v.lib.launchers.insert(name,path);},
                         603=>{v.lib.launchers.remove(&name);}
-                        604=>if tools::confirm(win,&format!("Remove {name} and clear its assignments? Games stay in All. To keep assignments, turn off its switch instead.")){
+                        604=>if tools::confirm(win,&format!("Remove {name} and clear its assignments? Games stay pinned and can be seen by enabling the All tab. To keep assignments, turn off its switch instead.")){
                             v.lib.remove(&name);
                             v.rebuild();
                         }
@@ -372,22 +390,63 @@ mod tests {
         v.query=" microSOFT ".into();
         v.rebuild();
         assert_eq!(v.names,["Xbox"]);
-        assert!(v.toggle(None));
+        assert!(v.toggle(0));
+        assert!(v.names.is_empty());
         assert!(v.lib.selected.is_empty() && v.lib.visible("Steam"));
+        v.flip_view();
+        assert_eq!(v.query," microSOFT ");
+        assert_eq!(v.total,2);
+        assert_eq!(v.names,["Xbox"]);
         v.query.clear();
-        v.filter=2;
         v.rebuild();
         assert_eq!(v.names,["GOG Galaxy","Xbox"]);
-        assert!(v.toggle(None));
+        assert!(v.toggle(0));
+        assert_eq!(v.names,["Xbox"]);
+        assert!(v.toggle(0));
         assert!(v.names.is_empty());
         assert_eq!(v.lib.tabs.len(),games::APPS.len());
-        v.filter=1;
+        v.flip_view();
         v.query="Prime".into();
         v.rebuild();
         assert_eq!(v.names,["Amazon Games"]);
-        assert!(v.toggle(Some(0)));
+        assert!(v.toggle(0));
         assert!(v.names.is_empty());
         assert!(v.lib.visible("Xbox"));
+    }
+    #[test]
+    fn visibility_button_and_all_tab_switch_are_independent(){
+        let mut v=View::new(catalog(),8);
+        assert_eq!(v.hit(42,109),Some(Hit::Visibility));
+        assert_eq!(v.hit(79,109),Some(Hit::Visibility));
+        assert_eq!(v.hit(160,109),None);
+        assert_eq!(v.hit(273,109),Some(Hit::IncludeAll));
+        assert_eq!(v.hit(356,109),Some(Hit::IncludeAll));
+        assert!(!v.hidden_view && !v.lib.hide_all_tab);
+        v.first=5;
+        v.flip_view();
+        assert_eq!(v.first,0);
+        assert!(v.hidden_view && v.names.is_empty() && !v.lib.hide_all_tab);
+        v.flip_all_tab();
+        assert!(v.hidden_view && v.lib.hide_all_tab);
+        assert_eq!(v.lib.selected,"Epic Games");
+        v.flip_view();
+        assert_eq!(v.names.len(),games::APPS.len());
+        assert!(v.lib.hide_all_tab);
+        v.flip_all_tab();
+        assert!(!v.lib.hide_all_tab);
+        assert_eq!(v.lib.selected,"Epic Games");
+    }
+    #[test]
+    fn no_visible_tabs_opens_the_recovery_list(){
+        let mut lib=catalog();
+        lib.hide_all_tab=true;
+        for name in lib.tabs.clone(){lib.show(&name,false);}
+        let mut v=View::new(lib,8);
+        assert!(v.hidden_view);
+        let restored=v.names[0].clone();
+        assert!(v.toggle(0));
+        assert_eq!(v.lib.selected,restored);
+        assert!(!v.names.contains(&restored));
     }
     #[test]
     fn switch_and_overflow_are_separate_from_launch_even_when_scrolled(){

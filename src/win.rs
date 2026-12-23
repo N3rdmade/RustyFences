@@ -772,6 +772,11 @@ unsafe fn paint(h: HWND) {
             }
             let middle=(b+p.grid_top()-HEADER)/2;
             if s.files.is_empty() && !matches!(s.glide.mode, glide::Mode::Gap(..)) {
+                if p.extra.library.as_ref().is_some_and(|lib|lib.hide_all_tab && lib.selected.is_empty()) {
+                    label(dc,"No visible launchers",rect(8,middle-12,w-8,middle+16),fg,true,true);
+                    label(dc,"Use + to restore a launcher",rect(6,middle+18,w-6,middle+44),accent,false,true);
+                    return;
+                }
                 label(
                     dc,
                     if !s.ok {

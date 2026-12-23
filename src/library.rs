@@ -6,6 +6,8 @@ use std::path::Path;
 #[serde(default)]
 pub struct Library {
     pub rows: u8,
+    // Missing in older layouts, which always included the All tab.
+    pub hide_all_tab: bool,
     pub tabs: Vec<String>,
     pub selected: String,
     #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
@@ -23,10 +25,21 @@ impl Library {
             || name.chars().count()>40 || self.tabs.len()>=64 ||
             self.tabs.iter().any(|s|s.eq_ignore_ascii_case(name)) { return false; }
         self.tabs.push(name.into());
+        if self.hide_all_tab && self.selected.is_empty() {self.reconcile_selection();}
         true
     }
     pub fn visible(&self, name:&str) -> bool {
         !self.hidden.contains(name) && self.tabs.iter().any(|n|n==name)
+    }
+    pub fn reconcile_selection(&mut self) {
+        if !self.selected.is_empty() && !self.visible(&self.selected) {
+            self.selected.clear();
+        }
+        if self.hide_all_tab && self.selected.is_empty() {
+            if let Some(name)=self.tabs.iter().find(|n|!self.hidden.contains(*n)){
+                self.selected=name.clone();
+            }
+        }
     }
     pub fn show(&mut self,name:&str,on:bool) -> bool {
         // Restoring a tab removed by older builds is also a visibility action.
@@ -37,12 +50,13 @@ impl Library {
             self.hidden.remove(name);
         } else {
             self.hidden.insert(name.to_owned());
-            if self.selected==name {self.selected.clear();}
         }
+        self.reconcile_selection();
         true
     }
     pub fn capacity(&self,w:i32) -> (usize,usize) {
-        (((w-85)/68-1).clamp(1,10) as usize, ((w-16)/68).clamp(1,11) as usize)
+        let first=((w-85)/68).clamp(2,11) as usize;
+        (first - usize::from(!self.hide_all_tab), ((w-16)/68).clamp(1,11) as usize)
     }
     pub fn used_rows(&self,w:i32) -> usize {
         if self.row_count()==1 {return 1}
@@ -55,7 +69,7 @@ impl Library {
         self.launchers.remove(name);
         self.tabs.retain(|s|s!=name);
         self.groups.retain(|(_,s)|s!=name);
-        if self.selected==name { self.selected.clear(); }
+        self.reconcile_selection();
     }
     pub fn group(&self,path:&Path) -> Option<&str> {
         self.groups.iter().find(|(p,_)|p==path).map(|(_,s)|s.as_str())
@@ -66,7 +80,10 @@ impl Library {
         if !name.is_empty(){self.groups.push((path.into(),name.into()));}
     }
     pub fn filter(&self, files:&mut Vec<PathBuf>) {
-        if !self.selected.is_empty() && self.visible(&self.selected){
+        if self.hide_all_tab && self.selected.is_empty() {
+            // No visible launchers. Keep the pins intact until one is enabled.
+            files.clear();
+        } else if !self.selected.is_empty() && self.visible(&self.selected){
             let members:std::collections::HashSet<_>=self.groups.iter()
                 .filter(|(_,g)|g==&self.selected).map(|(p,_)|p).collect();
             files.retain(|p|members.contains(p));
@@ -154,4 +171,37 @@ fn hiding_a_launcher_preserves_games_and_app_choices_through_restore(){
     assert_eq!(files,vec![a]);
     lib.remove("Steam");
     assert!(lib.launchers.is_empty());
+}
+
+#[test]
+fn all_tab_preference_and_assignments_survive_layout_restore(){
+    let mut lib:Library=serde_json::from_str(r#"{"tabs":["Epic","Steam","Xbox"]}"#).unwrap();
+    assert!(!lib.hide_all_tab);
+    let game=PathBuf::from("sample.url");
+    lib.assign(&game,"Steam");
+    lib.show("Epic",false);
+    let before=lib.capacity(320);
+    lib.hide_all_tab=true;
+    lib.reconcile_selection();
+    assert_eq!(lib.selected,"Steam");
+    assert_eq!(lib.capacity(320),(before.0+1,before.1));
+    let mut p=Panel::default();
+    p.extra.library=Some(lib);
+    let layout=serde_json::to_vec(&[p,Panel::default()]).unwrap();
+    let mut restored=features::parse_layout(&layout).unwrap();
+    restored[0].normalize();
+    let l=restored[0].extra.library.as_mut().unwrap();
+    assert!(l.hide_all_tab && l.selected=="Steam");
+    let mut files=vec![game.clone(),PathBuf::from("other.url")];
+    l.filter(&mut files);
+    assert_eq!(files,vec![game.clone()]);
+    l.show("Steam",false);
+    assert_eq!(l.selected,"Xbox");
+    l.remove("Xbox");
+    assert!(l.selected.is_empty());
+    l.filter(&mut files);
+    assert!(files.is_empty());
+    l.show("Steam",true);
+    assert_eq!(l.selected,"Steam");
+    assert_eq!(l.group(&game),Some("Steam"));
 }

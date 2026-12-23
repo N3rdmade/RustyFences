@@ -1,3 +1,8 @@
+## 0.42.0-beta.12
+
+- Rusty•Gamepad has one eye button under search. Click it to switch between Visible and Hidden without losing your search. Each launcher has its own switch. The bulk buttons are gone.
+- Turn off Include “All” tab and click Apply to free up space for another launcher. This setting is saved per fence. If All was selected, the first visible launcher takes its place. If every tab is hidden, + Manage launchers lets you restore one. Your games and group assignments stay saved.
+
 ## 0.42.0-beta.11
 
 - Open + on Rusty•Gamepad to search launchers, filter by visibility, and switch individual tabs on or off. Show all and Hide all apply to the results in view. Choose the row count in the same panel, then click Apply. Hiding a tab keeps its games in All, including their original launcher assignments.

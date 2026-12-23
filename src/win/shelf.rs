@@ -74,10 +74,13 @@ pub(super) fn assign(p:&mut Panel, path:&Path, guessed:Option<&str>){
 #[derive(Clone,Copy,Debug,PartialEq)]
 pub(super) enum Button { All, Tab(usize), Next, Manage }
 fn buttons(lib:&Library,w:i32,rows:usize)->Vec<(Button,RECT)>{
-    // Reserve space for All and both controls only on the first line.
+    // The optional All tab and both controls share the first row.
     let (first_cap,rest)=lib.capacity(w);
     let visible:Vec<_>=lib.tabs.iter().enumerate().filter_map(|(i,n)|
         (!lib.hidden.contains(n)).then_some(i)).collect();
+    if visible.is_empty() && lib.hide_all_tab {
+        return vec![(Button::Manage,rect(8,HEADER+3,w-8,HEADER+53))];
+    }
     let capacity=first_cap+rows.saturating_sub(1)*rest;
     let selected=visible.iter().position(|&i|lib.tabs[i]==lib.selected).unwrap_or(0);
     let mut index=selected/capacity*capacity;
@@ -88,11 +91,12 @@ fn buttons(lib:&Library,w:i32,rows:usize)->Vec<(Button,RECT)>{
         let count=(if first{first_cap}else{rest}).min(visible.len()-index);
         if count==0 && !first { break }
         let right=if !first{w-8}else if next{w-77}else{w-43};
-        let cols=count+first as usize;
+        let include_all=first && !lib.hide_all_tab;
+        let cols=count+usize::from(include_all);
         let top=HEADER+3+row as i32*52;
         let edge=|i:usize|8+(right-8)*i as i32/cols as i32;
         for i in 0..cols {
-            let key=if first && i==0{Button::All}else{
+            let key=if include_all && i==0{Button::All}else{
                 index+=1;
                 Button::Tab(visible[index-1])
             };
@@ -112,7 +116,7 @@ fn at(p:&Panel,x:i32,y:i32)->Option<Button>{
 }
 fn destination(lib:&Library,w:i32,rows:usize,b:Button)->Option<String>{
     match b {
-        Button::All=>Some(String::new()),
+        Button::All=>(!lib.hide_all_tab).then(String::new),
         Button::Tab(i)=>lib.tabs.get(i).filter(|s|!lib.hidden.contains(*s)).cloned(),
         Button::Next=>{
             let last=buttons(lib,w,rows).into_iter().filter_map(|v|match v.0{Button::Tab(i)=>Some(i),_=>None}).last()?;
@@ -133,7 +137,11 @@ pub(super) unsafe fn draw(c:&Canvas,dc:HDC,p:&Panel,fg:u32){
             Button::All=>"",
             Button::Tab(i)=>&lib.tabs[i],
             Button::Next|Button::Manage=>{
-                text_px(dc,if button==Button::Next{"»"}else{"+"},r,fg,23,true,true,false);
+                if button==Button::Manage && r.left==8 {
+                    text_px(dc,"+  Manage launchers",r,mint,15,true,true,false);
+                }else{
+                    text_px(dc,if button==Button::Next{"»"}else{"+"},r,fg,23,true,true,false);
+                }
                 continue;
             }
         };
@@ -160,6 +168,7 @@ pub(super) unsafe fn badge(bits:*mut u32,w:i32,b:i32,p:&Panel,path:&Path,x:i32,y
 fn select(s:&mut State,name:String){
     let Some(lib)=s.p.extra.library.as_mut() else{return};
     lib.selected=name;
+    lib.reconcile_selection();
     s.scroll=0;
     s.hot=-1;s.prev_hot=-1;
     s.glide=Default::default();
@@ -318,23 +327,30 @@ mod tests {
         }
         assert_eq!(lib.tabs.len(),games::APPS.len());
         p.h=640;
-        for rows in 1..=5 {
-            for w in [255,320,472,1024,6000]{
-                p.w=w;
-                let mut l=lib.clone();
-                l.rows=rows as u8;
-                let mut seen=std::collections::HashSet::new();
-                for _ in 0..lib.tabs.len(){
-                    p.extra.library=Some(l.clone());
-                    for (button,r) in buttons(&l,w,rows){
-                        assert!(r.left>=0 && r.right<=w && r.right>r.left);
-                        assert_eq!(at(&p,(r.left+r.right)/2,r.top+1),Some(button));
-                        if let Button::Tab(i)=button{seen.insert(i);}
+        for hide_all_tab in [false,true] {
+            for rows in 1..=5 {
+                for w in [255,320,472,1024,6000]{
+                    p.w=w;
+                    let mut l=lib.clone();
+                    l.rows=rows as u8;
+                    l.hide_all_tab=hide_all_tab;
+                    l.reconcile_selection();
+                    let mut seen=std::collections::HashSet::new();
+                    for _ in 0..lib.tabs.len(){
+                        p.extra.library=Some(l.clone());
+                        let targets=buttons(&l,w,rows);
+                        assert_eq!(targets.iter().any(|v|v.0==Button::All),!hide_all_tab);
+                        assert_eq!(destination(&l,w,rows,Button::All).is_none(),hide_all_tab);
+                        for (button,r) in targets{
+                            assert!(r.left>=0 && r.right<=w && r.right>r.left);
+                            assert_eq!(at(&p,(r.left+r.right)/2,r.top+1),Some(button));
+                            if let Button::Tab(i)=button{seen.insert(i);}
+                        }
+                        if seen.len()==lib.tabs.len(){break}
+                        l.selected=destination(&l,w,rows,Button::Next).unwrap();
                     }
-                    if seen.len()==lib.tabs.len(){break}
-                    l.selected=destination(&l,w,rows,Button::Next).unwrap();
+                    assert_eq!(seen.len(),lib.tabs.len());
                 }
-                assert_eq!(seen.len(),lib.tabs.len());
             }
         }
     }
@@ -416,4 +432,27 @@ fn paging_and_launching_skip_hidden_tabs_and_controls(){
     let controls:Vec<_>=buttons(&lib,p.w,1).iter().map(|v|v.0).collect();
     assert_eq!(controls,[Button::All,Button::Manage]);
     assert!(destination(&lib,p.w,1,Button::Next).is_none());
+}
+
+#[test]
+fn first_slot_opens_and_accepts_drops_when_all_is_off(){
+    let mut p=Panel::default();
+    let mut lib=catalog();
+    lib.hide_all_tab=true;
+    lib.show("Epic Games",false);
+    assert_eq!(lib.selected,"Steam");
+    p.extra.library=Some(lib);
+    let (x,y)=(20,HEADER+33);
+    assert_eq!(at(&p,x,y),Some(Button::Tab(1)));
+    assert_eq!(target_name(&p,x,y).as_deref(),Some("Steam"));
+    let path=Path::new("game.url");
+    assign(&mut p,path,Some("Epic Games"));
+    let lib=p.extra.library.as_mut().unwrap();
+    assert_eq!(lib.group(path),Some("Steam"));
+    for n in lib.tabs.clone(){lib.show(&n,false);}
+    let targets=buttons(lib,320,1);
+    assert_eq!(targets.len(),1);
+    assert_eq!(targets[0].0,Button::Manage);
+    assert_eq!(at(&p,x,y),Some(Button::Manage));
+    assert_eq!(target_name(&p,x,y),None);
 }
