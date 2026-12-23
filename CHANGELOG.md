@@ -1,3 +1,7 @@
+## 0.42.0-beta.13
+
+- Rusty•Gamepad balances launchers across the selected rows and lines up icons, labels and drop targets in equal-width columns. With 12 launchers and All enabled, two rows now show 7 and 6 buttons. Turning All off gives 6 and 6.
+
 ## 0.42.0-beta.12
 
 - Rusty•Gamepad has one eye button under search. Click it to switch between Visible and Hidden without losing your search. Each launcher has its own switch. The bulk buttons are gone.

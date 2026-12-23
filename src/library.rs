@@ -54,15 +54,10 @@ impl Library {
         self.reconcile_selection();
         true
     }
-    pub fn capacity(&self,w:i32) -> (usize,usize) {
-        let first=((w-85)/68).clamp(2,11) as usize;
-        (first - usize::from(!self.hide_all_tab), ((w-16)/68).clamp(1,11) as usize)
-    }
-    pub fn used_rows(&self,w:i32) -> usize {
+    pub fn used_rows(&self) -> usize {
         if self.row_count()==1 {return 1}
-        let (first,rest)=self.capacity(w);
         let visible=self.tabs.iter().filter(|n|!self.hidden.contains(*n)).count();
-        (1+visible.saturating_sub(first).div_ceil(rest)).min(self.row_count())
+        (visible+usize::from(!self.hide_all_tab)).clamp(1,self.row_count())
     }
     pub fn remove(&mut self, name:&str) {
         self.hidden.remove(name);
@@ -94,7 +89,7 @@ impl Panel {
     pub fn launcher_rows(&self) -> usize {
         // Shorter stacked pages can temporarily fit fewer rows. Retain the preference.
         let room = ((self.h - HEADER - 6 - self.size - 16) / 52).max(1) as usize;
-        self.extra.library.as_ref().map_or(0, |l| l.used_rows(self.w).min(room))
+        self.extra.library.as_ref().map_or(0, |l| l.used_rows().min(room))
     }
     pub fn grid_top(&self) -> i32 {
         let rows = self.launcher_rows() as i32;
@@ -180,11 +175,9 @@ fn all_tab_preference_and_assignments_survive_layout_restore(){
     let game=PathBuf::from("sample.url");
     lib.assign(&game,"Steam");
     lib.show("Epic",false);
-    let before=lib.capacity(320);
     lib.hide_all_tab=true;
     lib.reconcile_selection();
     assert_eq!(lib.selected,"Steam");
-    assert_eq!(lib.capacity(320),(before.0+1,before.1));
     let mut p=Panel::default();
     p.extra.library=Some(lib);
     let layout=serde_json::to_vec(&[p,Panel::default()]).unwrap();

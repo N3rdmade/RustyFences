@@ -74,29 +74,33 @@ pub(super) fn assign(p:&mut Panel, path:&Path, guessed:Option<&str>){
 #[derive(Clone,Copy,Debug,PartialEq)]
 pub(super) enum Button { All, Tab(usize), Next, Manage }
 fn buttons(lib:&Library,w:i32,rows:usize)->Vec<(Button,RECT)>{
-    // The optional All tab and both controls share the first row.
-    let (first_cap,rest)=lib.capacity(w);
     let visible:Vec<_>=lib.tabs.iter().enumerate().filter_map(|(i,n)|
         (!lib.hidden.contains(n)).then_some(i)).collect();
     if visible.is_empty() && lib.hide_all_tab {
         return vec![(Button::Manage,rect(8,HEADER+3,w-8,HEADER+53))];
     }
-    let capacity=first_cap+rows.saturating_sub(1)*rest;
+    // Count All as one grid cell. Reserve the same space for controls
+    // on every row so the column edges stay identical for hits and paint.
+    let all=usize::from(!lib.hide_all_tab);
+    let total=visible.len()+all;
+    let rows=rows.clamp(1,total);
+    let fit=|right:i32|((right-8)/68).clamp(2,11) as usize;
+    let next=total>fit(w-43)*rows;
+    let right=if next{w-77}else{w-43};
+    let cols=total.div_ceil(rows).min(fit(right));
+    let capacity=(cols*rows-all).max(1); // Only All may be visible.
     let selected=visible.iter().position(|&i|lib.tabs[i]==lib.selected).unwrap_or(0);
     let mut index=selected/capacity*capacity;
-    let next=visible.len()>capacity;
-    let mut out=Vec::new();
+    let cells=(visible.len()-index).min(capacity)+all;
+    let edge=|i:usize|8+(right-8)*i as i32/cols as i32;
+    let mut out=Vec::with_capacity(cells+2);
     for row in 0..rows {
         let first=row==0;
-        let count=(if first{first_cap}else{rest}).min(visible.len()-index);
-        if count==0 && !first { break }
-        let right=if !first{w-8}else if next{w-77}else{w-43};
-        let include_all=first && !lib.hide_all_tab;
-        let cols=count+usize::from(include_all);
+        let count=cells/rows+usize::from(row<cells%rows);
+        if count==0 {break}
         let top=HEADER+3+row as i32*52;
-        let edge=|i:usize|8+(right-8)*i as i32/cols as i32;
-        for i in 0..cols {
-            let key=if include_all && i==0{Button::All}else{
+        for i in 0..count {
+            let key=if first && i<all{Button::All}else{
                 index+=1;
                 Button::Tab(visible[index-1])
             };
@@ -225,9 +229,9 @@ unsafe fn manage(h:HWND,lib:Library){
     state(h,|s|{
         let name=updated.selected.clone();
         let grow=s.p.extra.library.as_ref().is_some_and(|old|old.row_count()!=updated.row_count()
-            || old.used_rows(s.p.w)<updated.used_rows(s.p.w));
+            || old.used_rows()<updated.used_rows());
         if grow {
-            let needed=HEADER+6+updated.used_rows(s.p.w) as i32*52+s.p.row().max(s.p.size)+16;
+            let needed=HEADER+6+updated.used_rows() as i32*52+s.p.row().max(s.p.size)+16;
             if s.p.h<needed {
                 s.p.h=needed;
                 s.roll=Roll::new(needed);
@@ -350,6 +354,92 @@ mod tests {
                         l.selected=destination(&l,w,rows,Button::Next).unwrap();
                     }
                     assert_eq!(seen.len(),lib.tabs.len());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn two_rows_balance_twelve_launchers_with_or_without_all(){
+        let mut p=Panel::default();
+        p.w=966;p.h=640;
+        let mut lib=catalog();
+        lib.rows=2;
+        for n in lib.tabs.clone(){
+            if !["Epic Games","Steam","Xbox","Gale","Blizzard Battle.net","Vortex",
+                "Ubisoft Connect","Rockstar Games","Riot Client","CurseForge","EA Origin","Modrinth App"]
+                .contains(&n.as_str()) {lib.show(&n,false);}
+        }
+        for hide in [false,true]{
+            lib.hide_all_tab=hide;
+            lib.reconcile_selection();
+            p.extra.library=Some(lib.clone());
+            let mut lines=[vec![],vec![]];
+            for (b,r) in buttons(&lib,p.w,p.launcher_rows()){
+                assert_ne!(b,Button::Next);
+                if b==Button::Manage{continue}
+                let row=((r.top-HEADER-3)/52) as usize;
+                lines[row].push((r.left,r.right));
+                assert_eq!(at(&p,r.left,r.top),Some(b));
+                assert_eq!(at(&p,r.right-1,r.bottom-1),Some(b));
+                if let Button::Tab(i)=b{
+                    p.extra.library.as_mut().unwrap().selected=lib.tabs[i].clone();
+                    assert_eq!(target_name(&p,(r.left+r.right)/2,r.top+10).as_ref(),Some(&lib.tabs[i]));
+                }
+            }
+            assert_eq!(lines[0].len(),if hide{6}else{7});
+            assert_eq!(lines[1],lines[0][..6]);
+            assert_eq!(at(&p,lines[1][5].1,HEADER+64),None);
+        }
+    }
+
+    #[test]
+    fn disabling_all_frees_one_more_slot_on_a_full_page(){
+        let mut lib=catalog();
+        let count=|lib:&Library|buttons(lib,320,2).iter().filter(|(b,_)|matches!(b,Button::Tab(_))).count();
+        let before=count(&lib);
+        lib.hide_all_tab=true;
+        lib.reconcile_selection();
+        assert_eq!(count(&lib),before+1);
+    }
+
+    #[test]
+    fn shared_columns_stay_aligned_through_paging_and_resizing(){
+        for w in [255,320,475,966,1600]{
+            for rows in 1..=5{
+                for hide in [false,true]{
+                    let mut lib=catalog();
+                    lib.rows=rows as u8;
+                    lib.hide_all_tab=hide;
+                    lib.reconcile_selection();
+                    let mut edges=Vec::new();
+                    let mut shown=0;
+                    while shown<lib.tabs.len(){
+                        let mut counts=vec![0;rows];
+                        let mut more=false;
+                        let start=shown;
+                        for (b,r) in buttons(&lib,w,rows){
+                            match b{
+                                Button::Next=>{more=true;continue}
+                                Button::Manage=>continue,
+                                Button::Tab(i)=>{assert_eq!(i,shown);shown+=1;}
+                                Button::All=>{}
+                            }
+                            let row=((r.top-HEADER-3)/52) as usize;
+                            let col=counts[row];
+                            if col==edges.len(){edges.push((r.left,r.right));}
+                            assert_eq!(edges[col],(r.left,r.right));
+                            assert!(((r.right-r.left)-(edges[0].1-edges[0].0)).abs()<=1);
+                            counts[row]+=1;
+                        }
+                        assert!(shown>start);
+                        assert!(counts.windows(2).all(|v|v[0]>=v[1] && v[0]-v[1]<=1));
+                        if shown<lib.tabs.len(){
+                            assert!(more);
+                            lib.selected=destination(&lib,w,rows,Button::Next).unwrap();
+                        }
+                    }
+                    assert_eq!(destination(&lib,w,rows,Button::Next).unwrap(),lib.tabs[0]);
                 }
             }
         }
