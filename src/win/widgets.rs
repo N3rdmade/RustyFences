@@ -91,6 +91,7 @@ impl Widget {
     }
 
     pub fn pause(&mut self) {
+        self.loot.pause();
         self.worker = None;
         self.pending = false;
         self.next = 0;

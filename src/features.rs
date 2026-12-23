@@ -3,6 +3,8 @@ use std::path::Path;
 #[derive(Default, Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Extras {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub library: Option<crate::library::Library>,
     #[serde(skip_serializing_if = "View::empty")]
     pub view: View,
     // Written only on the first root of a snapshot. Never attached to a live tab.
@@ -505,6 +507,9 @@ impl Panel {
             paths.iter_mut().for_each(replace);
             let mut seen = std::collections::HashSet::new();
             paths.retain(|p| seen.insert(p.clone()));
+        }
+        if let Some(lib)=&mut self.extra.library {
+            for (p,_) in &mut lib.groups {replace(p);}
         }
         for (p, _) in &mut self.extra.labels {
             replace(p)

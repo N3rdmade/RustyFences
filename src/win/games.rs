@@ -1,7 +1,7 @@
 use super::*;
 
 // Only probe known locations. Never enumerate whole drives or execute a candidate.
-const APPS: &[(&str, &[&str], &[&str])] = &[
+pub(in crate::win) const APPS: &[(&str, &[&str], &[&str])] = &[
     ("Xbox", &[r"Xbox.lnk", r"Xbox\Xbox.lnk"], &[]),
     ("Steam", &[r"Steam\Steam.lnk", "Steam.lnk"], &[r"Steam\steam.exe"]),
     ("GOG Galaxy", &[r"GOG GALAXY\GOG GALAXY.lnk", "GOG Galaxy.lnk", r"GOG.com\GOG Galaxy.lnk"],
@@ -9,6 +9,13 @@ const APPS: &[(&str, &[&str], &[&str])] = &[
     ("Epic Games", &["Epic Games Launcher.lnk", r"Epic Games Launcher\Epic Games Launcher.lnk"],
         &[r"Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe",
           r"Epic Games\Launcher\Portal\Binaries\Win32\EpicGamesLauncher.exe"]),
+    ("Humble App", &["Humble App.lnk",r"Humble App\Humble App.lnk"], &[r"Humble App\Humble App.exe"]),
+    ("Call of Duty HQ", &["Call of Duty.lnk","Call of Duty HQ.lnk"], &[r"Call of Duty\cod.exe"]),
+    ("REDlauncher", &["REDlauncher.lnk"], &[r"CD Projekt Red\REDlauncher\REDlauncher.exe"]),
+    ("Wargaming Game Center", &["Wargaming Game Center.lnk",r"Wargaming.net\Game Center.lnk"], &[r"Wargaming.net\GameCenter\wgc.exe"]),
+    ("Arc", &["Arc.lnk",r"Arc\Arc.lnk"], &[r"Arc\Arc.exe"]),
+    ("Glyph", &["Glyph.lnk",r"Glyph\Glyph.lnk"], &[r"Glyph\GlyphClient.exe"]),
+    ("IndieGala", &["IndieGala.lnk"], &[r"IndieGala\IndieGala.exe"]),
     ("Gale", &["Gale.lnk", r"Gale\Gale.lnk"], &[r"Gale\Gale.exe"]),
     ("Blizzard Battle.net", &["Battle.net.lnk", r"Battle.net\Battle.net.lnk", r"Blizzard\Battle.net.lnk"],
         &[r"Battle.net\Battle.net Launcher.exe", r"Battle.net\Battle.net.exe"]),
@@ -274,7 +281,7 @@ fn steam_args(args: &str) -> bool {
 }
 
 // Read a Windows shortcut without resolving it or starting its target.
-unsafe fn steam_link(path: &std::path::Path) -> Option<bool> {
+pub(in crate::win) unsafe fn link_info(path: &std::path::Path) -> Option<(String,String)> {
     use windows::{core::{Interface, PCWSTR}, Win32::{
         System::Com::{CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ},
         UI::Shell::{IShellLinkW, ShellLink},
@@ -284,13 +291,15 @@ unsafe fn steam_link(path: &std::path::Path) -> Option<bool> {
     let mut buf = [0u16; 2048];
     link.GetPath(&mut buf, nil(), 0).ok()?;
     let target = String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0)?]);
-    if steam_uri(&target) { return Some(true); }
-    if !std::path::Path::new(&target).file_name()?.eq_ignore_ascii_case("steam.exe") {
-        return Some(false);
-    }
     buf.fill(0);
-    link.GetArguments(&mut buf).ok()?;
-    Some(steam_args(&String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0)?])))
+    if link.GetArguments(&mut buf).is_err(){buf.fill(0);}
+    Some((target,String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0)?])))
+}
+
+unsafe fn steam_link(path: &std::path::Path) -> Option<bool> {
+    let (target,args)=link_info(path)?;
+    if steam_uri(&target) { return Some(true); }
+    Some(std::path::Path::new(&target).file_name()?.eq_ignore_ascii_case("steam.exe") && steam_args(&args))
 }
 
 unsafe fn steam_file(path: &std::path::Path) -> bool {

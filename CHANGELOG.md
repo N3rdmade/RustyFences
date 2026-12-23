@@ -1,3 +1,9 @@
+## 0.42.0-beta.8
+
+- Choose My Games · Launcher tabs to organize game shortcuts. Drop onto All for automatic grouping when the shortcut identifies its launcher. Drag over a tab for 350 ms, then drop to change groups without editing the shortcut. Use » to page through launchers and + to jump, add, remove or restore tabs. Removing a tab keeps its shortcuts in All. Your choices travel with the fence in profiles and backups.
+- Epic and GOG now include Prime giveaways that redeem there. The combined view still filters by giveaway source. A featured card no longer takes up a second tile when every offer fits on screen.
+- RustyLoot keeps the thumbnail cache warm, releases large images from inactive stacked tabs and limits queued decoded images. My Games loads icons for the visible area and nearby rows.
+
 ## 0.42.0-beta.7
 
 - RustyLoot brings free games, DLC, upcoming offers, claimed keys and manual claim follow-up to Beta. Hover over All to choose stores. Each fence remembers its filters.

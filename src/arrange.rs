@@ -28,21 +28,21 @@ impl Panel {
             }
         }
         order.insert(index, path.to_owned());
-        self.order = order;
         self.hidden.retain(|p| p != path);
         if !self.pins.iter().any(|p| p == path)
             && (self.folder.is_none() || path.parent() != self.folder.as_deref())
         {
             self.pins.push(path.to_owned())
         }
+        self.set_visible_order(order);
     }
     pub fn slot(&self, x: i32, y: i32, scroll: i32, n: usize) -> usize {
-        if y < HEADER {
+        if y < self.grid_top() {
             return n;
         }
         let cols = self.cols();
         let cell = (self.w - 20) / cols;
-        let row = (y - HEADER - 8 + scroll).max(0) / self.row();
+        let row = (y - self.grid_top() - 8 + scroll).max(0) / self.row();
         let col = ((x - 10) / cell).clamp(0, cols - 1);
         ((row * cols + col) as usize).min(n)
     }
@@ -156,7 +156,7 @@ impl Panel {
             .collect();
         let at = slot.min(order.len());
         order.splice(at..at, batch);
-        self.order = order;
+        self.set_visible_order(order);
     }
 }
 #[test]

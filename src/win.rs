@@ -19,6 +19,7 @@ mod personal;
 mod pipette;
 mod preferences;
 mod snapshots;
+mod shelf;
 mod rusty;
 mod shell_drop;
 mod stack;
@@ -50,6 +51,7 @@ fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
     s.as_ref().encode_wide().chain([0]).collect()
 }
 struct State {
+    shelf: shelf::Hover,
     strip: Option<chain::Route>,
     armed: bool,
     intent: DockIntent,
@@ -117,6 +119,7 @@ impl State {
             )
         }
         (self.files, self.ok) = self.p.items();
+        self.p.show_group(&mut self.files);
         self.hot = -1;
         self.prev_hot = -1;
         self.scroll = self.scroll.min(self.p.max_scroll(self.files.len()));
@@ -124,10 +127,10 @@ impl State {
     fn hit(&self, x: i32, y: i32) -> i32 {
         let p = &self.p;
         let cw = (p.w - 20) / p.cols();
-        if x < 10 || x >= 10 + cw * p.cols() || y < HEADER + 8 || y >= p.h - 8 {
+        if x < 10 || x >= 10 + cw * p.cols() || y < p.grid_top() + 8 || y >= p.h - 8 {
             return -1;
         }
-        let n = (y - HEADER - 8 + self.scroll) / p.row() * p.cols() + (x - 10) / cw;
+        let n = (y - p.grid_top() - 8 + self.scroll) / p.row() * p.cols() + (x - 10) / cw;
         if n < self.files.len() as i32 {
             n
         } else {
@@ -659,6 +662,11 @@ unsafe fn paint(h: HWND) {
         let pending = state(h, |s| {
             let cols = s.p.cols() as usize;
             let start = (s.scroll / s.p.row() - 1).max(0) as usize * cols;
+            let window=(b / s.p.row() + 4) as usize * cols;
+            if s.p.extra.library.is_some() && s.icons.len()>window+64 {
+                let keep:std::collections::HashSet<_>=s.files.iter().skip(start).take(window).collect();
+                s.icons.retain(|path,_|keep.contains(path));
+            }
             s.files
                 .iter()
                 .skip(start)
@@ -757,6 +765,11 @@ unsafe fn paint(h: HWND) {
                 if p.extra.kind == crate::loot::KIND { loot_widget::draw(dc, s, w, b, fg, ptr.cast::<u32>()); } else { widgets::draw(dc, s, b, fg, accent); }
                 return;
             }
+            if p.extra.library.is_some(){
+                shelf::draw(&loot_widget::Canvas{bits:ptr.cast(),w,h:b},dc,p,fg);
+                if b<=p.grid_top(){return}
+            }
+            let middle=(b+p.grid_top()-HEADER)/2;
             if s.files.is_empty() && !matches!(s.glide.mode, glide::Mode::Gap(..)) {
                 label(
                     dc,
@@ -767,22 +780,22 @@ unsafe fn paint(h: HWND) {
                     } else {
                         "Drop shortcuts here"
                     },
-                    rect(8, b / 2 - 12, w - 8, b / 2 + 16),
+                    rect(8, middle - 12, w - 8, middle + 16),
                     fg,
                     true,
                     true,
                 );
                 label(
                     dc,
-                    "Right-click for folder and style options",
-                    rect(6, b / 2 + 18, w - 6, b / 2 + 44),
+                    if p.extra.library.is_some(){"+ manages launchers · Hover a tab to move"}else{"Right-click for folder and style options"},
+                    rect(6, middle + 18, w - 6, middle + 44),
                     accent,
                     false,
                     true,
                 );
             }
             let cw = (w - 20) / p.cols();
-            IntersectClipRect(dc, 0, HEADER + 6, w, b - 6);
+            IntersectClipRect(dc, 0, p.grid_top() + 6, w, b - 6);
             for (i, path) in s
                 .files
                 .iter()
@@ -795,7 +808,7 @@ unsafe fn paint(h: HWND) {
                 }
                 let (cx, cy) = s.glide.at(i, frame, p.cols() as usize);
                 let x = 10 + (cx * cw as f32).round() as i32;
-                let y = HEADER + 8 + (cy * p.row() as f32).round() as i32 - s.scroll;
+                let y = p.grid_top() + 8 + (cy * p.row() as f32).round() as i32 - s.scroll;
                 if y >= b || y + p.row() < HEADER {
                     continue;
                 }
@@ -828,7 +841,7 @@ unsafe fn paint(h: HWND) {
             }
             let max = p.max_scroll(s.files.len());
             if max > 0 {
-                let top = HEADER + 8 + s.scroll * (b - HEADER - 44) / max;
+                let top = p.grid_top() + 8 + (s.scroll as i64 * (b - p.grid_top() - 44).max(0) as i64 / max as i64) as i32;
                 fill(dc, rect(w - 6, top, w - 3, top + 28), accent)
             }
             // The resize grip is at the far end of the body: below it, or above it when the
@@ -960,13 +973,13 @@ unsafe fn paint(h: HWND) {
                             continue;
                         }
                         let (cx, cy) = s.glide.at(i, frame, p.cols() as usize);
-                        let y = HEADER + 15 + (cy * p.row() as f32).round() as i32 - s.scroll;
+                        let y = p.grid_top() + 15 + (cy * p.row() as f32).round() as i32 - s.scroll;
                         if y >= b || y + p.row() < HEADER {
                             continue;
                         }
                         let x = 10 + (cx * cw as f32).round() as i32 + (cw - p.size) / 2;
                         // Accept grabs anywhere inside the icon square, including logo cutouts.
-                        for row in y.max(HEADER)..(y + p.size).min(b) {
+                        for row in y.max(p.grid_top())..(y + p.size).min(b) {
                             let line = &mut pixels[(row * w) as usize..((row + 1) * w) as usize];
                             for pixel in
                                 &mut line[x.clamp(0, w) as usize..(x + p.size).clamp(0, w) as usize]
@@ -977,7 +990,10 @@ unsafe fn paint(h: HWND) {
                             }
                         }
                         if let Some(icon) = s.icons.get(path) {
-                            icon.blend(pixels, w, x, y - s.lift(i), p.size)
+                            icon.blend_below(pixels, w, x, y - s.lift(i), p.size, p.grid_top());
+                            if p.extra.library.is_some(){
+                                shelf::badge(dc,pixels.as_mut_ptr(),w,b,p,path,x,y-s.lift(i));
+                            }
                         }
                     }
                 });
@@ -1223,6 +1239,9 @@ unsafe fn relink(h: HWND, old: PathBuf) {
                 s.p.extra.trigger = Some(path.clone())
             }
             s.p.extra.desktop_pins.retain(|k| *k != old);
+            if let Some(lib)=&mut s.p.extra.library{
+                for (k,_) in &mut lib.groups {if *k==old{*k=path.clone();}}
+            }
             s.p.pins[i] = path;
             s.refresh();
         }
@@ -2097,6 +2116,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
                 loot_widget::click(h, x, y);
                 return 0;
             }
+            if y>=HEADER && shelf::click(h,x,y){return 0;}
             if y < HEADER && stack::hit(h, x) {
                 return 0;
             }
@@ -2242,6 +2262,7 @@ unsafe fn create_handle(mut p: Panel) -> Option<HWND> {
         return None;
     }
     let mut s = State {
+        shelf: Default::default(),
         strip: None,
         armed: false,
         intent: Default::default(),

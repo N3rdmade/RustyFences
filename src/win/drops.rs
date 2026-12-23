@@ -84,6 +84,13 @@ pub unsafe fn apply_drop_with(
             return;
         }
     }
+    let mut groups=vec![];
+    if state(h,|s|s.p.extra.library.is_some()){
+        state(h,|s|shelf::landing(s,x,y));
+        if state(h,|s|s.p.extra.library.as_ref().is_some_and(|l|l.selected.is_empty())){
+            groups=files.iter().map(|p|shelf::guess(p)).collect();
+        }
+    }
     let taken = keep::take(h, &files);
     if !enabled(h) {
         return;
@@ -118,6 +125,9 @@ pub unsafe fn apply_drop_with(
             if !s.p.extra.desktop_pins.contains(k) {
                 s.p.extra.desktop_pins.push(k.clone());
             }
+        }
+        for (i,path) in files.iter().enumerate(){
+            shelf::assign(&mut s.p,path,groups.get(i).copied().flatten());
         }
         s.p.drop_paths(&s.files, &files, pos);
         s.refresh();
@@ -251,6 +261,7 @@ unsafe extern "system" fn over(t: *mut Target, _: u32, p: POINTL, e: *mut u32) -
     } else {
         *e & DROPEFFECT_COPY
     };
+    if *e!=0 {shelf::hover_tab((*t).owner,POINT{x:p.x,y:p.y});}
     if let Some(v) = &(*t).visual {
         v.over(p, *e);
     }
@@ -260,6 +271,7 @@ unsafe extern "system" fn leave(t: *mut Target) -> i32 {
     if let Some(v) = (*t).visual.take() {
         v.leave();
     }
+    if enabled((*t).owner){shelf::end_hover((*t).owner,false);}
     (*t).accept = false;
     0
 }
@@ -292,6 +304,7 @@ unsafe extern "system" fn receive(
         // Ctrl held at the drop (MK_CONTROL) means "open it with the program under the pointer".
         let ctrl = k & 0x0008 != 0;
         QUEUE.with(|q| q.borrow_mut().push((h, POINT { x: p.x, y: p.y }, files, ctrl)));
+        shelf::end_hover((*t).owner,true);
         *e = effect;
     }
     if let Some(v) = (*t).visual.take() {

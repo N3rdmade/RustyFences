@@ -1,5 +1,5 @@
 #[path = "games.rs"]
-mod games;
+pub(super) mod games;
 pub(super) use games::collect_steam;
 use super::*;
 use std::cell::Cell;
@@ -152,6 +152,7 @@ unsafe fn picker(h: HWND, pt: POINT, bounds: Option<Box2>) {
     menu.add(102, "RustyFence · ChainLink", false);
     menu.add(105, "RustyFence · Games", false);
     menu.add(106, "RustyFence · Steam", false);
+    menu.add(108, "My Games · Launcher tabs", false);
     menu.add(107, "RustyLoot · Free games", false);
     if !draw_first {
         menu.divider();
@@ -162,7 +163,7 @@ unsafe fn picker(h: HWND, pt: POINT, bounds: Option<Box2>) {
         create_at(h, true);
         return;
     }
-    if !matches!(choice, 105 | 106 | 107) && !(100..=103).contains(&choice) {
+    if !matches!(choice, 105 | 106 | 107 | 108) && !(100..=103).contains(&choice) {
         return;
     }
     let mut p = Panel::default();
@@ -211,6 +212,11 @@ unsafe fn picker(h: HWND, pt: POINT, bounds: Option<Box2>) {
         p.extra.chain = true;
         p.size = 64;
         p.extra.acrylic = false;
+    } else if choice == 108 {
+        p.title = "My Games".into();
+        p.w=472; p.h=525; p.size=96;
+        p.rolled=false; p.hover=false;
+        p.extra.library=Some(super::shelf::catalog());
     } else if choice == 107 {
         p.extra.kind = crate::loot::KIND;
         p.title = "RustyLoot".into();
@@ -271,7 +277,7 @@ unsafe fn picker(h: HWND, pt: POINT, bounds: Option<Box2>) {
         x: p.x + p.w / 2,
         y: p.y + HEADER + 24,
     };
-    let plain = choice == 100 && p.folder.is_none() && p.extra.kind == 0;
+    let plain = matches!(choice,100|108) && p.folder.is_none() && p.extra.kind == 0;
     let Some(fence) = create_handle(p) else { return };
     save();
     // The icons the box was drawn around go in as if they had been dropped on the new fence.

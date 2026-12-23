@@ -11,6 +11,7 @@ mod glide;
 mod ico;
 mod items;
 mod layout;
+mod library;
 mod loot;
 mod motion;
 mod raster;
@@ -210,7 +211,7 @@ impl Panel {
         self.size + if self.opt.names { 46 } else { 18 } + self.opt.spacing
     }
     fn max_scroll(&self, n: usize) -> i32 {
-        (((n as i32 + self.cols() - 1) / self.cols()) * self.row() - (self.h - HEADER - 16)).max(0)
+        (((n as i32 + self.cols() - 1) / self.cols()) * self.row() - (self.h - self.grid_top() - 16)).max(0)
     }
     fn items(&self) -> (Vec<PathBuf>, bool) {
         if self.extra.kind != 0 {

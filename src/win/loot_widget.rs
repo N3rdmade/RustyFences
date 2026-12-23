@@ -378,6 +378,9 @@ impl Covers{
                 if let Some(o)=list.iter().find(|o|cover_key(o)==*key){urls.push(logo_key(o));}
             }
         }
+        // A very tall window plus logos must not continuously evict its
+        // own visible entries and start another download batch.
+        urls.truncate(MAX_COVERS);
         self.focus=focus;
         self.large.retain(|(k,_)|self.focus.contains(k));
         self.skipped.retain(|k|self.focus.contains(k));
@@ -404,7 +407,9 @@ impl Covers{
         let count=jobs.len().min(3);
         jobs.reverse();
         let work=std::sync::Arc::new(std::sync::Mutex::new(jobs));
-        let (tx,rx)=mpsc::channel();
+        // Keep the three workers running ahead, but bound queued decoded
+        // buffers while a modal dialog or a busy UI delays polling.
+        let (tx,rx)=mpsc::sync_channel(9);
         for _ in 0..count{
             let tx=tx.clone();let work=work.clone();
             let _=std::thread::Builder::new().name("rustyloot-cover".into()).spawn(move||loop{
@@ -479,6 +484,17 @@ fn read_history()->Vec<Claim>{
     s.claims.sort_by(|a,b|b.recorded_at.cmp(&a.recorded_at));s.claims
 }
 impl Loot {
+    // An inactive stacked page keeps its thumbnails, but does not need full-size
+    // frames or a queue of freshly decoded images until it becomes visible again.
+    pub(super) fn pause(&mut self){
+        self.art.large.clear();
+        self.art.skipped.clear();
+        self.art.enlarging=None;
+        self.art.rx=None;
+        self.art.pending=false;
+        self.slide=None;
+        self.view=None;
+    }
     pub(super) fn restore_view(v:&features::View)->Self{
         let mut a=Self::default();
         if v.tab<TAB_ICONS.len() && v.store<STORES.len(){
@@ -789,12 +805,12 @@ impl Loot {
             items.retain(|o|store_filter::included(p,&o.platform));
         }else{
             let selected=STORES[self.store];
-            items.retain(|o|o.platform==selected || (matches!(self.tab,2|4) && redemption(o)==selected));
+            items.retain(|o|o.platform==selected || redemption(o)==selected);
         }items
     }
     pub fn scroll(&mut self,p:&Panel,delta:i32){if self.picker.open{return}self.offset=(self.offset as i32-delta).clamp(0,self.max_offset(p,self.list(p).len()) as i32) as usize;}
 }
-unsafe fn text_px(dc:HDC,s:&str,mut r:RECT,color:u32,size:i32,bold:bool,center:bool,strike:bool){
+pub(super) unsafe fn text_px(dc:HDC,s:&str,mut r:RECT,color:u32,size:i32,bold:bool,center:bool,strike:bool){
     let f=CreateFontW(-size,0,0,0,if bold{600}else{400},0,0,strike as u32,1,0,0,4,0,wide("Segoe UI").as_ptr());
     let old=SelectObject(dc,f);SetBkMode(dc,TRANSPARENT as i32);SetTextColor(dc,rgb(color));
     let v=wide(s);DrawTextW(dc,v.as_ptr(),v.len() as i32-1,&mut r,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX|if center{DT_CENTER}else{0});
@@ -891,15 +907,15 @@ fn glyph(key:&str,col:u32,size:i32)->Vec<u32>{
     let xml=format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" color="#{col:06x}" fill="none" stroke="#{col:06x}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">{shape}</svg>"##);
     crate::svg::render(xml.as_bytes(),size as u32).map(|v|v.0).unwrap_or_default()
 }
-fn ink(col:u32,a:u32)->u32 {
+pub(super) fn ink(col:u32,a:u32)->u32 {
     let ch=|n:u32| ((((col>>n)&255)*a+127)/255)<<n;
     a<<24|ch(16)|ch(8)|ch(0)
 }
 // The same top-down DIB as the current GDI pass. Flush queued GDI work before
 // touching its pixels. Bounds use the actual bitmap during resize/roll animations.
-struct Canvas {bits:*mut u32,w:i32,h:i32}
+pub(super) struct Canvas {pub(super) bits:*mut u32,pub(super) w:i32,pub(super) h:i32}
 impl Canvas {
-    unsafe fn icon(&self,key:&'static str,x:i32,y:i32,n:i32,col:u32){
+    pub(super) unsafe fn icon(&self,key:&'static str,x:i32,y:i32,n:i32,col:u32){
         GdiFlush();
         GLYPHS.with(|cache|{
             let mut map=cache.borrow_mut();
@@ -915,7 +931,7 @@ impl Canvas {
         });
     }
     // 1px antialiased keys and tinted glass, keeping the desktop alpha intact.
-    unsafe fn pane(&self,r:RECT,rad:i32,body:u32,line:u32){
+    pub(super) unsafe fn pane(&self,r:RECT,rad:i32,body:u32,line:u32){
         GdiFlush();
         let radius=rad.min((r.right-r.left)/2).min((r.bottom-r.top)/2).max(0);
         for y in r.top.max(0)..r.bottom.min(self.h){
@@ -1040,7 +1056,8 @@ fn grid(p:&Panel,b:i32)->(i32,i32,usize){
 impl Loot {
     fn max_offset(&self,p:&Panel,len:usize)->usize{
         if !self.gallery(){return len.saturating_sub(1)}
-        let (_,_,rows)=grid(p,p.h);
+        let (hero,_,rows)=grid(p,p.h);
+        if hero>0 && len<=rows*columns(p)+1 {return 0}
         len.div_ceil(columns(p)).saturating_sub(rows)
     }
     fn reset_grid(&mut self){
@@ -1105,7 +1122,10 @@ fn card_positions(a:&Loot,p:&Panel,b:i32,list:&[Offer])->Vec<(usize,RECT,bool)>{
     }
     let offset=a.offset.min(a.max_offset(p,list.len()));
     let cols=columns(p);
-    for (n,i) in (0..list.len()).skip(offset*cols).take(rows*cols).enumerate(){
+    // If the full selection fits, spend every slot on a distinct offer.
+    // In scrolling galleries keep the grid stationary as the carousel rotates.
+    let omit=out.first().filter(|_|list.len()<=rows*cols+1).map(|v|v.0);
+    for (n,i) in (0..list.len()).filter(|i|Some(*i)!=omit).skip(offset*cols).take(rows*cols).enumerate(){
         let y=top+(n/cols) as i32*(cell+10);
         let edge=|k:usize|13+(w-16)*k as i32/cols as i32;
         let (x,right)=(edge(n%cols),edge(n%cols+1)-10);
@@ -1348,6 +1368,13 @@ pub unsafe fn draw(dc:HDC,s:&State,w:i32,b:i32,fg:u32,bits:*mut u32){
                 let m=unix_now().saturating_sub(t)/60;
                 if m==0{"Checked just now".into()}else{format!("Checked {m} min ago")}
             }else{"Waiting for store checks".into()};
+        let msg=if checked && a.gallery() && !list.is_empty(){
+            checked=false;
+            let via=list.iter().filter(|o|o.platform==PRIME && a.store!=0 && a.store!=5).count();
+            let extra=if via>0{format!(" · {via} via Prime")}else{String::new()};
+            let more=if a.max_offset(p,list.len())>0{" · Scroll for more"}else{""};
+            format!("{} {}{}{}",list.len(),if list.len()==1{"offer"}else{"offers"},extra,more)
+        }else{msg};
         if checked{c.icon("checked",w/2-74,b-29,17,fg);}
         text_px(dc,&msg,rect(if checked{34}else{12},b-39,w-12,b-3),muted,13,false,true,false);
     }
@@ -1888,4 +1915,51 @@ fn tabs_and_store_icons_render_at_widget_sizes(){
             assert_eq!(tab_at(w,r.left,FILTER_TOP),None);
         }
     }
+}
+
+#[test]
+fn epic_tab_matches_direct_and_partner_badges_after_claim(){
+    let mut a=Loot::default();
+    let mut p=Panel::default();
+    p.extra.loot_prime=true;
+    let direct=Offer{platform:"Epic".into(),title:"Direct".into(),id:"epic:1".into(),..Default::default()};
+    let partner=Offer{platform:PRIME.into(),membership:true,title:"Partner".into(),id:"prime:e".into(),
+        url:"https://luna.amazon.com/claims/partner-epic-games/dp/1".into(),..Default::default()};
+    let other=Offer{url:"https://luna.amazon.com/claims/other-gog/dp/2".into(),id:"prime:g".into(),..partner.clone()};
+    for i in [0,3]{a.feeds[i]=Feed{checked:unix_now(),games:vec![direct.clone()]};}
+    a.prime=Feed{checked:unix_now(),games:vec![partner.clone(),other]};
+    for count in [2,1]{
+        a.store=0;
+        let badged=a.list(&p).into_iter().filter(|o|redemption(o)=="Epic").collect::<Vec<_>>();
+        a.store=1;
+        assert_eq!(badged.len(),count);
+        assert_eq!(a.list(&p),badged);
+        if count==2{a.history.push(Claim{offer:direct.clone(),confirmed:true,..Default::default()});}
+    }
+    assert_eq!(a.list(&p),vec![partner]);
+    p.extra.loot_prime_skip.push("Epic".into());
+    assert!(a.list(&p).is_empty());
+}
+#[test]
+fn two_offers_have_two_distinct_click_targets_on_a_narrow_fence(){
+    let mut p=Panel::default();p.w=320;p.h=545;p.extra.loot_card_width=290;
+    let mut a=Loot::default();
+    for turn in 0..2{
+        a.turn=turn;
+        let cells=card_positions(&a,&p,p.h,&[Offer::default(),Offer::default()]);
+        assert_eq!(cells.len(),2);
+        assert_ne!(cells[0].0,cells[1].0);
+        assert_eq!(a.max_offset(&p,2),0);
+    }
+}
+#[test]
+fn inactive_gallery_releases_large_art_but_keeps_warm_thumbnails(){
+    let mut a=Loot::default();
+    let art=||Art{w:1,h:1,source:(1,1),file:PathBuf::new(),pixels:vec![0;4]};
+    a.art.ready.push_back(("cover".into(),art()));
+    a.art.large.push_back(("cover".into(),art()));
+    a.art.skipped.push("cover".into());
+    a.pause();
+    assert!(a.art.large.is_empty() && a.art.skipped.is_empty());
+    assert!(a.art.find("cover").is_some());
 }

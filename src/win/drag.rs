@@ -306,6 +306,8 @@ pub unsafe fn update_at(h: HWND, pt: POINT) {
     if !dest.is_null() && dest != h {
         hover(dest)
     }
+    if prev != dest { shelf::end_hover(prev,false); }
+    shelf::hover_tab(dest,pt);
     if prev != dest && prev != h {
         preview(prev, Mode::Home)
     }
@@ -335,15 +337,15 @@ pub unsafe fn update_at(h: HWND, pt: POINT) {
         (q.x, q.y) = stack::coords(dest, q.x, q.y);
         let mode = state(dest, |s| {
             let len = s.files.len();
-            let old = if dest == h {
+            let old = if dest == h && s.p.extra.library.is_none() {
                 Some(index)
             } else {
                 s.files.iter().position(|v| *v == path)
             };
-            if t.saturating_sub(last) > 105 && s.roll.height > HEADER + 50 && q.y >= HEADER {
+            if t.saturating_sub(last) > 105 && s.roll.height > s.p.grid_top() + 50 && q.y >= s.p.grid_top() {
                 let step = if q.y >= s.roll.height - 18 {
                     1
-                } else if q.y < HEADER + 16 {
+                } else if q.y < s.p.grid_top() + 16 {
                     -1
                 } else {
                     0
@@ -362,9 +364,9 @@ pub unsafe fn update_at(h: HWND, pt: POINT) {
             };
             if dest == h && by_hand {
                 Mode::Lift(index)
-            } else if dest == h {
+            } else if dest == h && old.is_some() {
                 let to = cell.min(len.saturating_sub(1));
-                Mode::Hold(index, to)
+                Mode::Hold(old.unwrap(), to)
             } else {
                 let gap = cell.min(len.saturating_sub(usize::from(old.is_some())));
                 slot = gap + usize::from(old.is_some_and(|k| k < gap));
@@ -443,6 +445,7 @@ pub unsafe fn finish(h: HWND, commit: bool) {
             if d.target != h {
                 preview(d.target, Mode::Home);
             }
+            shelf::end_hover(d.target,false);
             open_with::start(h, &program, &[d.path.clone()]);
             return;
         }
@@ -454,6 +457,7 @@ pub unsafe fn finish(h: HWND, commit: bool) {
             && state(d.target, |s| s.p.extra.kind != 0 || s.p.extra.locked))
         || (d.moving && !d.target.is_null() && IsWindow(d.target) == 0)
     {
+        shelf::end_hover(d.target,false);
         if d.moving {
             preview(h, Mode::Home);
             if d.target != h {
@@ -477,6 +481,27 @@ pub unsafe fn finish(h: HWND, commit: bool) {
             }
         }
         return;
+    }
+    shelf::end_hover(d.target,true);
+    if !d.target.is_null() && state(d.target,|s|s.p.extra.library.is_some()){
+        let mut pt=zeroed();GetCursorPos(&mut pt);ScreenToClient(d.target,&mut pt);
+        let (x,y)=stack::coords(d.target,pt.x,pt.y);
+        state(d.target,|s|shelf::landing(s,x,y));
+        if d.target==h{
+            state(h,|s|{
+                let pos=s.p.slot(x,y,s.scroll,s.files.len());
+                shelf::assign(&mut s.p,&d.path,None);
+                let mut list=s.files.clone();
+                list.retain(|path|*path!=d.path);
+                list.insert(pos.min(list.len()),d.path.clone());
+                s.p.set_visible_order(list.clone());
+                s.files=list;
+                s.glide=Default::default();
+            });
+            InvalidateRect(h,null(),0);
+            save();
+            return
+        }
     }
     if d.target == h {
         state(h, |s| {
@@ -516,7 +541,9 @@ pub unsafe fn finish(h: HWND, commit: bool) {
         });
     }
     if !d.target.is_null() {
+        let group=if state(d.target,|s|s.p.extra.library.is_some()){shelf::guess(&d.path)}else{None};
         state(d.target, |s| {
+            shelf::assign(&mut s.p,&d.path,group);
             s.p.place_item(&s.files, &d.path, d.slot);
             if managed {
                 if !s.p.pins.contains(&d.path) {

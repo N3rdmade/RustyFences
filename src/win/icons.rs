@@ -274,12 +274,15 @@ impl Icon {
         }
     }
     pub fn blend(&self, dst: &mut [u32], width: i32, x: i32, y: i32, n: i32) {
+        self.blend_below(dst,width,x,y,n,HEADER);
+    }
+    pub fn blend_below(&self, dst:&mut [u32],width:i32,x:i32,y:i32,n:i32,top:i32) {
         if let Art::Pixels(src) = &self.art {
             if src.len() != (n * n) as usize || x < 0 || x + n > width {
                 return;
             }
             let bottom = (dst.len() as i32 / width) - 6;
-            for row in (HEADER + 6).max(y)..bottom.min(y + n) {
+            for row in (top + 6).max(y)..bottom.min(y + n) {
                 let start = (row * width + x) as usize;
                 let offset = ((row - y) * n) as usize;
                 for (d, &c) in dst[start..start + n as usize]
