@@ -774,7 +774,7 @@ unsafe fn paint(h: HWND) {
             if s.files.is_empty() && !matches!(s.glide.mode, glide::Mode::Gap(..)) {
                 if p.extra.library.as_ref().is_some_and(|lib|lib.hide_all_tab && lib.selected.is_empty()) {
                     label(dc,"No visible launchers",rect(8,middle-12,w-8,middle+16),fg,true,true);
-                    label(dc,"Use + to restore a launcher",rect(6,middle+18,w-6,middle+44),accent,false,true);
+                    label(dc,"Open settings to restore a launcher",rect(6,middle+18,w-6,middle+44),accent,false,true);
                     return;
                 }
                 label(
@@ -793,7 +793,7 @@ unsafe fn paint(h: HWND) {
                 );
                 label(
                     dc,
-                    if p.extra.library.is_some(){"+ manages tabs · Double-click a tab to launch"}else{"Right-click for folder and style options"},
+                    if p.extra.library.is_some(){"Use the cog to manage tabs · Double-click to launch"}else{"Right-click for folder and style options"},
                     rect(6, middle + 18, w - 6, middle + 44),
                     accent,
                     false,

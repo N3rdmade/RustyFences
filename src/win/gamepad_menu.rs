@@ -1,4 +1,4 @@
-// The + menu works on a draft. Only Apply or opening a launcher commits it.
+// Launcher settings work on a draft. Only Apply or opening a launcher commits it.
 use super::*;
 
 const WIDTH:i32=394;

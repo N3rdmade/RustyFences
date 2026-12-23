@@ -57,7 +57,7 @@ impl Library {
     pub fn used_rows(&self) -> usize {
         if self.row_count()==1 {return 1}
         let visible=self.tabs.iter().filter(|n|!self.hidden.contains(*n)).count();
-        (visible+usize::from(!self.hide_all_tab)).clamp(1,self.row_count())
+        visible.clamp(1,self.row_count())
     }
     pub fn remove(&mut self, name:&str) {
         self.hidden.remove(name);

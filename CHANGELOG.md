@@ -1,3 +1,7 @@
+## 0.42.0-beta.14
+
+- Rusty•Gamepad puts All on the left and the launcher settings cog on the right. Both span the full height. Only launchers count toward row spacing, so 12 launchers on three rows give you four per row with All on or off. Shorter rows stay centered and use the same button size.
+
 ## 0.42.0-beta.13
 
 - Rusty•Gamepad balances launchers across the selected rows and lines up icons, labels and drop targets in equal-width columns. With 12 launchers and All enabled, two rows now show 7 and 6 buttons. Turning All off gives 6 and 6.
