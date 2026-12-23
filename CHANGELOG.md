@@ -1,3 +1,9 @@
+## 0.42.0-beta.9
+
+- Create Rusty•Gamepad for game shortcuts. Use + → Launcher rows to choose one to five rows per fence. The setting follows the fence through saves and backups. Tabs and corner badges share offline logos for all 28 built-in launchers. Custom groups use a controller.
+- Rusty•Fence, Rusty•Gate, Rusty•Monitor, Rusty•Chain, Rusty•Steam, Rusty•Gamepad and Rusty•Loot appear in the creation menu. Find the older launcher chain in Experimental → Rusty•Launchers. Existing layouts and custom names stay intact.
+- Rusty•Loot shows two offers together even if a short fence would otherwise fit only one large card. The Epic tab includes eligible Epic giveaways from both feeds and supported partner claims. Steam-only offers remain in Steam and All.
+
 ## 0.42.0-beta.8
 
 - Choose My Games · Launcher tabs to organize game shortcuts. Drop onto All for automatic grouping when the shortcut identifies its launcher. Drag over a tab for 350 ms, then drop to change groups without editing the shortcut. Use » to page through launchers and + to jump, add, remove or restore tabs. Removing a tab keeps its shortcuts in All. Your choices travel with the fence in profiles and backups.

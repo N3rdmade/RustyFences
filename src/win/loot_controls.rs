@@ -166,7 +166,7 @@ pub(in crate::win) unsafe fn context(h:HWND,x:i32,y:i32)->bool{
     if loot::safe_url(&offer.url){menu.add(3,"Store preview and trailers…",false);}
     menu.divider();menu.add(4,"Fence menu…",false);
     match tools::popup(h,menu){
-        1=>{MessageBoxW(h,wide(report).as_ptr(),wide("RustyLoot · Artwork").as_ptr(),MB_OK);},
+        1=>{MessageBoxW(h,wide(report).as_ptr(),wide("Rusty•Loot · Artwork").as_ptr(),MB_OK);},
         2=>state(h,|s|{
             let a=&mut s.widget.loot;
             for k in [cover_key(&offer),logo_key(&offer)]{

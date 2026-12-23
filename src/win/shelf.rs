@@ -71,55 +71,58 @@ pub(super) fn assign(p:&mut Panel, path:&Path, guessed:Option<&str>){
 
 #[derive(Clone,Copy,Debug,PartialEq)]
 pub(super) enum Button { All, Tab(usize), Next, Manage }
-fn buttons(lib:&Library,w:i32)->Vec<(Button,RECT)>{
-    let capacity=((w-82)/68-1).clamp(1,10) as usize;
-    let page=lib.tabs.iter().position(|s|s==&lib.selected).unwrap_or(0)/capacity;
-    let first=page*capacity;
-    let end=(first+capacity).min(lib.tabs.len());
+fn buttons(lib:&Library,w:i32,rows:usize)->Vec<(Button,RECT)>{
+    // Reserve space for All and both controls only on the first line.
+    let first_cap=((w-85)/68-1).clamp(1,10) as usize;
+    let rest=((w-16)/68).clamp(1,11) as usize;
+    let capacity=first_cap+rows.saturating_sub(1)*rest;
+    let selected=lib.tabs.iter().position(|s|s==&lib.selected).unwrap_or(0);
+    let mut index=selected/capacity*capacity;
     let next=lib.tabs.len()>capacity;
-    let right=w-43-if next{34}else{0};
-    let edge=|i:usize| 8+(right-8)*i as i32/(end-first+1) as i32;
-    let button=|x,y|rect(x,HEADER+3,y,HEADER+53);
-    let mut out=vec![(Button::All,button(8,edge(1)))];
-    for i in first..end{out.push((Button::Tab(i),button(edge(i-first+1),edge(i-first+2))));}
-    if next{out.push((Button::Next,button(right,w-43)));}
-    out.push((Button::Manage,button(w-43,w-8)));
+    let mut out=Vec::new();
+    for row in 0..rows {
+        let first=row==0;
+        let count=(if first{first_cap}else{rest}).min(lib.tabs.len()-index);
+        if count==0 && !first { break }
+        let right=if !first{w-8}else if next{w-77}else{w-43};
+        let cols=count+first as usize;
+        let top=HEADER+3+row as i32*52;
+        let edge=|i:usize|8+(right-8)*i as i32/cols as i32;
+        for i in 0..cols {
+            let key=if first && i==0{Button::All}else{
+                index+=1;
+                Button::Tab(index-1)
+            };
+            out.push((key,rect(edge(i),top,edge(i+1),top+50)));
+        }
+        if first {
+            if next{out.push((Button::Next,rect(right,top,w-43,top+50)));}
+            out.push((Button::Manage,rect(w-43,top,w-8,top+50)));
+        }
+    }
     out
 }
 fn at(p:&Panel,x:i32,y:i32)->Option<Button>{
     if !(HEADER..p.grid_top()).contains(&y){return None}
-    buttons(p.extra.library.as_ref()?,p.w).into_iter()
+    buttons(p.extra.library.as_ref()?,p.w,p.launcher_rows()).into_iter()
         .find(|(_,r)|x>=r.left && x<r.right && y>=r.top && y<r.bottom).map(|v|v.0)
 }
-fn destination(lib:&Library,w:i32,b:Button)->Option<String>{
+fn destination(lib:&Library,w:i32,rows:usize,b:Button)->Option<String>{
     match b {
         Button::All=>Some(String::new()),
         Button::Tab(i)=>lib.tabs.get(i).cloned(),
         Button::Next=>{
-            let last=buttons(lib,w).into_iter().filter_map(|v|match v.0{Button::Tab(i)=>Some(i),_=>None}).last()?;
+            let last=buttons(lib,w,rows).into_iter().filter_map(|v|match v.0{Button::Tab(i)=>Some(i),_=>None}).last()?;
             lib.tabs.get((last+1)%lib.tabs.len()).cloned()
         }
         Button::Manage=>None
     }
 }
-unsafe fn symbol(c:&Canvas,dc:HDC,name:&str,x:i32,y:i32,n:i32,color:u32){
-    let key=match name{
-        ""=>"all","Steam"=>"Steam","Epic Games"=>"Epic","GOG Galaxy"=>"GOG",
-        "Amazon Games"=>"Prime","IndieGala"=>"IndieGala","Xbox"=>"Microsoft",
-        _=>{
-            let letters=short(name).chars().take(2).collect::<String>().to_uppercase();
-            c.pane(rect(x,y,x+n,y+n),4,ink(color,22),ink(color,165));
-            text_px(dc,&letters,rect(x,y,x+n,y+n),color,(n*2/3).max(9),true,true,false);
-            return;
-        }
-    };
-    c.icon(key,x,y,n,color);
-}
 pub(super) unsafe fn draw(c:&Canvas,dc:HDC,p:&Panel,fg:u32){
     let Some(lib)=&p.extra.library else{return};
     let mint=if fg>=0x808080{0xa3fbd1}else{0x07553d};
-    c.pane(rect(7,HEADER+3,p.w-7,HEADER+53),9,ink(fg,14),ink(fg,44));
-    for (button,r) in buttons(lib,p.w){
+    for (button,r) in buttons(lib,p.w,p.launcher_rows()){
+        if r.left==8 { c.pane(rect(7,r.top,p.w-7,r.bottom),9,ink(fg,14),ink(fg,44)); }
         let center=(r.left+r.right)/2;
         if r.left>8{c.pane(rect(r.left,r.top+7,r.left+1,r.bottom-7),0,0,ink(fg,49));}
         let name=match button{
@@ -136,11 +139,11 @@ pub(super) unsafe fn draw(c:&Canvas,dc:HDC,p:&Panel,fg:u32){
             c.pane(r,7,ink(mint,18),0);
             c.pane(rect(r.left+4,r.bottom-3,r.right-4,r.bottom),1,ink(mint,255),0);
         }
-        symbol(c,dc,name,center-10,r.top+5,20,color);
+        c.icon(brands::key(name),center-10,r.top+5,20,color);
         text_px(dc,short(name),rect(r.left+2,r.top+25,r.right-2,r.bottom-3),color,12,true,true,false);
     }
 }
-pub(super) unsafe fn badge(dc:HDC,bits:*mut u32,w:i32,b:i32,p:&Panel,path:&Path,x:i32,y:i32){
+pub(super) unsafe fn badge(bits:*mut u32,w:i32,b:i32,p:&Panel,path:&Path,x:i32,y:i32){
     let Some(name)=p.extra.library.as_ref().and_then(|l|l.group(path)) else{return};
     let c=Canvas{bits,w,h:b};
     let n=(p.size/4).clamp(14,22);
@@ -148,12 +151,7 @@ pub(super) unsafe fn badge(dc:HDC,bits:*mut u32,w:i32,b:i32,p:&Panel,path:&Path,
     if y<p.grid_top() || y+n>b-5{return}
     c.pane(rect(x-2,y-2,x+n+2,y+n+2),6,ink(0x0c1216,242),ink(0xffffff,100));
     if x<0 || x+n>w{return}
-    symbol(&c,dc,name,x,y,n,0xffffff);
-    GdiFlush();
-    // GDI text clears alpha in the monogram. The badge background is opaque.
-    for row in y..y+n {
-        for px in std::slice::from_raw_parts_mut(bits.add((row*w+x) as usize),n as usize){*px|=0xff000000;}
-    }
+    c.icon(brands::key(name),x,y,n,0xffffff);
 }
 fn select(s:&mut State,name:String){
     let Some(lib)=s.p.extra.library.as_mut() else{return};
@@ -166,14 +164,32 @@ fn select(s:&mut State,name:String){
 }
 unsafe fn manage(h:HWND,mut lib:Library){
     let mut menu=flyout::Menu::default();
+    menu.add(305,format!("Launcher rows ({})  ›",lib.row_count()),false);
     menu.add(301,"Add custom launcher…",false);
     if !lib.selected.is_empty(){menu.add(302,format!("Remove {} tab",short(&lib.selected)),false);}
     menu.divider();
     menu.add(303,"All games",lib.selected.is_empty());
-    for (i,name) in lib.tabs.iter().enumerate(){menu.add(1000+i as i32,name,name==&lib.selected);}
+    for (i,name) in lib.tabs.iter().enumerate(){menu.add_icon(1000+i as i32,name,name==&lib.selected,brands::key(name));}
     let missing:Vec<_>=catalog().tabs.into_iter().filter(|s|!lib.tabs.contains(s)).collect();
     if !missing.is_empty(){menu.add(304,"Restore a launcher…",false);}
     match tools::popup(h,menu){
+        305=>{
+            let mut m=flyout::Menu::default();
+            for n in 1..=5 {
+                let label=if n==1{"1 row".to_string()}else{format!("{n} rows")};
+                m.add(400+n,label,n as usize==lib.row_count());
+            }
+            let n=tools::popup(h,m)-400;
+            if !(1..=5).contains(&n){return}
+            lib.rows=n as u8;
+            state(h,|s|{
+                let needed=HEADER+6+n*52+s.p.row().max(s.p.size)+16;
+                if s.p.h<needed {
+                    s.p.h=needed;
+                    s.roll=Roll::new(needed);
+                }
+            });
+        }
         301=>{
             let Some(name)=tools::input(h,"New launcher name","",&[]) else{return};
             if !lib.add(&name){alert(h,"Choose a unique name of 1–40 characters. Each fence holds up to 64 tabs.");return}
@@ -186,7 +202,7 @@ unsafe fn manage(h:HWND,mut lib:Library){
         303=>lib.selected.clear(),
         304=>{
             let mut m=flyout::Menu::default();
-            for(i,name)in missing.iter().enumerate(){m.add(1000+i as i32,name,false);}
+            for(i,name)in missing.iter().enumerate(){m.add_icon(1000+i as i32,name,false,brands::key(name));}
             let Some(name)=missing.get((tools::popup(h,m)-1000) as usize) else{return};
             if !lib.add(name){alert(h,"Remove a launcher before adding another.");return}
             lib.selected=name.clone();
@@ -199,6 +215,7 @@ unsafe fn manage(h:HWND,mut lib:Library){
         s.p.extra.library=Some(lib);
         select(s,name);
     });
+    apply(h);
     save();
 }
 pub(super) unsafe fn click(h:HWND,x:i32,y:i32)->bool{
@@ -210,7 +227,7 @@ pub(super) unsafe fn click(h:HWND,x:i32,y:i32)->bool{
         state(h,|s|s.busy=false);
     }else{
         state(h,|s|{
-            if let Some(name)=destination(s.p.extra.library.as_ref().unwrap(),s.p.w,b){select(s,name);}
+            if let Some(name)=destination(s.p.extra.library.as_ref().unwrap(),s.p.w,s.p.launcher_rows(),b){select(s,name);}
         });
         persist(&[],false);
     }
@@ -241,7 +258,7 @@ pub(super) unsafe fn hover_tab(h:HWND,pt:POINT) {
         let b=at(&s.p,x,y);
         if !s.shelf.ready(b,GetTickCount64()){return false}
         let lib=s.p.extra.library.as_ref().unwrap();
-        let Some(name)=destination(lib,s.p.w,b.unwrap())else{return false};
+        let Some(name)=destination(lib,s.p.w,s.p.launcher_rows(),b.unwrap())else{return false};
         if name==lib.selected{return false}
         s.shelf.start.get_or_insert_with(||(lib.selected.clone(),s.scroll));
         select(s,name);
@@ -265,7 +282,7 @@ pub(super) unsafe fn end_hover(h:HWND,commit:bool){
 pub(super) fn landing(s:&mut State,x:i32,y:i32){
     if let Some(b @ (Button::Tab(_)|Button::All))=at(&s.p,x,y){
         let lib=s.p.extra.library.as_ref().unwrap();
-        if let Some(name)=destination(lib,s.p.w,b){
+        if let Some(name)=destination(lib,s.p.w,s.p.launcher_rows(),b){
             if name!=lib.selected{select(s,name);}
         }
     }
@@ -286,24 +303,42 @@ mod tests {
             assert!(lib.tabs.iter().any(|s|s==name),"{name}");
         }
         assert_eq!(lib.tabs.len(),games::APPS.len());
-        for w in [255,320,472,1024,6000]{
-            p.w=w;
-            let mut l=lib.clone();
-            let mut seen=std::collections::HashSet::new();
-            for _ in 0..lib.tabs.len(){
-                p.extra.library=Some(l.clone());
-                for (button,r) in buttons(&l,w){
-                    assert!(r.left>=0 && r.right<=w && r.right>r.left);
-                    assert_eq!(at(&p,(r.left+r.right)/2,r.top+1),Some(button));
-                    if let Button::Tab(i)=button{seen.insert(i);}
+        p.h=640;
+        for rows in 1..=5 {
+            for w in [255,320,472,1024,6000]{
+                p.w=w;
+                let mut l=lib.clone();
+                l.rows=rows as u8;
+                let mut seen=std::collections::HashSet::new();
+                for _ in 0..lib.tabs.len(){
+                    p.extra.library=Some(l.clone());
+                    for (button,r) in buttons(&l,w,rows){
+                        assert!(r.left>=0 && r.right<=w && r.right>r.left);
+                        assert_eq!(at(&p,(r.left+r.right)/2,r.top+1),Some(button));
+                        if let Button::Tab(i)=button{seen.insert(i);}
+                    }
+                    if seen.len()==lib.tabs.len(){break}
+                    l.selected=destination(&l,w,rows,Button::Next).unwrap();
                 }
-                if seen.len()==lib.tabs.len(){break}
-                l.selected=destination(&l,w,Button::Next).unwrap();
+                assert_eq!(seen.len(),lib.tabs.len());
             }
-            assert_eq!(seen.len(),lib.tabs.len());
         }
     }
 
+    #[test]
+    fn rows_round_trip_and_fit_the_active_page(){
+        let mut p=Panel::default();
+        let mut lib:Library=serde_json::from_str("{}").unwrap();
+        assert_eq!(lib.row_count(),1);
+        lib.rows=5;
+        p.extra.library=Some(serde_json::from_str(&serde_json::to_string(&lib).unwrap()).unwrap());
+        p.h=640;
+        assert_eq!(p.grid_top(),HEADER+266);
+        p.h=164;
+        assert_eq!(p.launcher_rows(),1);
+        p.h=640;
+        assert_eq!(p.launcher_rows(),5);
+    }
     #[test]
     fn hover_waits_then_drop_overrides_detection_without_changing_target(){
         let mut p=Panel::default();
@@ -319,7 +354,7 @@ mod tests {
         assert!(!hover.ready(Some(b),694));
         assert!(hover.ready(Some(b),695));
         let l=p.extra.library.as_mut().unwrap();
-        l.selected=destination(l,472,b).unwrap();
+        l.selected=destination(l,472,1,b).unwrap();
         assert_eq!(l.group(&path),Some("Steam"));
         assign(&mut p,&path,Some("Steam"));
         let l=p.extra.library.as_ref().unwrap();

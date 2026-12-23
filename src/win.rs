@@ -20,6 +20,7 @@ mod pipette;
 mod preferences;
 mod snapshots;
 mod shelf;
+mod brands;
 mod rusty;
 mod shell_drop;
 mod stack;
@@ -992,7 +993,7 @@ unsafe fn paint(h: HWND) {
                         if let Some(icon) = s.icons.get(path) {
                             icon.blend_below(pixels, w, x, y - s.lift(i), p.size, p.grid_top());
                             if p.extra.library.is_some(){
-                                shelf::badge(dc,pixels.as_mut_ptr(),w,b,p,path,x,y-s.lift(i));
+                                shelf::badge(pixels.as_mut_ptr(),w,b,p,path,x,y-s.lift(i));
                             }
                         }
                     }

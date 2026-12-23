@@ -146,19 +146,27 @@ unsafe fn picker(h: HWND, pt: POINT, bounds: Option<Box2>) {
     // Ask before the menu or the new fence covers the desktop icons.
     let enclosed = bounds.map(|b| desktop_icons::inside(b)).unwrap_or_default();
     let mut menu = flyout::Menu::default();
-    menu.add(100, "RustyFence", false);
-    menu.add(103, "RustyFence · Gate…", false);
-    menu.add(101, "RustyFence · Monitor", false);
-    menu.add(102, "RustyFence · ChainLink", false);
-    menu.add(105, "RustyFence · Games", false);
-    menu.add(106, "RustyFence · Steam", false);
-    menu.add(108, "My Games · Launcher tabs", false);
-    menu.add(107, "RustyLoot · Free games", false);
+    menu.add_icon(100, "Rusty•Fence", false, "fence");
+    menu.add_icon(103, "Rusty•Gate…", false, "gate");
+    menu.add_icon(101, "Rusty•Monitor", false, "monitor");
+    menu.add_icon(102, "Rusty•Chain", false, "chain");
+    menu.add_icon(106, "Rusty•Steam", false, "Steam");
+    menu.add_icon(108, "Rusty•Gamepad", false, "games");
+    menu.add_icon(107, "Rusty•Loot", false, "gift");
+    menu.divider();
+    menu.add_icon(109, "Experimental  ›", false, "flask");
     if !draw_first {
         menu.divider();
         menu.add(104, "Draw a fence…", false);
     }
-    let choice = tools::popup(h, menu);
+    let choice = match tools::popup(h, menu) {
+        109 => {
+            let mut experimental = flyout::Menu::default();
+            experimental.add_icon(105, "Rusty•Launchers", false, "games");
+            tools::popup(h, experimental)
+        }
+        id => id,
+    };
     if choice == 104 {
         create_at(h, true);
         return;
@@ -177,7 +185,7 @@ unsafe fn picker(h: HWND, pt: POINT, bounds: Option<Box2>) {
             p.opt.speed = s.p.opt.speed;
         });
     }
-    p.title = "RustyFence".into();
+    p.title = "Rusty•Fence".into();
     p.x = pt.x;
     p.y = pt.y;
     if choice == 103 {
@@ -188,7 +196,7 @@ unsafe fn picker(h: HWND, pt: POINT, bounds: Option<Box2>) {
             .to_string_lossy()
             .into_owned();
         if p.title.is_empty() {
-            p.title = "RustyFence · Gate".into();
+            p.title = "Rusty•Gate".into();
         }
         p.folder = Some(folder);
     } else if matches!(choice, 102 | 105 | 106) {
@@ -199,11 +207,11 @@ unsafe fn picker(h: HWND, pt: POINT, bounds: Option<Box2>) {
             p.extra.steam = true;
             p.extra.chain_bar = false;
             p.extra.locked = false;
-            "Steam"
+            "Rusty•Steam"
         } else if choice == 105 {
-            "Game Launchers"
+            "Rusty•Launchers"
         } else {
-            "RustyFence · ChainLink"
+            "Rusty•Chain"
         }
         .into();
         if p.extra.gaming && !games::choose_games(h, &mut p) {
@@ -213,18 +221,18 @@ unsafe fn picker(h: HWND, pt: POINT, bounds: Option<Box2>) {
         p.size = 64;
         p.extra.acrylic = false;
     } else if choice == 108 {
-        p.title = "My Games".into();
+        p.title = "Rusty•Gamepad".into();
         p.w=472; p.h=525; p.size=96;
         p.rolled=false; p.hover=false;
         p.extra.library=Some(super::shelf::catalog());
     } else if choice == 107 {
         p.extra.kind = crate::loot::KIND;
-        p.title = "RustyLoot".into();
+        p.title = "Rusty•Loot".into();
         // Use the same inherited style as a regular fence.
         p.w = 410; p.h = 802; p.hover = false; p.rolled = false;
     } else if choice > 100 {
         p.extra.kind = (choice - 100) as u8;
-        p.title = "RustyFence · Monitor".into();
+        p.title = "Rusty•Monitor".into();
         p.w = 450;
         p.h = 550;
         p.hover = false;

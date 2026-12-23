@@ -5,11 +5,14 @@ use std::path::Path;
 #[derive(Default,Debug,Clone,PartialEq,Serialize,Deserialize)]
 #[serde(default)]
 pub struct Library {
+    pub rows: u8,
     pub tabs: Vec<String>,
     pub selected: String,
     pub groups: Vec<(PathBuf,String)>,
 }
 impl Library {
+    // Older saves have no row preference.
+    pub fn row_count(&self) -> usize { self.rows.clamp(1,5) as usize }
     pub fn add(&mut self, name: &str) -> bool {
         let name = name.trim();
         if name.is_empty() || name.eq_ignore_ascii_case("All") || name.chars().any(char::is_control)
@@ -40,7 +43,15 @@ impl Library {
     }
 }
 impl Panel {
-    pub fn grid_top(&self)->i32 { HEADER + if self.extra.library.is_some(){58}else{0} }
+    pub fn launcher_rows(&self) -> usize {
+        // Shorter stacked pages can temporarily fit fewer rows. Retain the preference.
+        let room = ((self.h - HEADER - 6 - self.size - 16) / 52).max(1) as usize;
+        self.extra.library.as_ref().map_or(0, |l| l.row_count().min(room))
+    }
+    pub fn grid_top(&self) -> i32 {
+        let rows = self.launcher_rows() as i32;
+        if rows == 0 { HEADER } else { HEADER + 6 + rows * 52 }
+    }
     pub fn show_group(&self, files:&mut Vec<PathBuf>) {
         if let Some(lib)=&self.extra.library {lib.filter(files);}
     }

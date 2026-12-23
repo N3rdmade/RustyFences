@@ -137,10 +137,10 @@ impl Panel {
     fn normalize(&mut self) {
         self.panel.normalize();
         if self.extra.kind == 1 && self.title == "System Monitor" {
-            self.title = "RustyFence · Monitor".into()
+            self.title = "Rusty•Monitor".into()
         }
         if self.title == "New fence" {
-            self.title = "RustyFence".into()
+            self.title = "Rusty•Fence".into()
         }
 
         if self.extra.chain {
@@ -154,7 +154,7 @@ impl Panel {
                 }
             }
             if matches!(self.title.as_str(), "Icon chain" | "RustyFence Chainlink") {
-                self.title = "RustyFence · ChainLink".into()
+                self.title = "Rusty•Chain".into()
             }
         }
         while self.extra.kind == 2 && self.tab_count() > 1 {

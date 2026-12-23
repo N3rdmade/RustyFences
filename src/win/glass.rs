@@ -43,7 +43,23 @@ unsafe fn draw(h: HWND, p: &Popup) {
     let out = BeginPaint(h, &mut ps);
     let ht = p.menu.height;
     let dc = CreateCompatibleDC(out);
-    let bmp = CreateCompatibleBitmap(out, W, ht);
+    let mut bits = nil();
+    let bmp = if p.menu.rows.iter().any(|e|e.icon.is_some()) {
+        let mut info: BITMAPINFO = zeroed();
+        info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+        info.bmiHeader.biWidth = W;
+        info.bmiHeader.biHeight = -ht;
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        CreateDIBSection(out, &info, DIB_RGB_COLORS, &mut bits, nil(), 0)
+    } else {
+        CreateCompatibleBitmap(out, W, ht)
+    };
+    if bmp.is_null() {
+        DeleteDC(dc);
+        EndPaint(h, &ps);
+        return;
+    }
     let old = SelectObject(dc, bmp);
     if !p.backdrop.is_null() {
         let src = CreateCompatibleDC(out);
@@ -142,7 +158,13 @@ unsafe fn draw(h: HWND, p: &Popup) {
                 _ => "",
             }
         };
-        if !glyph.is_empty() {
+        if let Some(key) = e.icon {
+            let canvas=loot_widget::Canvas{bits:bits.cast(),w:W,h:ht};
+            canvas.icon(key,15,(t+b)/2-9,18,if e.checked{0xa3fbd1}else{0xe3f4ff});
+        }
+        if e.icon.is_some() && e.checked {
+            label(dc, "✓", rect(W-34,t,W-10,b), 0xa3fbd1, true, true);
+        } else if !glyph.is_empty() {
             label(dc, glyph, rect(9, t, 40, b), accent, true, true);
         }
         let color = if settings {
@@ -156,7 +178,8 @@ unsafe fn draw(h: HWND, p: &Popup) {
             label(dc, name, rect(42, t, W - 34, b), color, false, false);
             label(dc, "›", rect(W - 34, t, W - 10, b), accent, true, true);
         } else {
-            label(dc, &e.name, rect(42, t, W - 12, b), color, settings, false);
+            let pad=if e.icon.is_some() && e.checked {34} else {12};
+            label(dc, &e.name, rect(42, t, W - pad, b), color, settings, false);
         }
         if e.id == 3 {
             label(dc, "F2", rect(W - 52, t, W - 14, b), 0xc5d6e6, false, true);

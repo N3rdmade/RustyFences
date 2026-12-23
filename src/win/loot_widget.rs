@@ -865,7 +865,13 @@ thread_local! {
     static GLYPHS:RefCell<HashMap<(&'static str,u32,i32),Vec<u32>>> = RefCell::new(HashMap::new());
 }
 fn glyph(key:&str,col:u32,size:i32)->Vec<u32>{
+    if let Some(pixels)=super::brands::render(key,col,size){return pixels}
     let shape=match key{
+        "fence"=>r##"<path d="M2 10h20M2 17h20M4 21V5l1-2 1 2v16M11 21V5l1-2 1 2v16M18 21V5l1-2 1 2v16"/>"##,
+        "gate"=>r##"<path d="M2 21V4M22 21V4M2 9q10-10 20 0v10H2zM12 4v15M3 10l9 8 9-8"/>"##,
+        "monitor"=>r##"<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4M7 21h10"/>"##,
+        "chain"=>r##"<path d="M10 13a5 5 0 0 0 7.5.4l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7.5-.4l-3 3a5 5 0 0 0 7 7l2-2"/>"##,
+        "flask"=>r##"<path d="M8 3h8M10 3v7L4 19q-1 2 2 2h12q3 0 2-2l-6-9V3M8 14h8"/>"##,
         "gear"=>r##"<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" />
   <circle cx="12" cy="12" r="3" />"##,
         "gift"=>r##"<path d="M12 7v14" />
@@ -1057,7 +1063,7 @@ impl Loot {
     fn max_offset(&self,p:&Panel,len:usize)->usize{
         if !self.gallery(){return len.saturating_sub(1)}
         let (hero,_,rows)=grid(p,p.h);
-        if hero>0 && len<=rows*columns(p)+1 {return 0}
+        if len<=2 || (hero>0 && len<=rows*columns(p)+1) {return 0}
         len.div_ceil(columns(p)).saturating_sub(rows)
     }
     fn reset_grid(&mut self){
@@ -1121,7 +1127,9 @@ fn card_positions(a:&Loot,p:&Panel,b:i32,list:&[Offer])->Vec<(usize,RECT,bool)>{
         top+=height+10;
     }
     let offset=a.offset.min(a.max_offset(p,list.len()));
-    let cols=columns(p);
+    // Two results should always be reachable together, even with a large card
+    // preference and only one row. Keep the original width if both fit vertically.
+    let cols=if height==0 && rows==1 && list.len()==2 {2} else {columns(p)};
     // If the full selection fits, spend every slot on a distinct offer.
     // In scrolling galleries keep the grid stationary as the carousel rotates.
     let omit=out.first().filter(|_|list.len()<=rows*cols+1).map(|v|v.0);
@@ -1939,6 +1947,59 @@ fn epic_tab_matches_direct_and_partner_badges_after_claim(){
     assert_eq!(a.list(&p),vec![partner]);
     p.extra.loot_prime_skip.push("Epic".into());
     assert!(a.list(&p).is_empty());
+}
+#[test]
+fn every_builtin_launcher_draws_a_distinct_tab_and_badge(){
+    for size in [14,20,22] {
+        let mut seen=std::collections::HashSet::new();
+        for &(name,_,_) in super::desktop::games::APPS {
+            let key=super::brands::key(name);
+            assert_ne!(key,"games","{name}");
+            let image=glyph(key,0xffffff,size);
+            assert_eq!(image.len(),(size*size) as usize,"{name}");
+            assert!(image.iter().any(|px|px>>24>64),"{name}");
+            assert!(seen.insert(image),"repeated icon for {name}");
+        }
+    }
+}
+#[test]
+fn epic_shows_both_active_games_before_claiming_either(){
+    let mut a=Loot::default();
+    let mut p=Panel::default();
+    let game=|name:&str| Offer{platform:"Epic".into(),id:format!("epic:{name}"),title:name.into(),..Default::default()};
+    let first=game("Alpha");
+    let second=game("Bravo");
+    let steam=Offer{platform:"Steam".into(),id:"steam:1".into(),..first.clone()};
+    a.feeds[0]=Feed{checked:unix_now(),games:vec![first.clone()]};
+    a.feeds[1]=Feed{checked:unix_now(),games:vec![steam.clone()]};
+    a.feeds[3]=Feed{checked:unix_now(),games:vec![first.clone(),second.clone()]};
+    assert_eq!(a.list(&p),vec![first.clone(),second.clone(),steam]);
+    a.store=1;
+    let list=a.list(&p);
+    assert_eq!(list,vec![first.clone(),second.clone()]);
+    a.offset=7;
+    for w in [255,320,472]{
+        p.w=w;
+        for h in [354,400,520,545,802]{
+            p.h=h;
+            for size in [0,112,290,360] {
+                p.extra.loot_card_width=size;
+                let cells=card_positions(&a,&p,h,&list);
+                assert_eq!(cells.len(),2,"{w} x {h} / {size}");
+                assert_ne!(cells[0].0,cells[1].0);
+                for (i,r,full) in cells.iter().copied(){
+                    let btn=gallery_button(r,full);
+                    assert!(btn.left>=r.left && btn.right<=r.right && btn.top>=r.top && btn.bottom<=h-FOOT);
+                    let x=(btn.left+btn.right)/2;
+                    let y=(btn.top+btn.bottom)/2;
+                    assert_eq!(cells.iter().filter(|c|hit(c.1,x,y)).map(|c|c.0).collect::<Vec<_>>(),vec![i]);
+                }
+                assert_eq!(a.max_offset(&p,2),0);
+            }
+        }
+    }
+    a.history.push(Claim{offer:first,confirmed:true,..Default::default()});
+    assert_eq!(a.list(&p),vec![second]);
 }
 #[test]
 fn two_offers_have_two_distinct_click_targets_on_a_narrow_fence(){

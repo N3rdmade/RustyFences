@@ -1151,7 +1151,7 @@ impl Ui {
                     self.chip(dc, rect(420, 213, 584, 249), 81, "Unlink folder", false);
                     self.chip(dc, rect(594, 213, 792, 249), 82, "Show hidden items", false);
                 } else if p.extra.kind == crate::loot::KIND {
-                    label(dc, "RustyLoot settings are in the gear on the fence.", rect(230, 150, 790, 208), DIM, false, false);
+                    label(dc, "Rusty•Loot settings are in the gear on the fence.", rect(230, 150, 790, 208), DIM, false, false);
                 } else {
                     self.row(
                         dc,
@@ -1209,7 +1209,7 @@ impl Ui {
                     self.row(
                         dc,
                         372,
-                        "RustyFence · ChainLink",
+                        "Rusty•Chain",
                         280,
                         &["Off", "Icon", "Collapsed bar"],
                         if p.extra.chain {
@@ -1223,7 +1223,7 @@ impl Ui {
                             dc,
                             rect(230, 428, 443, 464),
                             283,
-                            "Game Launchers",
+                            "Rusty•Launchers (Experimental)",
                             p.extra.gaming,
                         );
                         self.chip(
@@ -2502,7 +2502,7 @@ unsafe fn install_chain(h: HWND) {
     } else {
         let mut p = Panel::default();
         p.copy_style(&model);
-        p.title = "RustyFence · Emulators".into();
+        p.title = "Rusty•Emulators".into();
         p.extra.chain_size = 124;
         p.extra.trigger = None;
         let mut r = zeroed();

@@ -6,6 +6,7 @@ pub struct Entry {
     pub id: i32,
     pub name: String,
     pub checked: bool,
+    pub icon: Option<&'static str>,
     pub top: i32,
     pub bottom: i32,
 }
@@ -26,9 +27,14 @@ impl Menu {
             id,
             name: name.into(),
             checked,
+            icon: None,
             top: 0,
             bottom: 0,
         })
+    }
+    pub fn add_icon(&mut self, id:i32, name:impl Into<String>, checked:bool, icon:&'static str) {
+        self.add(id,name,checked);
+        self.rows.last_mut().unwrap().icon=Some(icon);
     }
     pub fn divider(&mut self) {
         self.add(0, "", false)
