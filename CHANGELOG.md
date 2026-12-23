@@ -1,3 +1,7 @@
+## 0.42.0-beta.10
+
+- Rusty•Gamepad and Rusty•Loot now use color logos on launcher tabs, store filters, menus and game badges. The same colors stay visible when you select a tab or change the fence theme. The labels and underline still show the active tab.
+
 ## 0.42.0-beta.9
 
 - Create Rusty•Gamepad for game shortcuts. Use + → Launcher rows to choose one to five rows per fence. The setting follows the fence through saves and backups. Tabs and corner badges share offline logos for all 28 built-in launchers. Custom groups use a controller.

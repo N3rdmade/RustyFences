@@ -150,7 +150,7 @@ unsafe fn picker(h: HWND, pt: POINT, bounds: Option<Box2>) {
     menu.add_icon(103, "Rusty•Gate…", false, "gate");
     menu.add_icon(101, "Rusty•Monitor", false, "monitor");
     menu.add_icon(102, "Rusty•Chain", false, "chain");
-    menu.add_icon(106, "Rusty•Steam", false, "Steam");
+    menu.add_icon(106, "Rusty•Steam", false, "steam-menu");
     menu.add_icon(108, "Rusty•Gamepad", false, "games");
     menu.add_icon(107, "Rusty•Loot", false, "gift");
     menu.divider();
