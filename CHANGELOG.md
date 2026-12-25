@@ -1,3 +1,8 @@
+## 0.42.0-beta.15
+
+- In Rusty•Gamepad settings, drag visible launchers to reorder them. Use the three dots to change or reset a launcher icon. Apply saves the order and artwork for that fence.
+- Resource Monitor shows CPU speed in GHz and RAM speed in MT/s when Windows reports them. Detailed views also show the memory manufacturer and part number when available.
+
 ## 0.42.0-beta.14
 
 - Rusty•Gamepad puts All on the left and the launcher settings cog on the right. Both span the full height. Only launchers count toward row spacing, so 12 launchers on three rows give you four per row with All on or off. Shorter rows stay centered and use the same button size.

@@ -201,6 +201,27 @@ pub unsafe fn draw(dc: HDC, s: &State, b: i32, fg: u32, accent: u32) {
             let value = r["value"]
                 .as_f64()
                 .map_or("N/A".into(), |v| format!("{:.0}%", v.clamp(0., 100.)));
+            let speed = text(&r["speed"]);
+            let model = text(&r["model"]);
+            if !speed.is_empty() && radius >= 34 {
+                let span = radius - 9;
+                let line = |s: &str, dy, width, size, color, bold| {
+                    loot_widget::text_px(dc, s, rect(x-width, y+dy-9, x+width, y+dy+9),
+                        color, size, bold, true, false);
+                };
+                if radius >= 60 {
+                    line(text(&r["key"]), -32, span-12, 15, accent, true);
+                    line(&value, -15, span, 17, fg, true);
+                    line(speed, 2, span, 14, accent, false);
+                    line(text(&r["name"]), 19, span-2, 12, fg, false);
+                    if !model.is_empty(){line(model, 35, span-12, 12, fg, false);}
+                } else {
+                    line(text(&r["key"]), -14, span-4, 12, accent, true);
+                    line(&value, 0, span, 14, fg, true);
+                    line(speed, 14, span-3, if radius<40 {9} else {11}, accent, false);
+                }
+                continue;
+            }
             if style >= 7 || radius < 53 {
                 let span = (radius - 8).max(14);
                 let big = radius >= 39;
@@ -301,7 +322,13 @@ pub unsafe fn draw(dc: HDC, s: &State, b: i32, fg: u32, accent: u32) {
                 false,
             )
         }
-        label(dc, name, rect(x, y + 22, u, y + 43), fg, false, false);
+        let model = text(&r["model"]);
+        if model.is_empty() {
+            label(dc, name, rect(x, y + 22, u, y + 43), fg, false, false);
+        } else {
+            let caption = format!("{name}  ·  {model}");
+            loot_widget::text_px(dc, &caption, rect(x, y+22, u, y+43), fg, 13, false, false, false);
+        }
         let base = y + step - 10;
         if style == 1 {
             fill(
@@ -444,3 +471,20 @@ pub fn tile_color(i: usize, fg: u32) -> u32 {
     }
 }
 
+
+#[test]
+fn monitor_reads_configured_memory_speed_and_deduplicates_modules() {
+    let fixture = include_str!("../../tests/metrics.ps1");
+    let script = format!("{}\n{}", fixture.split(". \"$PSScriptRoot").next().unwrap(), include_str!("monitor.ps1"));
+    let mut sample = powershell(&script)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    sample.stdin.take().unwrap().write_all(b"sample\n").unwrap();
+    let output = sample.wait_with_output().unwrap();
+    let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let rows = &data["rows"];
+    assert!(text(&rows[0]["speed"]).ends_with(" GHz"));
+    assert_eq!(rows[2]["speed"], "3200 MT/s");
+    assert_eq!(rows[2]["model"], "Example DIMM-16");
+    assert_eq!(rows[2]["value"].as_f64(), Some(75.0));
+}

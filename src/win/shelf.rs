@@ -131,6 +131,29 @@ fn destination(lib:&Library,w:i32,rows:usize,b:Button)->Option<String>{
         Button::Manage=>None
     }
 }
+// Share decoded artwork across menu paints, tab buttons and game badges.
+thread_local! {
+    static LAUNCHER_ART: std::cell::RefCell<HashMap<(PathBuf,i32),Option<icons::Icon>>> =
+        std::cell::RefCell::new(HashMap::new());
+}
+unsafe fn launcher_icon(c:&Canvas,lib:&Library,name:&str,x:i32,y:i32,n:i32,color:u32){
+    if let Some(path)=lib.launcher_icons.get(name){
+        let drawn=LAUNCHER_ART.with(|cache|{
+            let mut cache=cache.borrow_mut();
+            if cache.len()>=256 {cache.clear();}
+            let icon=cache.entry((path.clone(),n)).or_insert_with(||
+                path.is_file().then(||icons::Icon::load(path,n)));
+            if let Some(icon)=icon.as_ref().filter(|i|i.pixels().is_some()){
+                let dst=std::slice::from_raw_parts_mut(c.bits,(c.w*c.h) as usize);
+                icon.blend_below(dst,c.w,x,y,n,0);
+                return true
+            }
+            false
+        });
+        if drawn{return}
+    }
+    c.icon(brands::key(name),x,y,n,color);
+}
 pub(super) unsafe fn draw(c:&Canvas,dc:HDC,p:&Panel,fg:u32){
     let Some(lib)=&p.extra.library else{return};
     let mint=if fg>=0x808080{0xa3fbd1}else{0x07553d};
@@ -176,19 +199,20 @@ pub(super) unsafe fn draw(c:&Canvas,dc:HDC,p:&Panel,fg:u32){
             c.pane(r,7,ink(mint,18),0);
             c.pane(rect(r.left+4,r.bottom-3,r.right-4,r.bottom),1,ink(mint,255),0);
         }
-        c.icon(brands::key(name),center-10,mid-20,20,color);
+        launcher_icon(c,lib,name,center-10,mid-20,20,color);
         text_px(dc,short(name),rect(r.left+2,mid,r.right-2,mid+22),color,12,true,true,false);
     }
 }
 pub(super) unsafe fn badge(bits:*mut u32,w:i32,b:i32,p:&Panel,path:&Path,x:i32,y:i32){
-    let Some(name)=p.extra.library.as_ref().and_then(|l|l.group(path)) else{return};
+    let Some(lib)=&p.extra.library else{return};
+    let Some(name)=lib.group(path) else{return};
     let c=Canvas{bits,w,h:b};
     let n=(p.size/4).clamp(14,22);
     let (x,y)=(x+p.size-n,y+p.size-n);
     if y<p.grid_top() || y+n>b-5{return}
     c.pane(rect(x-2,y-2,x+n+2,y+n+2),6,ink(0x0c1216,242),ink(0xffffff,100));
     if x<0 || x+n>w{return}
-    c.icon(brands::key(name),x,y,n,0xffffff);
+    launcher_icon(&c,lib,name,x,y,n,0xffffff);
 }
 fn select(s:&mut State,name:String){
     let Some(lib)=s.p.extra.library.as_mut() else{return};

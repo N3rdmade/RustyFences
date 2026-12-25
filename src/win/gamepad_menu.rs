@@ -25,10 +25,12 @@ struct View {
     first:usize,
     lines:usize,
     hot:Option<Hit>,
+    drag:Option<(usize,i32,i32)>,
+    drop_at:Option<usize>,
 }
 impl View {
     fn new(lib:Library,lines:usize)->Self{
-        let mut v=Self{lib,query:String::new(),hidden_view:false,total:0,names:vec![],first:0,lines,hot:None};
+        let mut v=Self{lib,query:String::new(),hidden_view:false,total:0,names:vec![],first:0,lines,hot:None,drag:None,drop_at:None};
         v.rebuild();
         if v.total==0 {v.flip_view();}
         v
@@ -52,9 +54,19 @@ impl View {
             q.is_empty() || n.to_lowercase().contains(&q) ||
                 short(n).to_lowercase().contains(&q) || alias.contains(&q)
         });
-        names.sort_by_cached_key(|s|s.to_lowercase());
+        if self.hidden_view {names.sort_by_cached_key(|s|s.to_lowercase());}
         self.names=names;
         self.first=self.first.min(self.limit());
+        self.hot=None;
+    }
+    fn reorder(&mut self,from:usize,to:usize){
+        if self.hidden_view || from==to || from>=self.names.len() || to>=self.names.len(){return}
+        // Only rewrite slots in this search, leaving hidden and unmatched tabs in place.
+        let mut slots=self.lib.tabs.iter_mut().filter(|n|self.names.contains(n)).collect::<Vec<_>>();
+        if slots.len()!=self.names.len(){return}
+        let moved=self.names.remove(from);
+        self.names.insert(to,moved);
+        for (slot,name) in slots.drain(..).zip(&self.names){slot.clone_from(name);}
         self.hot=None;
     }
     fn flip_view(&mut self) {
@@ -147,7 +159,13 @@ unsafe fn draw(v:&View,dc:HDC,c:&Canvas){
         if active || hot {
             c.pane(rect(13,y+1,369,y+ROW-1),7,ink(if active{0x20443e}else{WELL},255),0);
         }
-        c.icon(brands::key(name),23,y+8,20,TEXT);
+        launcher_icon(c,&v.lib,name,23,y+8,20,TEXT);
+        if let (Some((from,_,_)),Some(to))=(v.drag,v.drop_at){
+            if to==i && from!=to {
+                let edge=if from<to{y+ROW-2}else{y};
+                c.pane(rect(16,edge,368,edge+2),1,ink(MINT,255),0);
+            }
+        }
         text(name,rect(55,y,281,y+ROW),if active{MINT}else if on{TEXT}else{DIM},15,active,false);
         chip("•••",rect(286,y+3,321,y+ROW-3),false,Hit::More(i));
         switch(332,y+8,on);
@@ -165,7 +183,7 @@ unsafe fn draw(v:&View,dc:HDC,c:&Canvas){
         let x=211+33*(i as i32-1);
         chip(&i.to_string(),rect(x,y+8,x+30,y+38),v.lib.row_count()==i as usize,Hit::Rows(i));
     }
-    text("Double-click a name to launch",rect(17,y+48,211,y+84),DIM,12,false,false);
+    text(if v.hidden_view{"Double-click a name to launch"}else{"Drag to sort · Double-click to open"},rect(17,y+48,211,y+84),DIM,12,false,false);
     chip("Cancel",rect(211,y+50,286,y+83),false,Hit::Cancel);
     chip("Apply",rect(290,y+50,378,y+83),true,Hit::Apply);
 }
@@ -270,13 +288,38 @@ pub(super) unsafe fn show(owner:HWND,lib:Library)->Option<(Library,Option<String
             }
             break true
         }
-        if local && msg.message==WM_MOUSEWHEEL {
+        if v.drag.is_some() && GetCapture()!=win {
+            v.drag=None;
+            v.drop_at=None;
+            last_name=None;
+            InvalidateRect(win,null(),0);
+        }
+        if msg.hwnd==win && msg.message==WM_LBUTTONUP && v.drag.is_some(){
+            let (from,_,_)=v.drag.take().unwrap();
+            ReleaseCapture();
+            if v.drop_at.take().is_some(){
+                last_name=None;
+                if (12..372).contains(&x) && (TOP..v.bottom()).contains(&y){
+                    v.reorder(from,v.first+((y-TOP)/ROW) as usize);
+                }
+            }else{
+                v.lib.selected=v.names[from].clone();
+            }
+        } else if local && msg.message==WM_MOUSEWHEEL {
             let delta=(msg.wParam>>16) as i16;
             if delta>0{v.first=v.first.saturating_sub(2);}
             if delta<0{v.first=(v.first+2).min(v.limit());}
             v.hot=None;
             last_name=None;
         } else if msg.hwnd==win && msg.message==WM_MOUSEMOVE {
+            if let Some((_,sx,sy))=v.drag {
+                if v.drop_at.is_some() || (x-sx).abs()>=5 || (y-sy).abs()>=5 {
+                    last_name=None;
+                    let row=((y-TOP).max(0)/ROW).min(v.lines as i32-1);
+                    v.drop_at=Some(v.first+row as usize);
+                    InvalidateRect(win,null(),0);
+                }
+            }
             if v.hot==hit{continue}
             v.hot=hit;
         } else if msg.hwnd==win && matches!(msg.message,WM_LBUTTONDOWN|WM_LBUTTONDBLCLK) {
@@ -298,7 +341,10 @@ pub(super) unsafe fn show(owner:HWND,lib:Library)->Option<(Library,Option<String
                 Some(Hit::IncludeAll)=>v.flip_all_tab(),
                 Some(Hit::Name(i))=>{
                     let n=v.names[i].clone();
-                    if v.lib.visible(&n){v.lib.selected=n.clone();}
+                    if v.lib.visible(&n){
+                        v.drag=Some((i,x,y));
+                        SetCapture(win);
+                    }
                     last_name=Some(n);
                 }
                 Some(Hit::Toggle(i))=>{
@@ -330,6 +376,8 @@ pub(super) unsafe fn show(owner:HWND,lib:Library)->Option<(Library,Option<String
                     let name=v.names[i].clone();
                     let mut menu=flyout::Menu::default();
                     menu.add(601,"Open launcher",false);
+                    menu.add(605,"Change icon…",false);
+                    if v.lib.launcher_icons.contains_key(&name){menu.add(606,"Reset icon",false);}
                     if v.lib.tabs.contains(&name){
                         menu.add(602,"Choose app or shortcut…",false);
                         if v.lib.launchers.contains_key(&name){menu.add(603,"Reset app selection",false);}
@@ -338,6 +386,14 @@ pub(super) unsafe fn show(owner:HWND,lib:Library)->Option<(Library,Option<String
                     }
                     match tools::popup(win,menu) {
                         601=>{open=Some(name);break true}
+                        605=>{
+                            let target=v.lib.launchers.get(&name).cloned().unwrap_or_else(||PathBuf::from(&name));
+                            if let Some(path)=icon_picker::choose_icon(win,Some(&target)){
+                                LAUNCHER_ART.with(|cache|cache.borrow_mut().clear());
+                                v.lib.launcher_icons.insert(name,path);
+                            }
+                        }
+                        606=>{v.lib.launcher_icons.remove(&name);}
                         602=>if let Some(path)=games::choose_app(win){v.lib.launchers.insert(name,path);},
                         603=>{v.lib.launchers.remove(&name);}
                         604=>if tools::confirm(win,&format!("Remove {name} and clear its assignments? Games stay pinned and can be seen by enabling the All tab. To keep assignments, turn off its switch instead.")){
@@ -360,6 +416,8 @@ pub(super) unsafe fn show(owner:HWND,lib:Library)->Option<(Library,Option<String
                 let n=GetWindowTextW(edit,buf.as_mut_ptr(),104).max(0) as usize;
                 let query=String::from_utf16_lossy(&buf[..n]);
                 if query!=v.query{
+                    if v.drag.take().is_some(){ReleaseCapture();}
+                    v.drop_at=None;
                     v.query=query;
                     v.first=0;
                     last_name=None;
@@ -370,6 +428,7 @@ pub(super) unsafe fn show(owner:HWND,lib:Library)->Option<(Library,Option<String
         }
         if refresh{InvalidateRect(win,null(),0);}
     };
+    if GetCapture()==win {ReleaseCapture();}
     if IsWindow(win)!=0{
         SetWindowLongPtrW(win,GWLP_USERDATA,0);
         DestroyWindow(win);
@@ -381,6 +440,24 @@ pub(super) unsafe fn show(owner:HWND,lib:Library)->Option<(Library,Option<String
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn filtered_drag_and_icons_survive_save_without_changing_launch_targets(){
+        let mut lib=Library::default();
+        for n in ["Store A","Hidden","Other","Store B","Store C"]{assert!(lib.add(n));}
+        lib.show("Hidden",false);
+        lib.launchers.insert("Store A".into(),"app.exe".into());
+        let mut v=View::new(lib,3);
+        v.query="store".into();
+        v.rebuild();
+        v.reorder(0,2);
+        v.lib.launcher_icons.insert("Store A".into(),"my.ico".into());
+        let mut saved:Library=serde_json::from_str(&serde_json::to_string(&v.lib).unwrap()).unwrap();
+        assert_eq!(saved.tabs,["Store B","Hidden","Other","Store C","Store A"]);
+        assert_eq!(saved.launchers["Store A"],PathBuf::from("app.exe"));
+        assert_eq!(saved.launcher_icons["Store A"],PathBuf::from("my.ico"));
+        saved.remove("Store A");
+        assert!(saved.launcher_icons.is_empty());
+    }
     #[test]
     fn search_aliases_toggles_and_restore_use_the_same_list(){
         let mut lib=catalog();

@@ -1,6 +1,10 @@
 function Get-CimInstance($ClassName){
  switch ($ClassName){
   'Win32_Processor' {[pscustomobject]@{Name='Test CPU';CurrentClockSpeed=4100}}
+  'Win32_PhysicalMemory' {
+   [pscustomobject]@{Manufacturer='Example';PartNumber=' DIMM-16 ';ConfiguredClockSpeed=3200;Speed=3600}
+   [pscustomobject]@{Manufacturer='Example';PartNumber='DIMM-16';ConfiguredClockSpeed=0;Speed=3200}
+  }
   'Win32_VideoController' {[pscustomobject]@{Name='Test GPU'}}
   'Win32_PerfFormattedData_Counters_ProcessorInformation' {[pscustomobject]@{Name='_Total';PercentProcessorTime=24;ProcessorFrequency=4000}}
   'Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine' {

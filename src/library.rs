@@ -14,6 +14,8 @@ pub struct Library {
     pub hidden: std::collections::BTreeSet<String>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub launchers: std::collections::BTreeMap<String,PathBuf>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub launcher_icons: std::collections::BTreeMap<String,PathBuf>,
     pub groups: Vec<(PathBuf,String)>,
 }
 impl Library {
@@ -62,6 +64,7 @@ impl Library {
     pub fn remove(&mut self, name:&str) {
         self.hidden.remove(name);
         self.launchers.remove(name);
+        self.launcher_icons.remove(name);
         self.tabs.retain(|s|s!=name);
         self.groups.retain(|(_,s)|s!=name);
         self.reconcile_selection();
