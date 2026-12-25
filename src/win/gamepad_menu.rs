@@ -4,7 +4,7 @@ use super::*;
 const WIDTH:i32=394;
 const TOP:i32=138;
 const ROW:i32=35;
-const FOOT:i32=108;
+const FOOT:i32=143;
 const BASE:u32=0x121b23;
 const WELL:u32=0x202e39;
 const TEXT:u32=0xf4f7fa;
@@ -14,12 +14,13 @@ const MINT:u32=0x96f3cb;
 #[derive(PartialEq,Eq,Clone,Copy,Debug)]
 enum Hit {
     Add, Visibility, IncludeAll, Name(usize), Toggle(usize), More(usize),
-    Track, Rows(u8), Cancel, Apply,
+    Track, Rows(u8), HideExtensions, Cancel, Apply,
 }
 struct View {
     lib:Library,
     query:String,
     hidden_view:bool,
+    hide_extensions:bool,
     total:usize,
     names:Vec<String>,
     first:usize,
@@ -30,7 +31,7 @@ struct View {
 }
 impl View {
     fn new(lib:Library,lines:usize)->Self{
-        let mut v=Self{lib,query:String::new(),hidden_view:false,total:0,names:vec![],first:0,lines,hot:None,drag:None,drop_at:None};
+        let mut v=Self{lib,query:String::new(),hidden_view:false,hide_extensions:false,total:0,names:vec![],first:0,lines,hot:None,drag:None,drop_at:None};
         v.rebuild();
         if v.total==0 {v.flip_view();}
         v
@@ -100,7 +101,8 @@ impl View {
         if (7..39).contains(&dy) && (211..376).contains(&x){
             return Some(Hit::Rows(((x-211)/33+1) as u8))
         }
-        if (50..83).contains(&dy){
+        if (44..79).contains(&dy) && (16..378).contains(&x){return Some(Hit::HideExtensions)}
+        if (85..118).contains(&dy){
             if x>=290{return Some(Hit::Apply)}
             if x>=211{return Some(Hit::Cancel)}
         }
@@ -183,6 +185,12 @@ unsafe fn draw(v:&View,dc:HDC,c:&Canvas){
         let x=211+33*(i as i32-1);
         chip(&i.to_string(),rect(x,y+8,x+30,y+38),v.lib.row_count()==i as usize,Hit::Rows(i));
     }
+    if v.hot==Some(Hit::HideExtensions){
+        c.pane(rect(16,y+44,378,y+79),7,ink(WELL,255),0);
+    }
+    text("Hide extensions",rect(18,y+44,312,y+79),TEXT,14,true,false);
+    switch(335,y+51,v.hide_extensions);
+    let y=y+35;
     text(if v.hidden_view{"Double-click a name to launch"}else{"Drag to sort · Double-click to open"},rect(17,y+48,211,y+84),DIM,12,false,false);
     chip("Cancel",rect(211,y+50,286,y+83),false,Hit::Cancel);
     chip("Apply",rect(290,y+50,378,y+83),true,Hit::Apply);
@@ -231,12 +239,13 @@ unsafe extern "system" fn proc(win:HWND,msg:u32,w:usize,l:isize)->isize{
     DefWindowProcW(win,msg,w,l)
 }
 
-pub(super) unsafe fn show(owner:HWND,lib:Library)->Option<(Library,Option<String>)>{
+pub(super) unsafe fn show(owner:HWND,lib:Library,hide_extensions:bool)->Option<(Library,Option<String>,bool)>{
     let mut pt=zeroed();
     GetCursorPos(&mut pt);
     let area=work(&rect(pt.x,pt.y,pt.x+1,pt.y+1));
     let lines=((area.3-area.1-TOP-FOOT-16)/ROW).clamp(2,8);
     let mut v=View::new(lib,lines as usize);
+    v.hide_extensions=hide_extensions;
     let class=wide("RustyGamepadLaunchers");
     let mut wc:WNDCLASSW=zeroed();
     wc.lpszClassName=class.as_ptr();
@@ -337,6 +346,7 @@ pub(super) unsafe fn show(owner:HWND,lib:Library)->Option<(Library,Option<String
                 Some(Hit::Apply)=>break true,
                 Some(Hit::Cancel)=>break false,
                 Some(Hit::Rows(n))=>v.lib.rows=n,
+                Some(Hit::HideExtensions)=>v.hide_extensions=!v.hide_extensions,
                 Some(Hit::Visibility)=>v.flip_view(),
                 Some(Hit::IncludeAll)=>v.flip_all_tab(),
                 Some(Hit::Name(i))=>{
@@ -434,7 +444,7 @@ pub(super) unsafe fn show(owner:HWND,lib:Library)->Option<(Library,Option<String
         DestroyWindow(win);
     }
     DeleteObject(font);
-    commit.then_some((v.lib,open))
+    commit.then_some((v.lib,open,v.hide_extensions))
 }
 
 #[cfg(test)]
@@ -536,6 +546,9 @@ mod tests {
             assert_eq!(v.hit(345,y),Some(Hit::Toggle(v.first+i)));
         }
         assert_eq!(v.hit(350,v.bottom()+25),Some(Hit::Rows(5)));
-        assert_eq!(v.hit(350,v.bottom()+64),Some(Hit::Apply));
+        assert_eq!(v.hit(350,v.bottom()+64),Some(Hit::HideExtensions));
+        assert_eq!(v.hit(100,v.bottom()+64),Some(Hit::HideExtensions));
+        assert_eq!(v.hit(245,v.bottom()+99),Some(Hit::Cancel));
+        assert_eq!(v.hit(350,v.bottom()+99),Some(Hit::Apply));
     }
 }

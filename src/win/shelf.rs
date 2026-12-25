@@ -269,7 +269,8 @@ pub(super) unsafe fn double_click(h:HWND,x:i32,y:i32)->bool{
 }
 
 unsafe fn manage(h:HWND,lib:Library){
-    let Some((updated,open))=manager::show(h,lib) else{return};
+    let hide_extensions=state(h,|s|s.p.hide_extensions);
+    let Some((updated,open,hide_extensions))=manager::show(h,lib,hide_extensions) else{return};
     if IsWindow(h)==0{return}
     state(h,|s|{
         let name=updated.selected.clone();
@@ -282,6 +283,7 @@ unsafe fn manage(h:HWND,lib:Library){
                 s.roll=Roll::new(needed);
             }
         }
+        s.p.hide_extensions=hide_extensions;
         s.p.extra.library=Some(updated);
         select(s,name);
     });

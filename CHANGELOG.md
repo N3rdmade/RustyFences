@@ -1,3 +1,7 @@
+## 0.42.0-beta.16
+
+- Rusty•Gamepad now has a Hide extensions switch in the launcher settings and the fence right-click menu. Both use the existing per-fence setting and preserve custom labels.
+
 ## 0.42.0-beta.15
 
 - In Rusty•Gamepad settings, drag visible launchers to reorder them. Use the three dots to change or reset a launcher icon. Apply saves the order and artwork for that fence.

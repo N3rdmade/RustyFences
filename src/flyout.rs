@@ -240,6 +240,9 @@ pub fn panel_menu(p: &crate::Panel, undo: bool, removable: bool) -> Menu {
         }
         m.add(64, "Hide background", p.extra.clear_body);
         m.add(91, "Show thumbnails", !p.extra.no_thumbs);
+        if p.extra.library.is_some() {
+            m.add(92, "Hide extensions", p.hide_extensions);
+        }
     }
     m.add(3, "Rename fence…", false);
     if !p.extra.chain || p.extra.chain_bar {
@@ -392,4 +395,19 @@ fn arranging_by_hand_hides_the_automatic_sliders() {
     }
     p.extra.chain_bar = true;
     assert!(!panel_menu(&p, false, false).rows.iter().any(|r| r.id == 88));
+}
+
+#[test]
+fn gamepad_extension_toggle_matches_saved_label_setting() {
+    let mut p = crate::Panel::default();
+    p.extra.library = Some(Default::default());
+    let path = std::path::Path::new("Game.v2.url");
+    for hide in [false, true] {
+        p.hide_extensions = hide;
+        let menu = panel_menu(&p, false, false);
+        assert_eq!(menu.rows.iter().find(|r| r.id == 92).unwrap().checked, hide);
+        assert_eq!(p.display_label(path, false), if hide { "Game.v2" } else { "Game.v2.url" });
+    }
+    p.set_label(path, "Game v2.0");
+    assert_eq!(p.display_label(path, false), "Game v2.0");
 }

@@ -1392,6 +1392,7 @@ unsafe fn menu_for(h: HWND, index: i32, file: Option<PathBuf>) {
         }),
         21 | 22 | 24 | 25 | 26 => tools::command(h, id, file),
         1 => toggle(h, false),
+        92 => state(h, |s| s.p.hide_extensions = !s.p.hide_extensions),
         91 => {
             // Pictures come or go for every file in the fence: load the icons again.
             state(h, |s| {
